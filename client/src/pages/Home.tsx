@@ -114,6 +114,7 @@ const coreWorkspaceActions: ActionCard[] = [
 ];
 
 const interactiveQuickTools = [
+  { route: "/school-hub", title: "مركز إدارة المدرسة التنفيذي", desc: "لوحة المدير، التعاميم، اللجان الـ 12، الاستئذان A4", badge: "SaaS تنفيذي", color: "#0F766E", icon: Building2 },
   { route: "/forms", title: "النماذج والتقارير الرسمية A4", desc: "33 نموذجاً بهوية الوزارة + QR وPDF فوري", badge: "مفتوح للجميع", color: "#0D6E6E", icon: FileText },
   { route: "/studio", title: "استوديو المعلم الذكي", desc: "تحضير، أوراق عمل، PPTX، نافس، صوت", badge: "سحابي + AI متكامل", color: "#0F766E", icon: Sparkles },
   { route: "/edu-tools", title: "أدوات المعلم السريعة", desc: "QR، vCard، الموزونة، التقاعد، ضغط الصور", badge: "محلي 100%", color: "#0284C7", icon: Wrench },

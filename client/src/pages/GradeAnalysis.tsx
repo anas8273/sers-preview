@@ -9,6 +9,7 @@ import { useLocation } from "wouter";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { OfficialHeader } from "@/components/OfficialHeader";
 import { ToolPersistenceBanner } from "@/components/ToolPersistenceBanner";
+import VoiceGradeReader from "@/components/VoiceGradeReader";
 import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
 import { clearToolDraft, loadToolDraft, mergeUpdatedReportIdentity, saveToolDraftDurably, saveToolDraftSync, toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -44,6 +45,7 @@ export default function GradeAnalysis() {
   const [lastImportedIds, setLastImportedIds] = useState<string[]>([]);
   const [isDragActive, setIsDragActive] = useState(false);
   const [gradePrivacyAcknowledged, setGradePrivacyAcknowledged] = useState(false);
+  const [voiceActiveIndex, setVoiceActiveIndex] = useState<number | null>(null);
   const extractGradesMutation = trpc.genAI.extractGradesFromImage.useMutation();
   const aiAccess = trpc.aiAccess.status.useQuery(undefined, { retry: false, staleTime: 30_000 });
   const gradePolicy = aiAccess.data?.dataPolicy?.operations.extractGradesFromImage;
@@ -883,6 +885,20 @@ export default function GradeAnalysis() {
                 {isScanningSheet && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-teal-100"><div className="h-full w-2/3 animate-pulse rounded-full bg-teal-600" /></div>}
               </div>
 
+              <div className="mb-4">
+                <VoiceGradeReader
+                  rows={students.map((s, idx) => ({
+                    id: s.id,
+                    label: s.name.trim() || `الطالب رقم ${idx + 1}`,
+                    score: s.score,
+                  }))}
+                  maxScore={normalizeMaxScore(subjectInfo.maxScore)}
+                  activeIndex={voiceActiveIndex}
+                  onActiveIndexChange={setVoiceActiveIndex}
+                  showRowStrip={false}
+                />
+              </div>
+
               <div className="overflow-x-auto rounded-lg border border-gray-200">
                 <table className="w-full text-sm">
                   <thead>
@@ -902,7 +918,15 @@ export default function GradeAnalysis() {
                       return (
                         <tr
                           key={student.id}
-                          className={`border-b border-gray-100 hover:bg-gray-50 ${lastImportedIds.includes(student.id) ? "bg-emerald-50/70" : index % 2 === 1 ? "bg-gray-50/50" : ""}`}
+                          className={`border-b border-gray-100 hover:bg-gray-50 transition-colors ${
+                            voiceActiveIndex === index
+                              ? "bg-teal-100/80 ring-2 ring-inset ring-teal-500"
+                              : lastImportedIds.includes(student.id)
+                                ? "bg-emerald-50/70"
+                                : index % 2 === 1
+                                  ? "bg-gray-50/50"
+                                  : ""
+                          }`}
                         >
                           <td className="p-2 text-center text-gray-500 font-medium">{index + 1}</td>
                           <td className="p-2">

@@ -8,6 +8,7 @@ import {
 
 const QUICK_ITEMS = [
   { group: "الأدوات الذكية", label: "استوديو المعلم الذكي (تحضير، أوراق عمل، PPTX، صوت)", path: "/studio", icon: Sparkles },
+  { group: "الأدوات الذكية", label: "مركز إدارة المدرسة التنفيذي (التعاميم، اللجان الـ 12، الاستئذان)", path: "/school-hub", icon: Building2 },
   { group: "الأدوات الذكية", label: "مساعد التقارير الذكي", path: "/assistant", icon: FileText },
   { group: "الأدوات الذكية", label: "التقويم الذاتي ورفع PDF التقويم الخارجي (4 خطط)", path: "/self-evaluation", icon: ShieldCheck },
   { group: "الأعمال والشواهد", label: "أعمالي وسحابة النسخ الرسمية", path: "/work", icon: FolderCheck },

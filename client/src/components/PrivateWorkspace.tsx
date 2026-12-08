@@ -17,6 +17,7 @@ export function isPrivateWorkspacePath(path: string) {
     path === "/forms" ||
     path.startsWith("/forms/") ||
     path === "/edu-tools" ||
+    path === "/school-hub" ||
     /^\/(output|share|exam|shared-template)\//.test(path)
   );
 }

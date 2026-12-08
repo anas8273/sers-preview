@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { BarChart3, Upload, Printer, ArrowLeft, FileSpreadsheet, ShieldCheck, Sparkles } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { Button } from "@/components/ui/button";
+import VoiceGradeReader from "@/components/VoiceGradeReader";
 import {
   analyzeGradeRows,
   parseDelimitedRowsLocally,
@@ -244,6 +245,15 @@ th { background: #f8fafc; }
               )}
             </div>
           </div>
+
+          <VoiceGradeReader
+            rows={summary.records.map((r, idx) => ({
+              id: `${idx}-${r.studentLabel}`,
+              label: r.studentLabel,
+              score: r.score,
+            }))}
+            maxScore={summary.maxScore}
+          />
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-amber-50/80 p-3.5">
             <Button type="button" size="sm" variant="outline" onClick={handlePrintA4}>

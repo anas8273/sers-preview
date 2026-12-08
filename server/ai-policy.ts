@@ -21,6 +21,7 @@ export const AI_OPERATIONS = [
   "extractEtecReport",
   "principalPreReview",
   "generateTrainingKit",
+  "fillOfficialForm",
 ] as const;
 export type AiOperation = typeof AI_OPERATIONS[number];
 export const AI_PROVIDER = "manus-forge";

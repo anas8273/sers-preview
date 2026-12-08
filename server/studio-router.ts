@@ -55,12 +55,29 @@ const nafsDrillInputSchema = z.object({
   ...optionalMediaFields,
 });
 
+const fillOfficialFormInputSchema = z.object({
+  formTitle: z.string().trim().min(2).max(200),
+  formCategory: z.string().trim().min(1).max(120),
+  roleTitle: z.string().trim().min(2).max(120).default("معلم"),
+  topicOrContext: z.string().trim().min(3).max(2500),
+  contentFieldKeys: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1).max(80),
+        label: z.string().trim().min(1).max(160),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+
 export const studioInputSchemas = {
   lessonPlanInputSchema,
   worksheetInputSchema,
   slidesInputSchema,
   nafsDrillInputSchema,
   studioDocxInputSchema,
+  fillOfficialFormInputSchema,
 };
 
 function buildStudioMediaParts(input: { imageDataUrl?: string; pdfDataUrl?: string }) {
@@ -105,9 +122,24 @@ const trainingKitInputSchema = z.object({
 function safeParseJsonObject(raw: unknown): Record<string, unknown> {
   const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? {});
   const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-  const parsed = JSON.parse(cleaned);
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    return parsed as Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        const sliced = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+        if (sliced && typeof sliced === "object" && !Array.isArray(sliced)) {
+          return sliced as Record<string, unknown>;
+        }
+      } catch {
+        return {};
+      }
+    }
   }
   return {};
 }
@@ -381,6 +413,57 @@ ${input.transcriptText ? `\nالنص المُملَى:\n${input.transcriptText}`
       pptxBase64: pptx.base64,
       filename: pptx.filename,
       slideCount: pptx.slideCount,
+    };
+  }),
+
+  fillOfficialForm: aiProcedure("fillOfficialForm", fillOfficialFormInputSchema).mutation(async ({ input }) => {
+    const fieldLines = input.contentFieldKeys
+      .map(f => `- المفتاح "${f.key}" (${f.label})`)
+      .join("\n");
+
+    const res = await invokeLLM({
+      messages: [
+        {
+          role: "system",
+          content:
+            "أنت خبير صياغة وتوثيق إداري وتربوي وفق نماذج وزارة التعليم السعودية وهيئة تقويم التعليم والتدريب (ETEC). صُغ محتوى الحقول بلغة عربية رسمية رشيقة ومباشرة وواقعية دون تضمين أي بيانات شخصية حساسة (أرقام هوية أو جوالات أو أسماء طلاب). أرجع JSON صالحاً فقط بالشكل: { \"fields\": { \"<key>\": \"<النص الرسمي>\" } }.",
+        },
+        {
+          role: "user",
+          content: `النموذج الرسمي: "${input.formTitle}" (التصنيف: ${input.formCategory})
+الدور الوظيفي للمُعِد: ${input.roleTitle}
+الموضوع أو السياق المختصر: ${input.topicOrContext}
+
+المطلوب: تعبئة الحقول التالية بصياغة رسمية سعودية احترافية (نقاط واضحة أو فقرة موجزة مناسبة للطباعة على ورقة A4):
+${fieldLines}
+
+أرجع JSON يحتوي على الكائن "fields" وبداخله جميع المفاتيح المطلوبة بالضبط.`,
+        },
+      ],
+      maxTokens: AI_MAX_OUTPUT_TOKENS,
+      responseFormat: { type: "json_object" },
+    });
+
+    const parsed = safeParseJsonObject(aiResponseContent(res));
+    const rawFields =
+      parsed.fields && typeof parsed.fields === "object" && !Array.isArray(parsed.fields)
+        ? (parsed.fields as Record<string, unknown>)
+        : parsed;
+
+    const fields: Record<string, string> = {};
+    for (const item of input.contentFieldKeys) {
+      const val = rawFields[item.key] ?? rawFields[item.label];
+      if (typeof val === "string" && val.trim()) {
+        fields[item.key] = val.trim();
+      } else if (Array.isArray(val)) {
+        const joined = val.map(v => String(v ?? "").trim()).filter(Boolean).join("\n");
+        if (joined) fields[item.key] = joined;
+      }
+    }
+
+    return {
+      success: true as const,
+      fields,
     };
   }),
 

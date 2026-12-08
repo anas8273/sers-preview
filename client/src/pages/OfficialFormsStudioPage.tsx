@@ -15,12 +15,14 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Wand2,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { toast } from "sonner";
 import AppSidebar from "@/components/AppSidebar";
+import { aiFailureMessage } from "@/lib/ai-feedback";
 import { usePreviewScale } from "@/hooks/usePreviewScale";
 import OfficialA4Document, {
   printOfficialA4Document,
@@ -116,6 +118,8 @@ export default function OfficialFormsStudioPage() {
   const [signers, setSigners] = useState<OfficialFormSigner[]>([]);
   const [mobileTab, setMobileTab] = useState<"editor" | "preview">("editor");
   const [savingCloud, setSavingCloud] = useState(false);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [aiTopicContext, setAiTopicContext] = useState("");
 
   const {
     containerRef: previewContainerRef,
@@ -131,6 +135,7 @@ export default function OfficialFormsStudioPage() {
   } = usePreviewScale();
 
   const exportDocx = trpc.studio.exportDocx.useMutation();
+  const fillOfficialForm = trpc.studio.fillOfficialForm.useMutation();
   const createWork = trpc.domain.work.create.useMutation();
   const saveReportDraft = trpc.domain.reportDraft.save.useMutation();
 
@@ -160,6 +165,8 @@ export default function OfficialFormsStudioPage() {
     setPhotos([]);
     setQrUrl("");
     setMobileTab("editor");
+    setAiPanelOpen(false);
+    setAiTopicContext("");
   }, [activeForm?.slug]);
 
   const filteredForms = useMemo(() => {
@@ -216,6 +223,54 @@ export default function OfficialFormsStudioPage() {
       })),
     );
     toast.success("تمت التعبئة النموذجية — يمكنك التعديل أو الطباعة مباشرة");
+  };
+
+  const handleAiAutoFill = async () => {
+    if (!activeForm) return;
+    if (!isAuthenticated) {
+      toast.info("التعبئة الذكية بالذكاء الاصطناعي تتطلب تسجيل الدخول — يمكنك استخدام «تعبئة نموذجية» مجاناً");
+      return;
+    }
+    const metaContext = activeForm.metaFields
+      .map(f => {
+        const v = metaValues[f.key]?.trim();
+        return v ? `${f.label}: ${v}` : "";
+      })
+      .filter(Boolean)
+      .join(" | ");
+    const combinedContext = [aiTopicContext.trim(), customTitle.trim(), metaContext]
+      .filter(Boolean)
+      .join(" — ");
+    const topicOrContext =
+      combinedContext.length >= 3
+        ? combinedContext
+        : `${activeForm.title} — ${activeForm.description}`;
+
+    const primaryRoleId = activeForm.roles[0];
+    const roleLabel =
+      OFFICIAL_FORM_ROLES.find(r => r.id === primaryRoleId)?.label ?? "معلم";
+
+    try {
+      const res = await fillOfficialForm.mutateAsync({
+        formTitle: customTitle.trim() || activeForm.title,
+        formCategory: activeForm.category,
+        roleTitle: roleLabel,
+        topicOrContext: topicOrContext.slice(0, 2400),
+        contentFieldKeys: activeForm.contentFields.map(f => ({
+          key: f.key,
+          label: f.label,
+        })),
+      });
+      if (res.fields && Object.keys(res.fields).length > 0) {
+        setContentValues(prev => ({ ...prev, ...res.fields }));
+        setAiPanelOpen(false);
+        toast.success("تمت الصياغة والتعبئة الذكية بالذكاء الاصطناعي — راجع النصوص قبل الطباعة");
+      } else {
+        toast.info("لم تُرجع الصياغة حقولاً جديدة — جرّب كتابة تفاصيل أوضح للموضوع");
+      }
+    } catch (err) {
+      toast.error(aiFailureMessage(err));
+    }
   };
 
   const handlePhotoUpload = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -610,6 +665,25 @@ export default function OfficialFormsStudioPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => {
+                      if (!isAuthenticated) {
+                        toast.info("التعبئة الذكية بالذكاء الاصطناعي تتطلب تسجيل الدخول — يمكنك استخدام «تعبئة نموذجية» مجاناً");
+                        return;
+                      }
+                      setAiPanelOpen(prev => !prev);
+                    }}
+                    disabled={fillOfficialForm.isPending}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-gradient-to-l from-violet-700 to-indigo-700 px-3 py-2 text-xs font-bold text-white shadow-sm hover:from-violet-800 hover:to-indigo-800 disabled:opacity-60"
+                  >
+                    {fillOfficialForm.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Wand2 className="h-3.5 w-3.5" />
+                    )}
+                    تعبئة ذكية بالذكاء الاصطناعي
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleQuickSampleFill}
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
                   >
@@ -652,6 +726,57 @@ export default function OfficialFormsStudioPage() {
                   </button>
                 </div>
               </header>
+
+              {aiPanelOpen && (
+                <section className="rounded-2xl border border-violet-200 bg-violet-50/70 p-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Wand2 className="h-4 w-4 text-violet-700" />
+                      <h2 className="text-sm font-extrabold text-violet-950">
+                        تعبئة ذكية بالذكاء الاصطناعي ({activeForm.contentFields.length} حقول)
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAiPanelOpen(false)}
+                      aria-label="إغلاق لوحة التعبئة الذكية"
+                      className="rounded-lg p-1 text-violet-700 hover:bg-violet-100"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs text-violet-900/80">
+                    اكتب نبذة مختصرة عن البرنامج أو النشاط أو الواقعة (دون أسماء طلاب أو أرقام هوية — تُنقّح البيانات الحساسة تلقائياً قبل الإرسال)، وسيصيغ الذكاء الاصطناعي جميع حقول هذا النموذج بلغة رسمية سعودية.
+                  </p>
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="text"
+                      value={aiTopicContext}
+                      onChange={e => setAiTopicContext(e.target.value)}
+                      placeholder={`مثال: تنفيذ ${activeForm.title} للصف الخامس بمشاركة 28 طالباً لمدة ساعتين...`}
+                      className="min-h-10 flex-1 rounded-xl border border-violet-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-violet-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAiAutoFill}
+                      disabled={fillOfficialForm.isPending}
+                      className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-violet-700 px-4 py-2 text-xs font-bold text-white hover:bg-violet-800 disabled:opacity-60"
+                    >
+                      {fillOfficialForm.isPending ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          جاري الصياغة الرسمية...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          صياغة وتعبئة الآن
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </section>
+              )}
 
               {/* Mobile Switcher */}
               <div className="grid grid-cols-2 gap-2 xl:hidden">
