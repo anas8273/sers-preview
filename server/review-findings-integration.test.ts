@@ -20,13 +20,26 @@ import {
 import { getDb } from "./db";
 import { domainRouter } from "./domain-router";
 import { accountRouter } from "./account-router";
-import { createAssetForUser, createWorkItemForUser, createWorkVersionForUser } from "./domain-db";
+import { createAssetForUser, createWorkItemForUser, createWorkVersionForUser, linkAssetToWorkForUser } from "./domain-db";
 import { getReportDraftForUser, saveReportDraftForUser } from "./work-report-draft-db";
-import { assertDisposableMySQL } from "../tests/fixtures/assert-disposable-mysql";
+import { assertDisposableMySQL, resolveDisposableMySQLPort } from "../tests/fixtures/assert-disposable-mysql";
 import { reportDraftSaveInput } from "../tests/fixtures/report-draft-contract";
+import { comparableText, inspectNativeDocx } from "../scripts/output-acceptance-helpers";
+import { renderReportWorkVersionDocx } from "./work-version-docx-renderer";
+import { generatePrivateDocxForWorkVersion, getPrivateDocxDownloadForUser } from "./work-version-output-service";
 
 const integrationEnabled = process.env.SERS_INTEGRATION === "1";
 const suite = integrationEnabled ? describe : describe.skip;
+const disposablePort = (() => {
+  try {
+    return resolveDisposableMySQLPort();
+  } catch {
+    return null;
+  }
+})();
+const localAcceptance = disposablePort !== null
+  && process.env.SERS_DISPOSABLE_LOCAL_MYSQL === "1"
+  && process.env.DATABASE_URL?.endsWith(`@127.0.0.1:${disposablePort}/sers_test`);
 
 suite("PR #46 review findings — server & router MySQL integration", () => {
   let ownerUser!: User;
@@ -159,6 +172,133 @@ suite("PR #46 review findings — server & router MySQL integration", () => {
     if (integrationEnabled) await cleanScopedFixtures();
   });
 
+  function isolatedDocxStorage() {
+    const blobs = new Map<string, Buffer>();
+    return {
+      blobs,
+      renderDocx: renderReportWorkVersionDocx,
+      async putStorage(key: string, data: string | Buffer | Uint8Array) {
+        blobs.set(key, Buffer.from(data));
+        return { key, url: `memory://${key}` };
+      },
+      async getStorage(key: string) {
+        if (!blobs.has(key)) throw new Error("Missing in-memory document");
+        return { key, url: `memory://${key}` };
+      },
+    };
+  }
+
+  it.runIf(localAcceptance)("core acceptance: independent teacher reuses one asset, switches template, reopens and exports the frozen report", async () => {
+    const db = (await getDb())!;
+    const [inserted] = await db.insert(users).values({ openId: `independent-teacher-${randomUUID()}` });
+    const teacherId = Number(inserted.insertId);
+    createdUserIds.push(teacherId);
+    const [teacher] = await db.select().from(users).where(eq(users.id, teacherId));
+    const caller = domainCaller(teacher);
+    expect(await caller.organization.listMine()).toEqual([]);
+    const work = (await caller.work.create({ type: "report", title: "تقرير ورشة قياس الفهم" }))!;
+    const companion = (await caller.work.create({ type: "report", title: "سجل متابعة فردي" }))!;
+    const evidence = (await caller.asset.createReference({
+      kind: "text", title: "بطاقة خروج تجريبية", text: "في عينة افتراضية أجاب 8 من 12 عن سؤال الفهم.",
+    }))!;
+    for (const report of [work, companion]) {
+      await caller.asset.linkToWork({ workItemId: report.id, assetId: evidence.id, role: "evidence" });
+    }
+    const usage = await caller.asset.usage({ id: evidence.id });
+    expect(usage.activeLinks.map(link => link.workItemId).sort((a, b) => a - b)).toEqual([work.id, companion.id].sort((a, b) => a - b));
+
+    const workItemId = work.id;
+    const { draft: original } = await caller.reportDraft.get({ workItemId });
+    const summary = "قياس الفهم بعد ورشة تجريبية";
+    const saved = await caller.reportDraft.save(reportDraftSaveInput(original, {
+      workItemId, expectedRevision: original.revision, fields: { summary }, evidenceAssetIds: [evidence.id],
+    }));
+    const targetTemplateId = "workshop-report";
+    const preview = await caller.reportDraft.previewTemplateSwitch({ workItemId, targetTemplateId });
+    expect(preview.toTemplateId).toBe(targetTemplateId);
+    expect(preview.fromTemplateId).not.toBe(targetTemplateId);
+    const switched = await caller.reportDraft.switchTemplate({
+      workItemId, expectedRevision: saved.revision, targetTemplateId, unmappedStrategy: "append_to_summary",
+    });
+    const afterSwitch = await caller.reportDraft.get({ workItemId });
+    const workshopTitle = "تطبيق بطاقة الخروج";
+    const finalSave = await caller.reportDraft.save(reportDraftSaveInput(afterSwitch.draft, {
+      workItemId, expectedRevision: switched.revision, fields: { ...afterSwitch.draft.fields, workshopTitle },
+    }));
+    const { draft: reopened } = await domainCaller(teacher).reportDraft.get({ workItemId });
+    expect(reopened).toMatchObject({
+      revision: finalSave.revision, templateId: targetTemplateId, fields: { summary, workshopTitle }, evidenceAssetIds: [evidence.id],
+    });
+    const version = await caller.reportDraft.createVersion({ workItemId, expectedRevision: reopened.revision });
+    const storage = isolatedDocxStorage();
+    const exported = (await generatePrivateDocxForWorkVersion(teacherId, version.id, storage))!;
+    expect(exported).toMatchObject({ type: "docx", versionNumber: 1, workVersionId: version.id });
+    expect(storage.blobs.size).toBe(1);
+    const word = await inspectNativeDocx([...storage.blobs.values()][0]!);
+    for (const value of [summary, workshopTitle, evidence.title]) expect(comparableText(word.text)).toContain(comparableText(value));
+    expect(await getPrivateDocxDownloadForUser(teacherId, exported.outputId, storage)).toMatchObject({
+      downloadUrl: `/api/work-outputs/${exported.outputId}/download`,
+    });
+    expect(await getPrivateDocxDownloadForUser(ownerUser.id, exported.outputId, storage)).toBeUndefined();
+  });
+
+  it.runIf(localAcceptance)("core acceptance: school member submits evidence, revises after feedback, shares version two internally, revokes and restores version one", async () => {
+    const author = domainCaller(authorMemberUser);
+    const reviewer = domainCaller(reviewerAUser);
+    const scope = { ownerType: "organization", organizationId: orgId } as const;
+    const work = (await author.work.create({ ...scope, type: "report", title: "متابعة خطة فهم المقروء" }))!;
+    const workItemId = work.id;
+    const evidence = (await author.asset.createReference({
+      ...scope, kind: "text", title: "سجل قياس جماعي تجريبي", text: "أكمل 8 من 12 المهمة الافتراضية.",
+    }))!;
+    await author.asset.linkToWork({ workItemId, assetId: evidence.id, role: "evidence" });
+    const { draft: initial } = await author.reportDraft.get({ workItemId });
+    const firstSummary = "أكمل ثمانية المهمة";
+    const firstDraft = await author.reportDraft.save(reportDraftSaveInput(initial, {
+      workItemId, expectedRevision: initial.revision, fields: { summary: firstSummary }, evidenceAssetIds: [evidence.id],
+    }));
+    const first = await author.reportDraft.createVersion({ workItemId, expectedRevision: firstDraft.revision });
+    const firstReview = await author.review.request({ workVersionId: first.id, reviewerUserId: reviewerAUser.id });
+    const note = "أضف عدد المشاركين الكلي إلى نتيجة القياس";
+    await reviewer.review.decide({ reviewId: firstReview.id, decision: "changes_requested", note });
+    expect(await author.review.get({ id: firstReview.id })).toMatchObject({ status: "changes_requested", decisionNote: note, versionNumber: 1 });
+    const correction = "أكمل 8 من 12 المهمة في العينة التجريبية";
+    const { draft: returned } = await domainCaller(authorMemberUser).reportDraft.get({ workItemId });
+    const revised = await author.reportDraft.save(reportDraftSaveInput(returned, {
+      workItemId, expectedRevision: returned.revision, fields: { ...returned.fields, summary: correction },
+    }));
+    const second = await author.reportDraft.createVersion({ workItemId, expectedRevision: revised.revision });
+    expect(second.versionNumber).toBe(2);
+    const secondReview = await author.review.request({ workVersionId: second.id, reviewerUserId: reviewerAUser.id });
+    await reviewer.review.decide({ reviewId: secondReview.id, decision: "approved" });
+    const db = (await getDb())!;
+    const readSecond = async () => (await db.select().from(workVersions).where(eq(workVersions.id, second.id)))[0]!.snapshot;
+    const approvedSnapshot = await readSecond();
+    expect(approvedSnapshot).toMatchObject({ reportDraft: { fields: { summary: correction }, evidenceAssetIds: [evidence.id] } });
+
+    const storage = isolatedDocxStorage();
+    const shared = (await generatePrivateDocxForWorkVersion(authorMemberUser.id, second.id, storage))!;
+    const listings = await domainCaller(peerMemberUser).output.listForWork({ workItemId });
+    expect(listings).toContainEqual(expect.objectContaining({ id: shared.outputId, visibility: "private", workVersionId: second.id }));
+    const reader = await getPrivateDocxDownloadForUser(peerMemberUser.id, shared.outputId, storage);
+    expect(reader).toMatchObject({ workVersionId: second.id, downloadUrl: `/api/work-outputs/${shared.outputId}/download` });
+    expect(reader).not.toHaveProperty("storageKey");
+    expect(await getPrivateDocxDownloadForUser(outsiderUser.id, shared.outputId, storage)).toBeUndefined();
+    const word = await inspectNativeDocx([...storage.blobs.values()][0]!);
+    for (const value of [correction, evidence.title]) expect(comparableText(word.text)).toContain(comparableText(value));
+    await author.output.revoke({ id: shared.outputId });
+    await expect(getPrivateDocxDownloadForUser(peerMemberUser.id, shared.outputId, storage)).rejects.toThrow(/revoked/);
+    await expect(generatePrivateDocxForWorkVersion(authorMemberUser.id, second.id, storage)).rejects.toThrow(/revoked/);
+
+    const restored = await author.reportDraft.restoreVersion({ workItemId, versionId: first.id, expectedRevision: revised.revision });
+    expect(restored.restoredFromVersionNumber).toBe(1);
+    const { draft: workingCopy } = await domainCaller(authorMemberUser).reportDraft.get({ workItemId });
+    expect(workingCopy).toMatchObject({ revision: restored.revision, fields: { summary: firstSummary }, evidenceAssetIds: [evidence.id] });
+    expect(await readSecond()).toEqual(approvedSnapshot);
+    expect(await reviewer.review.get({ id: secondReview.id })).toMatchObject({ status: "approved", versionNumber: 2 });
+    expect(await author.work.get({ id: workItemId })).toMatchObject({ currentVersionNumber: 2, status: "approved" });
+  });
+
   it("M1/L8: copyToPersonal allows only the active author, sanitizes school identity/evidence, and is idempotent", async () => {
     const db = (await getDb())!;
     const schoolAsset = await createAssetForUser(authorMemberUser.id, {
@@ -175,6 +315,7 @@ suite("PR #46 review findings — server & router MySQL integration", () => {
       organizationId: orgId,
     }))!;
 
+    await linkAssetToWorkForUser(authorMemberUser.id, { workItemId: schoolWork.id, assetId: schoolAsset!.id });
     const initialDraft = (await getReportDraftForUser(authorMemberUser.id, schoolWork.id))!;
     const savePayload = reportDraftSaveInput(initialDraft.draft, {
       workItemId: schoolWork.id,
@@ -219,7 +360,13 @@ suite("PR #46 review findings — server & router MySQL integration", () => {
     expect(copiedDraft.draft.evidenceAssetIds).toEqual([]);
     expect(copiedDraft.draft.reportIdentity?.schoolName).toBeUndefined();
     expect(copiedDraft.draft.reportIdentity?.schoolPrincipal).toBeUndefined();
-    expect(copiedDraft.draft.reportIdentity?.reportPreparer).toBe("أ. سعد المعد");
+    expect(copiedDraft.draft.reportIdentity?.reportPreparer).toBeUndefined();
+    expect(copiedDraft.draft.fields).toEqual({});
+    expect(copied1.title).toBe("تقرير شخصي جديد");
+    expect(copied1.currentVersionNumber).toBe(0);
+    const schoolSource = (await getReportDraftForUser(authorMemberUser.id, schoolWork.id))!;
+    expect(schoolSource.draft.fields.objectives).toBe("تهيئة الطلاب المستجدين");
+    expect(schoolSource.draft.evidenceAssetIds).toEqual([schoolAsset!.id]);
 
     // Repeated call is idempotent (L8)
     const copied2 = await domainCaller(authorMemberUser).work.copyToPersonal({ id: schoolWork.id });
@@ -325,7 +472,7 @@ suite("PR #46 review findings — server & router MySQL integration", () => {
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
-  it("M5/L9: self-evaluation restricts school writes/updates/deletes to owner/admin, blocks cross-school assets, and blocks generic pipelines", async () => {
+  it("M5/L9: self-evaluation limits committee contributions to assigned domains, protects school management, and checks asset scope", async () => {
     const db = (await getDb())!;
 
     await expect(
@@ -482,8 +629,7 @@ suite("PR #46 review findings — server & router MySQL integration", () => {
     });
     expect(personalCycle?.canEdit).toBe(true);
 
-    // NEXT-19 / O009: Admin delegates peerMemberUser onto committeeMembers -> peerMemberUser can rate indicators,
-    // but CANNOT change schoolCategory or escalate committeeMembers!
+    // The member can contribute only to teaching and learning in this cycle.
     const currentCycle = await domainCaller(adminUser).selfEvaluation.getCycle({ workItemId: cycleId });
     await domainCaller(adminUser).selfEvaluation.saveCycle({
       workItemId: cycleId,
@@ -505,6 +651,7 @@ suite("PR #46 review findings — server & router MySQL integration", () => {
     const delegatedView = await domainCaller(peerMemberUser).selfEvaluation.getCycle({ workItemId: cycleId });
     expect(delegatedView.canEdit).toBe(true);
     expect(delegatedView.canManageCommittee).toBe(false);
+    expect(delegatedView.editableDomain).toBe("teaching_learning");
 
     // Delegated committee member CANNOT change schoolCategory
     await expect(
@@ -538,6 +685,42 @@ suite("PR #46 review findings — server & router MySQL integration", () => {
     expect(memberSaved.draft.assessments["2-1-1-1"]?.level).toBe(3);
     expect(memberSaved.draft.committeeMembers).toHaveLength(1);
     expect(memberSaved.draft.committeeMembers[0]?.userId).toBe(peerMemberUser.id);
+    const scopedAction = {
+      id: "plan-learning", indicatorKey: "2-1-1-1", goal: "تحسين فرص التعلم",
+      action: "لقاء متابعة", ownerName: "عضو اللجنة", dueDate: "2026-12-01",
+      status: "planned" as const, linkedWorkItemId: null,
+    };
+    const contribution = {
+      workItemId: cycleId, expectedRevision: memberSaved.draft.revision,
+      executiveSummary: memberSaved.draft.executiveSummary,
+      assessments: memberSaved.draft.assessments,
+      improvementActions: [scopedAction],
+    };
+    await expect(domainCaller(peerMemberUser).selfEvaluation.saveCycle({
+      ...contribution, executiveSummary: "ملخص يشمل المجالات الأخرى",
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(domainCaller(peerMemberUser).selfEvaluation.saveCycle({
+      ...contribution,
+      assessments: {
+        ...contribution.assessments,
+        "1-1-1-1": { indicatorKey: "1-1-1-1", level: 2, rationale: "حكم جديد خارج اختصاص العضو", evidenceAssetIds: [] },
+      },
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(domainCaller(peerMemberUser).selfEvaluation.saveCycle({
+      ...contribution, improvementActions: [{ ...scopedAction, indicatorKey: "1-1-1-1" }],
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const planned = await domainCaller(peerMemberUser).selfEvaluation.saveCycle(contribution);
+    const linked = await domainCaller(peerMemberUser).selfEvaluation.createActionReport({
+      workItemId: cycleId, actionId: scopedAction.id, expectedRevision: planned.draft.revision,
+    });
+    const reopened = await domainCaller(adminUser).selfEvaluation.getCycle({ workItemId: cycleId });
+    expect(reopened.draft.improvementActions[0]).toMatchObject({
+      status: "planned", linkedWorkItemId: linked.reportWorkItemId,
+    });
+    const report = await getReportDraftForUser(adminUser.id, linked.reportWorkItemId);
+    expect(report?.draft.fields.recommendations).toContain(scopedAction.dueDate);
+    expect(report?.draft.fields.executionDate).toBeUndefined();
+    expect(report?.draft.fields.implementation).toBeUndefined();
   });
 
   it("L6/R18: account.exportMyData isolates personal data from other users/schools, strips secrets, logs audit, and rate-limits after 5 exports", async () => {

@@ -6,11 +6,18 @@ import React from 'react';
  * باقي الوظائف → النظام العادي (البنود) مع ميزات معياري
  */
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { LegacyUploadNotice, LEGACY_UPLOAD_MESSAGE } from "@/components/LegacyUploadNotice";
+import { TEACHER_PERFORMANCE_MODEL, teacherPerformanceEstimate } from "@shared/teacher-performance-model";
+import { getRoleStandardPackStatus } from "@shared/role-standards-catalog";
+import { hasPortfolioEvidence, criterionEvidenceCoverage } from "@/lib/performance-evidence-coverage";
 import { getEvidenceRemoteUrl } from "@/lib/evidence-upload-state";
+import { safeExternalHttpUrl } from "@/lib/safe-url";
+import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
+import { mergeUpdatedReportIdentity, toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
+import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
 import { aiFailureMessage } from "@/lib/ai-feedback";
 import { EvidenceClassificationReview, type EvidenceReviewProposal } from "@/components/EvidenceClassificationReview";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -42,7 +49,7 @@ import {
   ClipboardCheck, Handshake, UserCheck, Target,
   NotebookPen, Monitor, School, Award, PieChart, ListChecks,
   GripVertical, Move, FlaskConical, Activity, Megaphone, Share2, Globe, Copy, Link2, Settings,
-  ZoomIn, ZoomOut, RotateCcw, Maximize2, RefreshCw, Palette, MessageSquare, Send
+  ZoomIn, ZoomOut, RotateCcw, Maximize2, RefreshCw, Palette, MessageSquare, Send, Cloud, HardDrive, ExternalLink, ShieldCheck
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -170,7 +177,7 @@ const ADMIN_ASSISTANT_CRITERIA = makeSimpleCriteria("a", [
 
 // ===== أنواع الوظائف =====
 const JOB_TYPES = [
-  { id: "teacher", title: "معلم / معلمة", icon: GraduationCap, emoji: "👨‍🏫", criteria: TEACHER_CRITERIA, hasStandards: true, color: "#0097A7", desc: "نظام شامل يغطي 11 معيار و 45 مؤشر أداء وفق المعايير الرسمية" },
+  { id: "teacher", title: "معلم / معلمة", icon: GraduationCap, emoji: "👨‍🏫", criteria: TEACHER_CRITERIA, hasStandards: true, color: "#0097A7", desc: "بنود تقييم المعلم الـ11 مع أمثلة شواهد ومؤشرات داخلية" },
   { id: "principal", title: "مدير / مديرة مدرسة", icon: Building2, emoji: "👔", criteria: PRINCIPAL_CRITERIA, hasStandards: true, color: "#2563EB", desc: "معايير القيادة المدرسية والإدارة التعليمية والتطوير المهني" },
   { id: "vice_principal", title: "وكيل / وكيلة مدرسة", icon: ClipboardList, emoji: "📋", criteria: VICE_PRINCIPAL_CRITERIA, hasStandards: true, color: "#7C3AED", desc: "معايير الإشراف على الشؤون التعليمية والإدارية بالمدرسة" },
   { id: "counselor", title: "موجه/ة طلابي/ة", icon: Users, emoji: "🤝", criteria: COUNSELOR_CRITERIA, hasStandards: true, color: "#0891B2", desc: "معايير التوجيه والإرشاد الطلابي والدعم النفسي والاجتماعي" },
@@ -384,6 +391,8 @@ function serializeState(data: {
   criteriaData: Record<string, CriterionData>; personalInfo: any;
   customCriteria: Criterion[]; currentCriterionIndex: number;
   activeTab: string; expandedSubEvidence: string | null;
+  coreWorkId?: number | null;
+  syncedEvidenceAssetIds?: Record<string, number>;
 }) {
   try {
     // حفظ الصور الصغيرة فقط لتجنب تجاوز حد localStorage
@@ -491,6 +500,8 @@ export default function PerformanceEvidence() {
     });
   }, [dbTemplates]);
   const [portfolioId, setPortfolioId] = useState<number | null>(null);
+  const [coreWorkId, setCoreWorkId] = useState<number | null>(null);
+  const [syncedEvidenceAssetIds, setSyncedEvidenceAssetIds] = useState<Record<string, number>>({});
   const [currentCriterionIndex, setCurrentCriterionIndex] = useState(0);
   const [expandedSubEvidence, setExpandedSubEvidence] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -500,7 +511,8 @@ export default function PerformanceEvidence() {
   const [shareExpiryDays, setShareExpiryDays] = useState(30);
   const [showShareSettings, setShowShareSettings] = useState(false);
   const [shareAccessCode, setShareAccessCode] = useState("");
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [sharedLink, setSharedLink] = useState<{ url: string; hasAccessCode: boolean } | null>(null);
+  const shareUrl = sharedLink?.url;
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [showAIAssistant, setShowAIAssistant] = useState(false);
 
@@ -533,6 +545,35 @@ export default function PerformanceEvidence() {
   const createUserThemeMut = trpc.userThemes.create.useMutation();
   const deleteUserThemeMut = trpc.userThemes.delete.useMutation();
   const trpcUtils = trpc.useUtils();
+  const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, {
+    enabled: isAuthenticated,
+    retry: false,
+  });
+  const didAutoFillRef = useRef(false);
+  const coverageMatrixQuery = trpc.domain.standards.coverageMatrix.useQuery(
+    { packId: TEACHER_PERFORMANCE_MODEL.packId },
+    { enabled: isAuthenticated && (!selectedJob || selectedJob.id === "teacher"), retry: false },
+  );
+  const standardsListQuery = trpc.domain.standards.list.useQuery(
+    { activeOnly: true },
+    { enabled: isAuthenticated && selectedJob?.id === "teacher", retry: false },
+  );
+  const perfEvidenceQuery = trpc.domain.performanceEvidence.get.useQuery(undefined, {
+    enabled: isAuthenticated,
+    retry: false,
+  });
+  const savePerfEvidenceMutation = trpc.domain.performanceEvidence.save.useMutation();
+  const createCoreWorkMutation = trpc.domain.work.create.useMutation();
+  const saveCoreDraftMutation = trpc.domain.reportDraft.save.useMutation();
+  const createAssetRefMutation = trpc.domain.asset.createReference.useMutation();
+  const linkAssetToWorkMutation = trpc.domain.asset.linkToWork.useMutation();
+  const seedOfficialPacksMutation = trpc.domain.standards.seedOfficialPacks.useMutation();
+  const linkAssetToStandardMutation = trpc.domain.standards.linkAsset.useMutation();
+  const reusableGrantsQuery = trpc.shareGrant.listReusableForPersonal.useQuery(undefined, {
+    enabled: isAuthenticated,
+    retry: false,
+  });
+  const [linkingGrantId, setLinkingGrantId] = useState<number | null>(null);
   const [showSaveThemeDialog, setShowSaveThemeDialog] = useState(false);
   const [newThemeNameInput, setNewThemeNameInput] = useState('');
 
@@ -589,6 +630,7 @@ export default function PerformanceEvidence() {
     evaluator: "", evaluatorRole: "مدير المدرسة", date: "",
     extraLogo: "",
     reportTitle: "شواهد الأداء الوظيفي",
+    performanceModelVersion: "",
   });
 
   const [criteriaData, setCriteriaData] = useState<Record<string, CriterionData>>({});
@@ -608,7 +650,10 @@ export default function PerformanceEvidence() {
   const handleSelectJob = (job: typeof JOB_TYPES[0]) => {
     setSelectedJob(job);
     setCustomCriteria([]);
+    setCoreWorkId(null);
+    setSyncedEvidenceAssetIds({});
     initCriteriaData(job.criteria);
+    setPersonalInfo(prev => ({ ...prev, performanceModelVersion: job.id === "teacher" ? TEACHER_PERFORMANCE_MODEL.version : "" }));
     setStep("dashboard");
   };
 
@@ -631,7 +676,21 @@ export default function PerformanceEvidence() {
         setCurrentCriterionIndex(saved.currentCriterionIndex || 0);
         setActiveTab(saved.activeTab || "criteria");
         setExpandedSubEvidence(saved.expandedSubEvidence || null);
-        if (saved.personalInfo) setPersonalInfo(saved.personalInfo);
+        if (typeof saved.coreWorkId === "number") setCoreWorkId(saved.coreWorkId);
+        if (saved.syncedEvidenceAssetIds && typeof saved.syncedEvidenceAssetIds === "object") {
+          setSyncedEvidenceAssetIds(saved.syncedEvidenceAssetIds);
+        }
+        if (saved.personalInfo) {
+          setPersonalInfo({
+            ...saved.personalInfo,
+            performanceModelVersion:
+              job.id === "teacher"
+                ? saved.personalInfo.performanceModelVersion || TEACHER_PERFORMANCE_MODEL.version
+                : saved.personalInfo.performanceModelVersion ?? "",
+          });
+        } else if (job.id === "teacher") {
+          setPersonalInfo(prev => ({ ...prev, performanceModelVersion: TEACHER_PERFORMANCE_MODEL.version }));
+        }
         if (saved.customCriteria) setCustomCriteria(saved.customCriteria);
         if (saved.themeId) {
           // محاولة استعادة القالب من allThemes (قوالب DB) أو الافتراضي
@@ -666,6 +725,66 @@ export default function PerformanceEvidence() {
     setStateRestored(true);
   }, [stateRestored]);
 
+  useEffect(() => {
+    if (!stateRestored || didAutoFillRef.current) return;
+    if (isAuthenticated && orgsQuery.isLoading) return;
+    didAutoFillRef.current = true;
+    const primaryOrg = Array.isArray(orgsQuery.data) ? orgsQuery.data[0] : undefined;
+    const patch = resolveAutoFillIdentity({
+      org: primaryOrg ?? null,
+      current: {
+        schoolName: personalInfo.school,
+        reportPreparer: personalInfo.name,
+        schoolPrincipal: personalInfo.evaluator,
+      },
+    });
+    if (!patch.schoolName && !patch.reportPreparer && !patch.schoolPrincipal) return;
+    setPersonalInfo(prev => ({
+      ...prev,
+      ...(prev.school.trim() ? {} : patch.schoolName ? { school: patch.schoolName } : {}),
+      ...(prev.name.trim() ? {} : patch.reportPreparer ? { name: patch.reportPreparer } : {}),
+      ...(prev.evaluator.trim() ? {} : patch.schoolPrincipal ? { evaluator: patch.schoolPrincipal } : {}),
+    }));
+  }, [stateRestored, isAuthenticated, orgsQuery.data, orgsQuery.isLoading, personalInfo.school, personalInfo.name, personalInfo.evaluator]);
+
+  // Hydrate authenticated teacher ratings from domain.performanceEvidence.get when server holds saved ratings
+  useEffect(() => {
+    const serverData = perfEvidenceQuery.data;
+    if (!isAuthenticated || !serverData || !serverData.ratings || Object.keys(serverData.ratings).length === 0) {
+      return;
+    }
+    const teacherJob = JOB_TYPES.find(j => j.id === "teacher");
+    if (!teacherJob) return;
+    if (!selectedJob) {
+      setSelectedJob(teacherJob);
+      setStep("dashboard");
+      setPersonalInfo(prev => ({
+        ...prev,
+        performanceModelVersion: TEACHER_PERFORMANCE_MODEL.version,
+      }));
+    }
+    if (!selectedJob || selectedJob.id === "teacher") {
+      setCriteriaData(prev => {
+        const next = { ...prev };
+        let changed = false;
+        for (const c of teacherJob.criteria) {
+          const existing = next[c.id] ?? { score: 0, notes: "", evidences: [], customSubEvidences: [] };
+          const serverScore = serverData.ratings[c.id]?.score;
+          if (typeof serverScore === "number" && existing.score === 0) {
+            next[c.id] = { ...existing, score: serverScore };
+            changed = true;
+          } else if (!next[c.id]) {
+            next[c.id] = existing;
+          }
+        }
+        return changed ? next : prev;
+      });
+      if (typeof serverData.workItemId === "number" && !coreWorkId) {
+        setCoreWorkId(serverData.workItemId);
+      }
+    }
+  }, [isAuthenticated, perfEvidenceQuery.data, selectedJob, coreWorkId]);
+
   // ===== حفظ الـ state تلقائياً عند كل تغيير (مع تأجيل أثناء الرفع) =====
   useEffect(() => {
     if (!selectedJob || step === "select") return;
@@ -675,9 +794,9 @@ export default function PerformanceEvidence() {
     // navigation/logout before prepareLogout has a write to wait for.
     if (confirmingEvidence.current.size === 0) {
       saveStateToStorage({ step, jobId: selectedJob.id, themeId: selectedTheme.id,
-        criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence });
+        criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds });
     }
-  }, [step, selectedJob, selectedTheme, criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence]);
+  }, [step, selectedJob, selectedTheme, criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds]);
 
   // ===== حفظ تلقائي عند إغلاق المتصفح أو الانتقال =====
   useEffect(() => {
@@ -687,7 +806,7 @@ export default function PerformanceEvidence() {
         saveStateToStorage({
           step, jobId: selectedJob.id, themeId: selectedTheme.id,
           criteriaData, personalInfo, customCriteria,
-          currentCriterionIndex, activeTab, expandedSubEvidence,
+          currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds,
         });
       } catch { /* ignore - localStorage might be full */ }
     };
@@ -699,7 +818,7 @@ export default function PerformanceEvidence() {
           saveStateToStorage({
             step, jobId: selectedJob.id, themeId: selectedTheme.id,
             criteriaData, personalInfo, customCriteria,
-            currentCriterionIndex, activeTab, expandedSubEvidence,
+            currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds,
           });
         } catch { /* ignore */ }
       }
@@ -709,7 +828,7 @@ export default function PerformanceEvidence() {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [selectedJob, step, selectedTheme, criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence]);
+  }, [selectedJob, step, selectedTheme, criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds]);
 
   // ===== حسابات تحليل الفجوات =====
   const gapAnalysis = useMemo(() => {
@@ -719,17 +838,15 @@ export default function PerformanceEvidence() {
     let missedCriteria = 0;
 
     allCriteria.forEach((c) => {
-      const data = criteriaData[c.id];
-      if (!data) { missedCriteria++; return; }
-      const evCount = data.evidences.length;
-      totalEvidences += evCount;
-      if (data.score >= 4 && evCount > 0) coveredCriteria++;
-      else if (evCount > 0 || data.score > 0) partialCriteria++;
+      const { count, status } = criterionEvidenceCoverage(criteriaData[c.id]?.evidences);
+      totalEvidences += count;
+      if (status === "complete") coveredCriteria++;
+      else if (status === "partial") partialCriteria++;
       else missedCriteria++;
     });
 
     const percentage = allCriteria.length > 0
-      ? Math.round(((coveredCriteria + partialCriteria * 0.5) / allCriteria.length) * 100)
+      ? Math.round((coveredCriteria / allCriteria.length) * 100)
       : 0;
 
     return { totalEvidences, coveredCriteria, partialCriteria, missedCriteria, percentage };
@@ -745,13 +862,13 @@ export default function PerformanceEvidence() {
       std.items.forEach(item => {
         totalIndicators++;
         const data = criteriaData[std.id];
-        if (data && data.evidences.some(e => e.subEvidenceId === item.id)) {
+        if (data && data.evidences.some(e => hasPortfolioEvidence(e) && e.subEvidenceId === item.id)) {
           coveredIndicators++;
         }
         // حساب البنود الفرعية أيضاً
         (item.subItems || []).forEach(sub => {
           totalIndicators++;
-          if (data && data.evidences.some(e => e.subEvidenceId === sub.id)) {
+          if (data && data.evidences.some(e => hasPortfolioEvidence(e) && e.subEvidenceId === sub.id)) {
             coveredIndicators++;
           }
         });
@@ -1507,6 +1624,240 @@ export default function PerformanceEvidence() {
   // ===== Save & Calculations =====
   const [isSaving, setIsSaving] = useState(false);
 
+  const linkGrantedSchoolAsset = async (grant: {
+    grantId: number;
+    assetId: number;
+    title: string;
+    sanitizedSummary: string | null;
+  }) => {
+    if (!selectedJob || !isAuthenticated || !currentCriterion) return;
+    setLinkingGrantId(grant.grantId);
+    try {
+      let targetCoreWorkId = coreWorkId;
+      if (!targetCoreWorkId) {
+        const created = await createCoreWorkMutation.mutateAsync({
+          title: (personalInfo.reportTitle || selectedJob.title || "شواهد الأداء الوظيفي").trim().slice(0, 255),
+          type: "report",
+          ownerType: "personal",
+        });
+        if (!created?.id) return;
+        targetCoreWorkId = created.id;
+        setCoreWorkId(created.id);
+      }
+
+      await linkAssetToWorkMutation.mutateAsync({
+        workItemId: targetCoreWorkId,
+        assetId: grant.assetId,
+        role: "supporting_material",
+        caption: `${currentCriterion.title} — شاهد مدرسي مأذون (منزوع بيانات الطلاب)`.slice(0, 1000),
+      });
+
+      if (selectedJob.id === "teacher") {
+        let standardRows = Array.isArray(standardsListQuery.data) ? standardsListQuery.data : [];
+        const targetModelCriterion = TEACHER_PERFORMANCE_MODEL.criteria[currentCriterionIndex];
+        if (targetModelCriterion) {
+          if (!standardRows.some(row => row.standardKey === targetModelCriterion.key)) {
+            await seedOfficialPacksMutation
+              .mutateAsync({ packId: TEACHER_PERFORMANCE_MODEL.packId })
+              .catch(() => undefined);
+            standardRows = await trpcUtils.domain.standards.list
+              .fetch({ activeOnly: true })
+              .catch(() => standardRows);
+          }
+          const stdRow = standardRows.find(row => row.standardKey === targetModelCriterion.key);
+          if (stdRow?.id) {
+            await linkAssetToStandardMutation.mutateAsync({
+              assetId: grant.assetId,
+              standardVersionId: stdRow.id,
+              note: `${grant.title} (شاهد مدرسي مأذون — منزوع بيانات الطلاب)`.slice(0, 1000),
+            });
+          }
+        }
+      }
+
+      await Promise.all([
+        trpcUtils.domain.standards.coverageMatrix.invalidate({ packId: TEACHER_PERFORMANCE_MODEL.packId }),
+        trpcUtils.domain.work.get.invalidate({ id: targetCoreWorkId }),
+      ]);
+      toast.success("تم ربط الشاهد المدرسي المأذون (منزوع بيانات الطلاب) بملف الأداء الشخصي.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر ربط الشاهد المدرسي المأذون.");
+    } finally {
+      setLinkingGrantId(null);
+    }
+  };
+
+  const syncCoreWorkspace = useCallback(async () => {
+    if (!selectedJob || !isAuthenticated) return;
+    let targetCoreWorkId = coreWorkId;
+    if (!targetCoreWorkId) {
+      const created = await createCoreWorkMutation.mutateAsync({
+        title: (personalInfo.reportTitle || selectedJob.title || "شواهد الأداء الوظيفي").trim().slice(0, 255),
+        type: "report",
+        ownerType: "personal",
+      });
+      if (!created?.id) return;
+      targetCoreWorkId = created.id;
+    }
+
+    const nextSyncedRefs = { ...syncedEvidenceAssetIds };
+    let standardRows = Array.isArray(standardsListQuery.data) ? standardsListQuery.data : [];
+
+    for (let criterionIdx = 0; criterionIdx < allCriteria.length; criterionIdx++) {
+      const criterion = allCriteria[criterionIdx];
+      const cData = criteriaData[criterion.id];
+      if (!cData) continue;
+      for (const ev of cData.evidences) {
+        if (nextSyncedRefs[ev.id]) continue;
+        const linkCandidate = safeExternalHttpUrl(ev.uploadedUrl) || safeExternalHttpUrl(ev.link);
+        const formText = ev.formData
+          ? Object.values(ev.formData).map(v => v.trim()).filter(Boolean).join(" — ")
+          : "";
+        const textBody = [ev.text.trim(), formText].filter(Boolean).join("\n").trim();
+
+        let createdAsset: { id: number } | undefined;
+        if (linkCandidate) {
+          createdAsset = await createAssetRefMutation.mutateAsync({
+            title: (ev.fileName || criterion.title).trim().slice(0, 255) || "شاهد أداء وظيفي",
+            kind: "link",
+            externalUrl: linkCandidate,
+            ownerType: "personal",
+          });
+        } else if (textBody.length >= 2) {
+          createdAsset = await createAssetRefMutation.mutateAsync({
+            title: `${criterion.title}`.trim().slice(0, 255) || "شاهد أداء وظيفي",
+            kind: "text",
+            text: textBody.slice(0, 10000),
+            ownerType: "personal",
+          });
+        }
+
+        if (createdAsset?.id) {
+          nextSyncedRefs[ev.id] = createdAsset.id;
+          await linkAssetToWorkMutation.mutateAsync({
+            workItemId: targetCoreWorkId,
+            assetId: createdAsset.id,
+            role: "evidence",
+            caption: criterion.title.slice(0, 1000),
+          });
+
+          if (selectedJob.id === "teacher") {
+            const targetModelCriterion = TEACHER_PERFORMANCE_MODEL.criteria[criterionIdx];
+            if (targetModelCriterion) {
+              if (!standardRows.some(row => row.standardKey === targetModelCriterion.key)) {
+                await seedOfficialPacksMutation
+                  .mutateAsync({ packId: TEACHER_PERFORMANCE_MODEL.packId })
+                  .catch(() => undefined);
+                standardRows = await trpcUtils.domain.standards.list
+                  .fetch({ activeOnly: true })
+                  .catch(() => standardRows);
+              }
+              const stdRow = standardRows.find(row => row.standardKey === targetModelCriterion.key);
+              if (stdRow?.id) {
+                await linkAssetToStandardMutation
+                  .mutateAsync({
+                    assetId: createdAsset.id,
+                    standardVersionId: stdRow.id,
+                    note: criterion.title.slice(0, 1000),
+                  })
+                  .catch(() => undefined);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const customTemplate = REPORT_TEMPLATE_DEFINITIONS.custom;
+    const existingDraft = coreWorkId
+      ? await trpcUtils.domain.reportDraft.get.fetch({ workItemId: targetCoreWorkId }).catch(() => null)
+      : null;
+    const teacherSelf =
+      selectedJob.id === "teacher" && personalInfo.performanceModelVersion === TEACHER_PERFORMANCE_MODEL.version
+        ? teacherPerformanceEstimate(criteriaData)
+        : null;
+    const summaryLines = [
+      `ملف شواهد الأداء الوظيفي — ${selectedJob.title}`,
+      selectedJob.id === "teacher"
+        ? `النموذج الرسمي: ${TEACHER_PERFORMANCE_MODEL.packId} (${TEACHER_PERFORMANCE_MODEL.version})`
+        : "",
+      teacherSelf?.value !== null && teacherSelf
+        ? `التقدير الذاتي الموزون: ${teacherSelf.value.toFixed(2)} من 5 (${teacherSelf.rated}/${teacherSelf.total})`
+        : "",
+      `تغطية البنود بالشواهد المحلية: ${gapAnalysis.percentage}% (${gapAnalysis.coveredCriteria}/${allCriteria.length})`,
+    ].filter(Boolean).join("\n");
+
+    const activeTemplateId = existingDraft?.draft.templateId ?? "custom";
+    const activeTemplateVersionId = existingDraft?.draft.templateVersionId ?? `${customTemplate.id}@${customTemplate.version}`;
+    const activeFieldDefs = toMutableFieldDefinitions(
+      existingDraft?.draft.fieldDefinitions?.length
+        ? existingDraft.draft.fieldDefinitions
+        : customTemplate.fields,
+    );
+
+    await saveCoreDraftMutation.mutateAsync({
+      workItemId: targetCoreWorkId,
+      expectedRevision: existingDraft?.draft.revision ?? 0,
+      schemaVersion: 2,
+      templateId: activeTemplateId,
+      templateVersionId: activeTemplateVersionId,
+      themeId: existingDraft?.draft.themeId ?? "formal",
+      fontFamily: existingDraft?.draft.fontFamily ?? "Cairo",
+      fieldDefinitions: activeFieldDefs,
+      fields: { ...(existingDraft?.draft.fields ?? {}), summary: summaryLines },
+      reportIdentity: mergeUpdatedReportIdentity(existingDraft?.draft.reportIdentity, {
+        schoolName: personalInfo.school,
+        reportPreparer: personalInfo.name,
+      }),
+      evidenceAssetIds: Array.from(new Set(Object.values(nextSyncedRefs))),
+    });
+
+    setCoreWorkId(targetCoreWorkId);
+    setSyncedEvidenceAssetIds(nextSyncedRefs);
+    if (selectedJob.id === "teacher") {
+      const validRatings: Record<string, { score: number }> = {};
+      for (const crit of TEACHER_PERFORMANCE_MODEL.criteria) {
+        const s = criteriaData[crit.id]?.score;
+        if (typeof s === "number" && Number.isInteger(s) && s >= 1 && s <= 5) {
+          validRatings[crit.id] = { score: s };
+        }
+      }
+      if (Object.keys(validRatings).length > 0) {
+        await savePerfEvidenceMutation
+          .mutateAsync({
+            ratings: validRatings,
+          })
+          .catch(() => undefined);
+      }
+    }
+    await Promise.all([
+      trpcUtils.domain.standards.coverageMatrix.invalidate(),
+      trpcUtils.domain.work.list.invalidate(),
+      trpcUtils.domain.performanceEvidence.get.invalidate(),
+    ]).catch(() => undefined);
+  }, [
+    allCriteria,
+    coreWorkId,
+    createAssetRefMutation,
+    createCoreWorkMutation,
+    criteriaData,
+    gapAnalysis.coveredCriteria,
+    gapAnalysis.percentage,
+    isAuthenticated,
+    linkAssetToStandardMutation,
+    linkAssetToWorkMutation,
+    personalInfo,
+    saveCoreDraftMutation,
+    seedOfficialPacksMutation,
+    selectedJob,
+    standardsListQuery.data,
+    syncedEvidenceAssetIds,
+    trpcUtils.domain.reportDraft.get,
+    trpcUtils.domain.standards.coverageMatrix,
+    trpcUtils.domain.standards.list,
+    trpcUtils.domain.work.list,
+  ]);
+
   const saveReport = async () => {
     if (!selectedJob) return;
     if (!isAuthenticated) { toast.error("سجّل الدخول لحفظ بياناتك الخاصة"); return; }
@@ -1523,15 +1874,20 @@ export default function PerformanceEvidence() {
       });
       if (savedId) {
         toast.success("تم حفظ البيانات في السحابة بنجاح!");
+        try {
+          await syncCoreWorkspace();
+        } catch {
+          // Non-blocking core sync: legacy save succeeded and mock servers remain unaffected
+        }
       } else {
-        const fallback = { step, personalInfo, criteriaData, jobId: selectedJob.id, themeId: selectedTheme.id, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, timestamp: Date.now() };
+        const fallback = { step, personalInfo, criteriaData, jobId: selectedJob.id, themeId: selectedTheme.id, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, timestamp: Date.now() };
         if (await saveStateDurably(fallback)) {
           saveOfflineData(OFFLINE_DRAFT_KEY, fallback);
           toast.warning("تعذر الحفظ السحابي؛ احتُفظ بنسخة محلية آمنة لاستعادتها لاحقاً.");
         } else { toast.error("تعذر الحفظ محليًا وفي الخادم. أبق الصفحة مفتوحة وأعد المحاولة."); }
       }
     } catch {
-      const fallback = { step, personalInfo, criteriaData, jobId: selectedJob.id, themeId: selectedTheme.id, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, timestamp: Date.now() };
+      const fallback = { step, personalInfo, criteriaData, jobId: selectedJob.id, themeId: selectedTheme.id, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, timestamp: Date.now() };
       saveStateToStorage(fallback);
       saveOfflineData(OFFLINE_DRAFT_KEY, fallback);
       toast.error("فشل الحفظ، يرجى المحاولة مرة أخرى");
@@ -1539,17 +1895,36 @@ export default function PerformanceEvidence() {
     setIsSaving(false);
   };
 
-  const totalScore = Object.values(criteriaData).reduce((sum, c) => sum + c.score, 0);
-  const maxScore = allCriteria.length * 5;
-  const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
-  const getGrade = (pct: number) => {
-    if (pct >= 90) return { label: "ممتاز", color: "#16A34A" };
-    if (pct >= 80) return { label: "جيد جداً", color: "#2563EB" };
-    if (pct >= 70) return { label: "جيد", color: "#CA8A04" };
-    if (pct >= 60) return { label: "مقبول", color: "#EA580C" };
-    return { label: "ضعيف", color: "#DC2626" };
-  };
-
+  const percentage = gapAnalysis.percentage;
+  const coverageColor = "#0f766e";
+  const isTeacherFile = selectedJob?.id === "teacher";
+  const selfEstimate = isTeacherFile && personalInfo.performanceModelVersion === TEACHER_PERFORMANCE_MODEL.version
+    ? teacherPerformanceEstimate(criteriaData) : null;
+  const coreCoverage = useMemo(() => {
+    const data = coverageMatrixQuery.data as
+      | { totalStandards?: unknown; coveredStandards?: unknown; verifiedStandards?: unknown; coveragePercent?: unknown; standardsWithFile?: unknown }
+      | undefined;
+    if (
+      data &&
+      typeof data.totalStandards === "number" &&
+      typeof data.coveredStandards === "number" &&
+      typeof data.coveragePercent === "number"
+    ) {
+      return {
+        totalStandards: data.totalStandards,
+        coveredStandards: data.coveredStandards,
+        verifiedStandards: typeof data.verifiedStandards === "number" ? data.verifiedStandards : 0,
+        coveragePercent: data.coveragePercent,
+        standardsWithFile: typeof data.standardsWithFile === "number" ? data.standardsWithFile : 0,
+      };
+    }
+    return null;
+  }, [coverageMatrixQuery.data]);
+  const reflectionSummary = selfEstimate
+    ? selfEstimate.value === null
+      ? `التقدير الذاتي الموزون ينتظر اكتمال البنود (${selfEstimate.rated}/${selfEstimate.total}).`
+      : `التقدير الذاتي الموزون ${selfEstimate.value.toFixed(2)} من 5.`
+    : isTeacherFile ? "سُجلت التقديرات من دون إصدار مطابق للنموذج المحدد." : "تعرض البنود تقديرات صاحب الملف.";
   const [pdfProgress, setPdfProgress] = useState({ current: 0, total: 0 });
   const handleExportPDF = async () => {
     setIsExporting(true);
@@ -1660,7 +2035,7 @@ export default function PerformanceEvidence() {
         if (!data) continue;
         const subs: any[] = [];
         for (const sub of criterion.subEvidences) {
-          const evidences = data.evidences.filter(e => e.subEvidenceId === sub.id);
+          const evidences = data.evidences.filter(e => hasPortfolioEvidence(e) && e.subEvidenceId === sub.id);
           if (evidences.length === 0) continue;
           const fields: { label: string; value: string }[] = [];
           evidences.forEach(ev => {
@@ -1722,27 +2097,22 @@ export default function PerformanceEvidence() {
       toast.error("يجب تسجيل الدخول أولاً لمشاركة الملف كرابط");
       return;
     }
-    // حفظ أولاً إذا لم يكن محفوظاً
-    let currentPortfolioId = portfolio.id;
-    if (!currentPortfolioId) {
-      toast.info("جاري حفظ الملف أولاً...");
-      const savedId = await portfolio.savePortfolio({
-        jobId: selectedJob!.id,
-        jobTitle: selectedJob!.title,
+    if (!selectedJob || isSharing) return;
+    setIsSharing(true);
+    try {
+      const currentPortfolioId = await portfolio.savePortfolio({
+        jobId: selectedJob.id,
+        jobTitle: selectedJob.title,
         personalInfo,
         criteriaData,
         customCriteria,
         themeId: selectedTheme.id,
         completionPercentage: percentage,
       });
-      if (!savedId) {
-        toast.error("فشل حفظ الملف");
+      if (!currentPortfolioId) {
+        toast.error("تعذّر حفظ آخر تعديل. أعد الحفظ قبل إنشاء رابط المشاركة.");
         return;
       }
-      currentPortfolioId = savedId;
-    }
-    setIsSharing(true);
-    try {
       const result = await shareMutation.mutateAsync({
         portfolioId: currentPortfolioId,
         expiresInDays: shareExpiryDays,
@@ -1750,13 +2120,18 @@ export default function PerformanceEvidence() {
         password: shareAccessCode.trim() || undefined,
       });
       const url = `${window.location.origin}/share/${result.token}`;
-      setShareUrl(url);
-      await navigator.clipboard.writeText(url);
-      toast.success(shareAccessCode.trim() ? "تم نسخ الرابط. أرسل رمز الوصول للمستلم عبر قناة آمنة." : "تم نسخ رابط المشاركة!");
+      setSharedLink({ url, hasAccessCode: Boolean(shareAccessCode.trim()) });
+      try {
+        await navigator.clipboard.writeText(url);
+        toast.success(shareAccessCode.trim() ? "تم نسخ الرابط. أرسل رمز الوصول للمستلم عبر قناة آمنة." : "تم نسخ رابط المشاركة!");
+      } catch {
+        toast.success("تم إنشاء الرابط. يمكنك نسخه من الحقل أدناه.");
+      }
     } catch {
       toast.error("فشل إنشاء رابط المشاركة");
+    } finally {
+      setIsSharing(false);
     }
-    setIsSharing(false);
   };
 
   const currentCriterion = allCriteria[currentCriterionIndex];
@@ -2103,7 +2478,7 @@ export default function PerformanceEvidence() {
   if (step === "select") {
     return (
       <div className="min-h-screen pb-20 lg:pb-0 bg-gradient-to-b from-background to-muted/30 p-3 sm:p-4 md:p-8" dir="rtl">
-        <div className="max-w-5xl mx-auto">
+        <main className="max-w-5xl mx-auto">
           <button type="button" onClick={() => navigate("/")} className="flex items-center gap-1.5 sm:gap-2 text-muted-foreground hover:text-foreground mb-5 sm:mb-8 transition-colors group">
             <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform group-hover:-translate-x-1" /><span className="text-xs sm:text-sm">العودة للرئيسية</span>
           </button>
@@ -2157,6 +2532,12 @@ export default function PerformanceEvidence() {
                           <div className="flex items-center gap-1.5 sm:gap-2 mb-0.5 sm:mb-1 flex-wrap">
                             <h3 className={`font-black text-foreground ${isTeacher ? 'text-base sm:text-xl' : 'text-sm sm:text-base'}`} style={{ fontFamily: "var(--font-heading)" }}>{job.title}</h3>
                             {isTeacher && <Badge className="bg-teal-600 text-white text-[9px] sm:text-[10px] hover:bg-teal-700">الأكثر استخداماً</Badge>}
+                            {isTeacher && ((coverageMatrixQuery.data?.verifiedStandards ?? 0) > 0 || coverageMatrixQuery.data?.rows?.some(r => r.status === "verified_proof" || r.verificationStatus === "verified")) && (
+                              <Badge className="bg-emerald-600 text-white text-[9px] sm:text-[10px] hover:bg-emerald-700">
+                                موثق تربوياً ({coverageMatrixQuery.data?.verifiedStandards ?? 0}/{coverageMatrixQuery.data?.totalStandards ?? 11})
+                              </Badge>
+                            )}
+                            {!isTeacher && <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800 text-[9px]">نموذج سيرس (O009)</Badge>}
                           </div>
                           <p className="text-[10px] sm:text-xs text-muted-foreground mb-1.5 sm:mb-2 line-clamp-2">{job.desc}</p>
                           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
@@ -2190,7 +2571,7 @@ export default function PerformanceEvidence() {
               );
             })}
           </div>
-        </div>
+        </main>
       </div>
     );
   }
@@ -2199,11 +2580,11 @@ export default function PerformanceEvidence() {
   // ===== الخطوة 2: لوحة التحكم الرئيسية =====
   // ======================================================================
   if (step === "dashboard") {
-    const grade = getGrade(percentage);
+
     return (
       <div className="min-h-screen pb-20 lg:pb-0 bg-background p-3 sm:p-4 md:p-6" dir="rtl">
         <input type="file" aria-label="إضافة ملفات للمراجعة" ref={smartUploadRef} className="hidden" accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx" multiple onChange={handleSmartUpload} />
-        <div className="max-w-6xl mx-auto">
+        <main className="max-w-6xl mx-auto">
 
           {/* ===== Header Bar - Mobile Optimized ===== */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 mb-4 sm:mb-6 bg-card/80 backdrop-blur-sm rounded-xl p-2.5 sm:p-3 border border-border/40 shadow-sm">
@@ -2245,12 +2626,12 @@ export default function PerformanceEvidence() {
               </Tooltip>
             </div>
             <div className="flex items-center gap-2 sm:gap-3">
-              <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg" style={{ backgroundColor: grade.color + '12' }}>
-                <span className="text-base sm:text-xl font-black" style={{ color: grade.color }}>{percentage}%</span>
-                <span className="text-[10px] sm:text-xs font-medium" style={{ color: grade.color }}>{grade.label}</span>
+              <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg" style={{ backgroundColor: coverageColor + '12' }}>
+                <span className="text-base sm:text-xl font-black" style={{ color: coverageColor }}>{percentage}%</span>
+                <span className="text-[10px] sm:text-xs font-medium" style={{ color: coverageColor }}>تغطية البنود بالشواهد</span>
               </div>
               <Button onClick={() => setStep("final-review")} size="sm" className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 px-2.5 sm:px-3">
-                <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" /><span className="hidden sm:inline">التقييم النهائي</span><span className="sm:hidden">التقييم</span>
+                <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" /><span className="hidden sm:inline">ملخص الشواهد</span><span className="sm:hidden">الملخص</span>
               </Button>
             </div>
           </div>
@@ -2267,10 +2648,78 @@ export default function PerformanceEvidence() {
                 <h1 className="text-lg sm:text-xl md:text-2xl font-black text-foreground truncate" style={{ fontFamily: "var(--font-heading)" }}>
                   {selectedJob?.title}
                 </h1>
+                {selectedJob && selectedJob.id !== "teacher" && (
+                  <p className="text-[10px] sm:text-xs text-amber-700 font-semibold mt-0.5">
+                    {getRoleStandardPackStatus(selectedJob.id).sourceNoteAr}
+                  </p>
+                )}
                 {selectedJob?.hasStandards && (
-                  <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5 truncate">نظام المعايير الرسمي · {indicatorsCoverage?.covered || 0}/{indicatorsCoverage?.total || 0} بند مغطى</p>
+                  <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5 truncate">
+                    {selectedJob.id === "teacher" ? "نظام المعايير الرسمي · " : "عناصر استرشادية · "}
+                    {indicatorsCoverage?.covered || 0}/{indicatorsCoverage?.total || 0} بند مغطى
+                  </p>
                 )}
               </div>
+            </div>
+
+            <div
+              data-testid="perf-core-sync-panel"
+              className="mt-3 rounded-xl border border-teal-200/80 bg-teal-50/70 p-3 text-xs text-slate-800"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-teal-900">
+                  {coreWorkId ? <Cloud className="h-4 w-4 shrink-0 text-teal-700" /> : <HardDrive className="h-4 w-4 shrink-0 text-teal-700" />}
+                  <span data-testid="perf-core-sync-badge">
+                    {coreWorkId
+                      ? `متزامن مع النواة السحابية (عمل #${coreWorkId})`
+                      : "محفوظ محليًا (مشفر) / مسودة سابقة — اضغط «حفظ» للمزامنة مع النواة"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {coreWorkId ? (
+                    <Link href={`/work/${coreWorkId}/report`} className="inline-flex items-center gap-1 font-bold text-teal-800 underline underline-offset-4">
+                      فتح في أعمالي <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
+                  ) : null}
+                  <Link href="/evidence" className="inline-flex items-center gap-1 font-bold text-slate-700 underline underline-offset-4">
+                    مكتبة الشواهد وSmartEvidence
+                  </Link>
+                </div>
+              </div>
+              {isTeacherFile && (
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-lg border border-teal-200/60 bg-white/80 px-2.5 py-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                      <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
+                      <span>التقدير الذاتي الموزون ({TEACHER_PERFORMANCE_MODEL.version} · {TEACHER_PERFORMANCE_MODEL.criteria.length} عنصرًا)</span>
+                    </div>
+                    <p className="mt-0.5 text-xs font-bold text-teal-900">
+                      {selfEstimate
+                        ? selfEstimate.value !== null
+                          ? `${selfEstimate.value.toFixed(2)} من 5`
+                          : `مكتمل جزئيًا (${selfEstimate.rated}/${selfEstimate.total} عناصر)`
+                        : "غير مربوط بالإصدار الثاني"}
+                    </p>
+                    <p className="text-[10px] text-slate-500">تقدير ذاتي مستقل عن تغطية الشواهد المرفقة.</p>
+                  </div>
+                  <div className="rounded-lg border border-teal-200/60 bg-white/80 px-2.5 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="text-[11px] font-bold text-slate-700">تغطية الشواهد في النواة (SmartEvidence)</div>
+                      {coreCoverage && coreCoverage.verifiedStandards > 0 && (
+                        <Badge className="bg-emerald-600 text-white text-[10px]">
+                          موثق تربوياً ({coreCoverage.verifiedStandards}/{coreCoverage.totalStandards})
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs font-bold text-teal-900">
+                      {coreCoverage
+                        ? `${coreCoverage.coveredStandards} من ${coreCoverage.totalStandards} عنصر (${coreCoverage.coveragePercent}%)`
+                        : "0 من 11 عنصر في النواة — أضف شواهدك واضغط حفظ"}
+                    </p>
+                    <p className="text-[10px] text-slate-500">يحتسب من الشواهد المربوطة فعليًا في مكتبة النواة.</p>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -2384,7 +2833,7 @@ export default function PerformanceEvidence() {
               {/* شريط التقدم العام */}
               <div className="mb-3 sm:mb-4">
                 <div className="flex items-center justify-between text-xs sm:text-sm mb-1.5 sm:mb-2">
-                  <span className="font-bold" style={{ color: grade.color }}>{gapAnalysis.percentage}% جاهزية</span>
+                  <span className="font-bold" style={{ color: coverageColor }}>{gapAnalysis.percentage}% تغطية</span>
                   <span className="text-[10px] sm:text-xs text-muted-foreground">{gapAnalysis.totalEvidences} شاهد مرفوع</span>
                 </div>
                 <Progress value={gapAnalysis.percentage} className="h-2 sm:h-2.5" />
@@ -2536,21 +2985,31 @@ export default function PerformanceEvidence() {
                 {allCriteria.map((criterion, index) => {
                   const data = criteriaData[criterion.id];
                   if (!data) return null;
-                  const evidenceCount = data.evidences.length;
+                  const { count: evidenceCount, status } = criterionEvidenceCoverage(data.evidences);
                   const isCustom = criterion.id.startsWith("custom_main_");
-                  const status = data.score >= 4 && evidenceCount > 0 ? "complete" : evidenceCount > 0 || data.score > 0 ? "partial" : "missing";
                   const jobStandards = selectedJob?.id === "teacher" ? STANDARDS : (selectedJob ? getStandardsForJob(selectedJob.id) : []);
                   const hasStd = selectedJob?.hasStandards;
                   const standard = hasStd ? jobStandards.find(s => s.id === criterion.id) : null;
+                  const matrixRow = isTeacherFile
+                    ? coverageMatrixQuery.data?.rows?.find(
+                        r => r.standardKey === TEACHER_PERFORMANCE_MODEL.criteria[index]?.key,
+                      )
+                    : undefined;
+                  const isRowVerified = Boolean(
+                    matrixRow &&
+                      (matrixRow.status === "verified_proof" ||
+                        matrixRow.verificationStatus === "verified" ||
+                        matrixRow.linkedAssets?.some(a => a.verificationStatus === "verified")),
+                  );
                   const indicatorProgress = hasStd && standard ? (() => {
                     let total = 0;
                     let covered = 0;
                     standard.items.forEach(item => {
                       total++;
-                      if (data.evidences.some(e => e.subEvidenceId === item.id)) covered++;
+                      if (data.evidences.some(e => hasPortfolioEvidence(e) && e.subEvidenceId === item.id)) covered++;
                       (item.subItems || []).forEach(sub => {
                         total++;
-                        if (data.evidences.some(e => e.subEvidenceId === sub.id)) covered++;
+                        if (data.evidences.some(e => hasPortfolioEvidence(e) && e.subEvidenceId === sub.id)) covered++;
                       });
                     });
                     return { covered, total, pct: total > 0 ? Math.round((covered / total) * 100) : 0 };
@@ -2578,11 +3037,16 @@ export default function PerformanceEvidence() {
 
                           {/* المحتوى */}
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1.5 sm:gap-2 mb-0.5">
+                            <div className="flex items-center gap-1.5 sm:gap-2 mb-0.5 flex-wrap">
                               <h3 className="font-bold text-foreground text-xs sm:text-sm truncate" style={{ fontFamily: "var(--font-heading)" }}>
                                 {criterion.title}
                               </h3>
                               {isCustom && <Badge variant="outline" className="text-[9px] sm:text-[10px] shrink-0">مخصص</Badge>}
+                              {isRowVerified && (
+                                <Badge className="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] sm:text-[10px] shrink-0">
+                                  موثق تربوياً
+                                </Badge>
+                              )}
                             </div>
                             {hasStd && standard && indicatorProgress ? (
                               <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5 sm:mt-1">
@@ -2598,7 +3062,7 @@ export default function PerformanceEvidence() {
                             {/* Mobile: إحصائيات مصغرة */}
                             <div className="flex items-center gap-2 mt-1.5 sm:hidden">
                               <span className="text-[10px] font-bold" style={{ color: status === "complete" ? "#16A34A" : status === "partial" ? "#CA8A04" : "#9CA3AF" }}>
-                                {data.score}/{criterion.maxScore}
+                                {data.score ? `${data.score}/${criterion.maxScore}` : "—"}
                               </span>
                               <span className="text-[10px] text-muted-foreground">{evidenceCount > 0 ? `${evidenceCount} شاهد` : 'بدون شواهد'}</span>
                               {status === "complete" && <CheckCircle className="w-3 h-3 text-teal-500" />}
@@ -2663,7 +3127,7 @@ export default function PerformanceEvidence() {
                               {status === "missing" && <XCircle className="w-4 h-4 text-red-400" />}
                               <div className="text-center">
                                 <p className="text-sm font-bold" style={{ color: status === "complete" ? "#16A34A" : status === "partial" ? "#CA8A04" : "#9CA3AF" }}>
-                                  {data.score}/{criterion.maxScore}
+                                  {data.score ? `${data.score}/${criterion.maxScore}` : "—"}
                                 </p>
                               </div>
                             </div>
@@ -2714,18 +3178,14 @@ export default function PerformanceEvidence() {
                   percentage={gapAnalysis.percentage}
                 />
                 <ProgressRadarChart
-                  title="خريطة التقدم في المعايير"
+                  title="وجود شاهد لكل بند"
                   exportFileName={`تقرير_تقدم_${personalInfo.name || selectedJob?.title || "الأداء_الوظيفي"}`}
-                  data={allCriteria.slice(0, 8).map((criterion) => {
+                  data={allCriteria.map((criterion) => {
                     const criterionData = criteriaData[criterion.id];
-                    const evidenceCount = criterionData?.evidences?.length || 0;
-                    const scoreProgress = criterionData?.score ? (criterionData.score / 5) * 50 : 0;
-                    const evidenceProgress = criterion.subEvidences.length > 0
-                      ? Math.min(50, (evidenceCount / criterion.subEvidences.length) * 50)
-                      : evidenceCount > 0 ? 50 : 0;
+                    const { count } = criterionEvidenceCoverage(criterionData?.evidences);
                     return {
                       subject: criterion.title.length > 16 ? `${criterion.title.slice(0, 16)}…` : criterion.title,
-                      value: Math.round(scoreProgress + evidenceProgress),
+                      value: count > 0 ? 100 : 0,
                       fullMark: 100,
                     };
                   })}
@@ -2735,10 +3195,8 @@ export default function PerformanceEvidence() {
                   <CardContent className="space-y-4">
                     {allCriteria.map((criterion) => {
                       const criterionData = criteriaData[criterion.id];
-                      const evidenceCount = criterionData?.evidences?.length || 0;
-                      const value = criterionData?.score >= 4 && evidenceCount > 0
-                        ? 100
-                        : criterionData?.score > 0 || evidenceCount > 0 ? 50 : 0;
+                      const { count: evidenceCount } = criterionEvidenceCoverage(criterionData?.evidences);
+                      const value = evidenceCount > 0 ? 100 : 0;
                       const color = value === 100 ? "#059669" : value > 0 ? "#d97706" : "#dc2626";
                       return (
                         <ProgressBarItem
@@ -2746,9 +3204,6 @@ export default function PerformanceEvidence() {
                           label={criterion.title}
                           value={value}
                           color={color}
-                          showCount
-                          count={evidenceCount}
-                          total={criterion.subEvidences.length}
                         />
                       );
                     })}
@@ -2864,13 +3319,13 @@ export default function PerformanceEvidence() {
                   {/* تنبيه */}
                   <div className="mt-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start gap-2">
                     <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>جميع البيانات التي تدخلها هنا ستظهر تلقائياً في التقييم النهائي وتقرير التغطية وملف PDF المصدّر والعرض الإلكتروني التفاعلي. شعار وزارة التعليم مرفق تلقائياً في جميع التقارير.</span>
+                    <span>جميع البيانات التي تدخلها هنا ستظهر تلقائياً في ملخص الشواهد وتقرير التغطية وملف PDF المصدّر والعرض الإلكتروني التفاعلي. شعار وزارة التعليم مرفق تلقائياً في جميع التقارير.</span>
                   </div>
                 </CardContent>
               </Card>
             </TabsContent>
           </Tabs>
-        </div>
+        </main>
       </div>
     );
   }
@@ -2892,7 +3347,7 @@ export default function PerformanceEvidence() {
         <>
           {lightboxImage && <LightboxOverlay src={lightboxImage} onClose={() => setLightboxImage(null)} />}
         </>
-        <div className="max-w-4xl mx-auto">
+        <main className="max-w-4xl mx-auto">
 
           {/* Header - Mobile Optimized */}
           <div className="flex items-center justify-between mb-4 sm:mb-5 gap-2">
@@ -2901,9 +3356,9 @@ export default function PerformanceEvidence() {
                 <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5 sm:ml-1" /><span className="hidden sm:inline">العودة للبنود</span><span className="sm:hidden">البنود</span>
               </Button>
               <div className="flex gap-0.5 sm:gap-1">
-                <Button variant="outline" size="icon" className="h-8 w-8 sm:h-9 sm:w-9" disabled={currentCriterionIndex === 0}
+                <Button variant="outline" size="icon" aria-label="البند السابق" className="h-8 w-8 sm:h-9 sm:w-9" disabled={currentCriterionIndex === 0}
                   onClick={() => setCurrentCriterionIndex(i => i - 1)}><ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></Button>
-                <Button variant="outline" size="icon" className="h-8 w-8 sm:h-9 sm:w-9" disabled={currentCriterionIndex === allCriteria.length - 1}
+                <Button variant="outline" size="icon" aria-label="البند التالي" className="h-8 w-8 sm:h-9 sm:w-9" disabled={currentCriterionIndex === allCriteria.length - 1}
                   onClick={() => setCurrentCriterionIndex(i => i + 1)}><ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></Button>
               </div>
             </div>
@@ -2952,10 +3407,10 @@ export default function PerformanceEvidence() {
                 </div>
                 {/* الدرجة - منفصلة على الجوال */}
                 <div className="flex items-center justify-between bg-muted/30 rounded-lg p-2.5 sm:p-3 border border-border/30">
-                  <label className="text-xs text-muted-foreground font-medium">الدرجة</label>
+                  <label className="text-xs text-muted-foreground font-medium">التقدير الذاتي</label>
                   <div className="flex gap-1 sm:gap-1.5">
                     {[1, 2, 3, 4, 5].map((s) => (
-                      <button type="button" key={s} onClick={(e) => { e.stopPropagation(); updateScore(currentCriterion.id, s); }}
+                      <button type="button" key={s} aria-label={`تقدير ذاتي ${s} من 5`} aria-pressed={data.score === s} onClick={(e) => { e.stopPropagation(); updateScore(currentCriterion.id, s); }}
                         className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg text-xs sm:text-sm font-bold transition-all ${data.score >= s ? 'bg-primary text-primary-foreground shadow-md' : 'bg-background text-muted-foreground hover:bg-muted/80 border border-border/50'}`}>{s}</button>
                     ))}
                   </div>
@@ -2963,6 +3418,63 @@ export default function PerformanceEvidence() {
               </div>
             </CardContent>
           </Card>
+
+          {isAuthenticated && (reusableGrantsQuery.data?.length ?? 0) > 0 && (
+            <Card className="border-teal-200 bg-teal-50/40">
+              <CardContent className="p-3 sm:p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs sm:text-sm font-bold text-teal-950">
+                      شواهد المدرسة المأذونة (منزوعة بيانات الطلاب)
+                    </p>
+                    <p className="text-[11px] text-teal-800">
+                      أصول مدرسية معتمدة لإعادة الاستخدام في ملف الأداء الشخصي دون نقل بيانات الطلاب أو نسخها بين المدارس.
+                    </p>
+                  </div>
+                  <Badge variant="outline" className="border-teal-300 bg-white text-teal-900 text-[10px]">
+                    شاهد مدرسي مأذون — منزوع بيانات الطلاب
+                  </Badge>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(reusableGrantsQuery.data ?? []).map(grant => (
+                    <div
+                      key={grant.grantId}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-teal-200 bg-white p-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-bold text-slate-900">{grant.title}</p>
+                        <p className="truncate text-[11px] text-slate-600">
+                          {grant.organizationName} · فحص الملف:{" "}
+                          {grant.scanStatus === "clean"
+                            ? "سليم"
+                            : grant.scanStatus === "rejected"
+                              ? "مرفوض"
+                              : grant.scanStatus === "pending"
+                                ? "قيد الفحص"
+                                : "غير منطبق"}
+                        </p>
+                        {grant.sanitizedSummary && (
+                          <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-600">
+                            {grant.sanitizedSummary}
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={linkingGrantId === grant.grantId}
+                        onClick={() => void linkGrantedSchoolAsset(grant)}
+                        className="shrink-0 border-teal-300 text-teal-900 hover:bg-teal-50 text-xs"
+                      >
+                        {linkingGrantId === grant.grantId ? "جارٍ الربط..." : "ربط بهذا البند"}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Sub-Evidences */}
           <div className="space-y-3">
@@ -3275,7 +3787,7 @@ export default function PerformanceEvidence() {
 
           {/* ===== تقرير التغطية Dialog ===== */}
           {showCoverageReport && (() => {
-            const reportGrade = getGrade(percentage);
+
             return (
             <div
               className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowCoverageReport(false)}>
@@ -3317,15 +3829,15 @@ export default function PerformanceEvidence() {
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       <div className="bg-white/80 dark:bg-card/80 rounded-lg p-3 text-center">
                         <div className="text-2xl font-bold text-teal-600">{gapAnalysis.coveredCriteria}</div>
-                        <div className="text-[10px] text-muted-foreground">بند مكتمل</div>
+                        <div className="text-[10px] text-muted-foreground">بند له شاهد</div>
                       </div>
                       <div className="bg-white/80 dark:bg-card/80 rounded-lg p-3 text-center">
                         <div className="text-2xl font-bold text-amber-600">{gapAnalysis.partialCriteria}</div>
-                        <div className="text-[10px] text-muted-foreground">بند جزئي</div>
+                        <div className="text-[10px] text-muted-foreground">مسودة شاهد</div>
                       </div>
                       <div className="bg-white/80 dark:bg-card/80 rounded-lg p-3 text-center">
                         <div className="text-2xl font-bold text-red-600">{gapAnalysis.missedCriteria}</div>
-                        <div className="text-[10px] text-muted-foreground">بند مفقود</div>
+                        <div className="text-[10px] text-muted-foreground">بند بلا شاهد</div>
                       </div>
                       <div className="bg-white/80 dark:bg-card/80 rounded-lg p-3 text-center">
                         <div className="text-2xl font-bold text-blue-600">{gapAnalysis.totalEvidences}</div>
@@ -3335,14 +3847,14 @@ export default function PerformanceEvidence() {
                     <div className="mt-3">
                       <div className="flex items-center justify-between mb-1">
                         <span className="text-xs font-medium">نسبة التغطية الإجمالية</span>
-                        <span className="text-xs font-bold" style={{ color: reportGrade.color }}>{percentage}%</span>
+                        <span className="text-xs font-bold" style={{ color: coverageColor }}>{percentage}%</span>
                       </div>
                       <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
-                        <div className="h-3 rounded-full transition-all duration-500" style={{ width: `${percentage}%`, backgroundColor: reportGrade.color }} />
+                        <div className="h-3 rounded-full transition-all duration-500" style={{ width: `${percentage}%`, backgroundColor: coverageColor }} />
                       </div>
                       <div className="text-center mt-2">
-                        <Badge variant="outline" className="text-sm font-bold" style={{ borderColor: reportGrade.color, color: reportGrade.color }}>
-                          التقدير: {reportGrade.label}
+                        <Badge variant="outline" className="text-sm font-bold" style={{ borderColor: coverageColor, color: coverageColor }}>
+                          {gapAnalysis.coveredCriteria} من {allCriteria.length} بندًا
                         </Badge>
                       </div>
                     </div>
@@ -3354,9 +3866,10 @@ export default function PerformanceEvidence() {
                     <div className="space-y-2">
                       {allCriteria.map((criterion, idx) => {
                         const data = criteriaData[criterion.id];
-                        const evidenceCount = data?.evidences?.length || 0;
-                        const subCount = criterion.subEvidences.length + (data?.customSubEvidences?.length || 0);
-                        const coveredSubs = new Set(data?.evidences?.map(e => e.subEvidenceId) || []).size;
+                        const { count: evidenceCount } = criterionEvidenceCoverage(data?.evidences);
+                        const subIds = new Set([...criterion.subEvidences, ...(data?.customSubEvidences ?? [])].map(sub => sub.id));
+                        const subCount = subIds.size;
+                        const coveredSubs = new Set(data?.evidences?.filter(ev => hasPortfolioEvidence(ev) && subIds.has(ev.subEvidenceId)).map(ev => ev.subEvidenceId)).size;
                         const subCoverage = subCount > 0 ? Math.round((coveredSubs / subCount) * 100) : 0;
                         const barColor = subCoverage >= 80 ? '#16A34A' : subCoverage >= 50 ? '#CA8A04' : subCoverage > 0 ? '#EA580C' : '#DC2626';
                         const StatusIcon = subCoverage >= 80 ? CheckCircle : subCoverage >= 50 ? AlertTriangle : XCircle;
@@ -3389,7 +3902,7 @@ export default function PerformanceEvidence() {
                   <div>
                     <h3 className="font-bold text-sm mb-3" style={{ fontFamily: "var(--font-heading)" }}>توزيع أنواع الشواهد</h3>
                     {(() => {
-                      const allEvs = Object.values(criteriaData).flatMap(c => c.evidences);
+                      const allEvs = allCriteria.flatMap(c => criteriaData[c.id]?.evidences ?? []).filter(hasPortfolioEvidence);
                       const typeCounts = { image: 0, file: 0, text: 0, link: 0, video: 0 };
                       allEvs.forEach(ev => { if (ev.type in typeCounts) typeCounts[ev.type as keyof typeof typeCounts]++; });
                       const typeLabels = { image: 'صورة', file: 'ملف', text: 'نص', link: 'رابط', video: 'فيديو' };
@@ -3416,7 +3929,7 @@ export default function PerformanceEvidence() {
                     <div className="bg-amber-50 dark:bg-amber-950/30 rounded-xl p-4 border border-amber-200/50">
                       <h3 className="font-bold text-sm mb-2 text-amber-800 dark:text-amber-300" style={{ fontFamily: "var(--font-heading)" }}>توصيات لتحسين التغطية</h3>
                       <ul className="space-y-1">
-                        {allCriteria.filter(c => !criteriaData[c.id]?.evidences?.length).map(c => (
+                        {allCriteria.filter(c => criterionEvidenceCoverage(criteriaData[c.id]?.evidences).count === 0).map(c => (
                           <li key={c.id} className="text-xs text-amber-700 dark:text-amber-400 flex items-start gap-1.5">
                             <AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />
                             <span>أضف شواهد لـبند "{c.title}" لرفع نسبة التغطية</span>
@@ -4301,23 +4814,23 @@ export default function PerformanceEvidence() {
               </Button>
             ) : (
               <Button size="sm" className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9" onClick={() => setStep('final-review')}>
-                <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />التقييم النهائي
+                <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />ملخص الشواهد
               </Button>
             )}
           </div>
-        </div>
+        </main>
       </div>
     );
   }
 
   // ======================================================================
-  // ===== الخطوة 4: التقييم النهائي =====
+  // ===== الخطوة 4: ملخص الشواهد =====
   // ======================================================================
   if (step === 'final-review') {
-    const grade = getGrade(percentage);
+
     return (
       <div className="min-h-screen pb-20 lg:pb-0 bg-background p-4 md:p-6" dir="rtl">
-        <div className="max-w-4xl mx-auto">
+        <main className="max-w-4xl mx-auto">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 sm:mb-5 gap-2">
             <Button variant="outline" size="sm" onClick={() => setStep('dashboard')} className="text-xs sm:text-sm h-8 sm:h-9">
               <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5 sm:ml-1" /><span className="hidden sm:inline">العودة للبنود</span><span className="sm:hidden">رجوع</span>
@@ -4337,11 +4850,11 @@ export default function PerformanceEvidence() {
               </Button>
               <div className="relative">
                 <div className="flex items-center gap-1">
-                  <Button size="sm" variant="outline" onClick={handleShareLink} disabled={isSharing} className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 text-blue-600 border-blue-200 hover:bg-blue-50">
+                  <Button size="sm" variant="outline" onClick={handleShareLink} aria-label="مشاركة" disabled={isSharing} className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 text-blue-600 border-blue-200 hover:bg-blue-50">
                     {isSharing ? <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" /> : <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
                     <span className="hidden sm:inline">{isSharing ? 'جاري...' : 'مشاركة'}</span>
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setShowShareSettings(!showShareSettings)} className="h-8 w-8 p-0">
+                  <Button size="sm" variant="ghost" onClick={() => setShowShareSettings(!showShareSettings)} aria-label="إعدادات رابط المشاركة" aria-expanded={showShareSettings} className="h-8 w-8 p-0">
                     <Settings className="w-3.5 h-3.5" />
                   </Button>
                 </div>
@@ -4354,8 +4867,6 @@ export default function PerformanceEvidence() {
                       <option value={7}>7 أيام</option>
                       <option value={14}>14 يوم</option>
                       <option value={30}>30 يوم</option>
-                      <option value={90}>90 يوم</option>
-                      <option value={365}>سنة</option>
                     </select>
                     <p className="text-[10px] text-muted-foreground mt-1">ينتهي الرابط بعد {shareExpiryDays} يوم من إنشائه</p>
                     <label className="block text-xs font-medium text-muted-foreground mt-3 mb-1">رمز وصول اختياري</label>
@@ -4367,22 +4878,57 @@ export default function PerformanceEvidence() {
             </div>
           </div>
 
+          {shareUrl && (
+            <label className="mb-4 block text-sm font-medium">
+              رابط العرض الإلكتروني
+              <input readOnly value={shareUrl} dir="ltr" onFocus={event => event.target.select()} className="mt-1 block w-full rounded-md border bg-background p-2" />
+              <span className="mt-1 block text-xs text-muted-foreground">{sharedLink?.hasAccessCode ? "محمي برمز وصول" : "الرابط متاح لمن يحمله دون رمز وصول"}</span>
+            </label>
+          )}
+
           {/* ملخص التقييم */}
           <Card className="mb-5">
             <CardContent className="p-4 sm:p-6 text-center">
-              <h1 className="text-lg sm:text-2xl font-black text-foreground mb-3 sm:mb-4" style={{ fontFamily: "var(--font-heading)" }}>ملخص التقييم النهائي</h1>
+              <h1 className="text-lg sm:text-2xl font-black text-foreground mb-3 sm:mb-4" style={{ fontFamily: "var(--font-heading)" }}>ملخص الشواهد</h1>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-8">
                 <div>
-                  <div className="text-3xl sm:text-5xl font-black" style={{ color: grade.color }}>{percentage}%</div>
-                  <div className="text-base sm:text-lg font-bold mt-1" style={{ color: grade.color }}>{grade.label}</div>
+                  <div className="text-3xl sm:text-5xl font-black" style={{ color: coverageColor }}>{percentage}%</div>
+                  <div className="text-base sm:text-lg font-bold mt-1" style={{ color: coverageColor }}>تغطية البنود بالشواهد</div>
                 </div>
                 <div className="text-right space-y-1">
-                  <p className="text-xs sm:text-sm text-muted-foreground">المجموع: <strong className="text-foreground">{totalScore}</strong> من <strong className="text-foreground">{maxScore}</strong></p>
+                  <p className="text-xs sm:text-sm text-muted-foreground">{reflectionSummary}</p>
+                  {isTeacherFile && !selfEstimate && <button type="button" className="text-xs underline"
+                    onClick={() => setPersonalInfo(prev => ({ ...prev, performanceModelVersion: TEACHER_PERFORMANCE_MODEL.version }))}>
+                    تطبيق أوزان الإصدار الثاني على هذه المسودة
+                  </button>}
+                  {selfEstimate && <a className="text-xs underline" href={TEACHER_PERFORMANCE_MODEL.sourceUrl} target="_blank" rel="noreferrer">مرجع الأوزان · دليل الوزارة، الإصدار الثاني ص 14</a>}
                   <p className="text-xs sm:text-sm text-muted-foreground">الوظيفة: <strong className="text-foreground">{selectedJob?.title}</strong></p>
                   <p className="text-xs sm:text-sm text-muted-foreground">الاسم: <strong className="text-foreground">{personalInfo.name || '—'}</strong></p>
                   {indicatorsCoverage && (
                     <p className="text-xs sm:text-sm text-muted-foreground">المؤشرات: <strong className="text-foreground">{indicatorsCoverage.covered}/{indicatorsCoverage.total}</strong></p>
                   )}
+                  {isTeacherFile && (
+                    <p className="text-xs sm:text-sm text-muted-foreground">
+                      تغطية SmartEvidence في النواة:{" "}
+                      <strong className="text-foreground">
+                        {coreCoverage ? `${coreCoverage.coveredStandards} من ${coreCoverage.totalStandards}` : "0 من 11"}
+                      </strong>
+                    </p>
+                  )}
+                  <p className="text-xs sm:text-sm text-muted-foreground">
+                    مزامنة النواة:{" "}
+                    <strong className="text-foreground">
+                      {coreWorkId ? `متزامن (#${coreWorkId})` : "حفظ محلي / سجل قديم"}
+                    </strong>
+                    {coreWorkId ? (
+                      <>
+                        {" · "}
+                        <Link href={`/work/${coreWorkId}/report`} className="underline text-primary">
+                          فتح في أعمالي
+                        </Link>
+                      </>
+                    ) : null}
+                  </p>
                 </div>
               </div>
             </CardContent>
@@ -4396,7 +4942,7 @@ export default function PerformanceEvidence() {
                 <tr>
                   <th className="text-right text-xs font-bold text-muted-foreground p-2 sm:p-3 whitespace-nowrap" style={{ width: '40px' }}>م</th>
                   <th className="text-right text-xs font-bold text-muted-foreground p-2 sm:p-3">البند</th>
-                  <th className="text-center text-xs font-bold text-muted-foreground p-2 sm:p-3 whitespace-nowrap" style={{ width: '70px' }}>الدرجة</th>
+                  <th className="text-center text-xs font-bold text-muted-foreground p-2 sm:p-3 whitespace-nowrap" style={{ width: '70px' }}>التقدير الذاتي</th>
                   <th className="text-center text-xs font-bold text-muted-foreground p-2 sm:p-3 whitespace-nowrap" style={{ width: '65px' }}>الشواهد</th>
                   <th className="text-center text-xs font-bold text-muted-foreground p-2 sm:p-3 whitespace-nowrap" style={{ width: '60px' }}>الحالة</th>
                 </tr>
@@ -4404,8 +4950,7 @@ export default function PerformanceEvidence() {
               <tbody>
                 {allCriteria.map((c, i) => {
                   const d = criteriaData[c.id];
-                  const evCount = d?.evidences.length || 0;
-                  const status = (d?.score || 0) >= 4 && evCount > 0 ? "complete" : evCount > 0 || (d?.score || 0) > 0 ? "partial" : "missing";
+                  const { count: evCount, status } = criterionEvidenceCoverage(d?.evidences);
                   return (
                     <tr key={c.id} className="border-t border-border hover:bg-muted/30 cursor-pointer transition-colors"
                       onClick={() => { setCurrentCriterionIndex(i); setStep('criterion-detail'); }}>
@@ -4413,7 +4958,7 @@ export default function PerformanceEvidence() {
                       <td className="p-2 sm:p-3 text-xs sm:text-sm font-medium text-foreground leading-relaxed">{c.title}</td>
                       <td className="p-2 sm:p-3 text-center">
                         <Badge variant={((d?.score || 0) >= 4) ? "default" : ((d?.score || 0) >= 3) ? "secondary" : "outline"} className="text-[10px] sm:text-xs">
-                          {d?.score || 0}/{c.maxScore}
+                          {d?.score ? `${d.score}/${c.maxScore}` : "—"}
                         </Badge>
                       </td>
                       <td className="p-2 sm:p-3 text-center text-xs sm:text-sm text-muted-foreground">{evCount}</td>
@@ -4653,7 +5198,7 @@ export default function PerformanceEvidence() {
               </div>
             </CardContent>
           </Card>
-        </div>
+        </main>
       </div>
     );
   }
@@ -4662,7 +5207,7 @@ export default function PerformanceEvidence() {
   // ===== الخطوة 5: المعاينة والتصدير =====
   // ======================================================================
   if (step === 'preview') {
-    const grade = getGrade(percentage);
+
     const theme = selectedTheme;
     const MOE_LOGO = getMoeLogoUrl();
     const deptLines = (personalInfo.department || '').split('\n').filter((l: string) => l.trim());
@@ -4675,7 +5220,7 @@ export default function PerformanceEvidence() {
     });
     return (
       <div className="min-h-screen pb-20 lg:pb-0 bg-muted p-2 sm:p-4" dir="rtl">
-        <div className="max-w-4xl mx-auto">
+        <main className="max-w-4xl mx-auto">
           {/* ═══ شريط الأدوات العلوي ═══ */}
           <div className="mb-3 sm:mb-4 bg-background rounded-xl shadow-sm border border-border sticky top-2 z-10">
             {/* الصف الأول: رجوع + PDF + مشاركة */}
@@ -4689,7 +5234,7 @@ export default function PerformanceEvidence() {
                   <span className="hidden sm:inline">{isExporting ? (pdfProgress.total > 0 ? `تصدير ${pdfProgress.current}/${pdfProgress.total}` : 'جاري التصدير...') : 'تحميل PDF'}</span>
                   <span className="sm:hidden">PDF</span>
                 </Button>
-                <Button size="sm" variant="outline" onClick={handleShareLink} disabled={isSharing} className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 text-blue-600 border-blue-200 hover:bg-blue-50">
+                <Button size="sm" variant="outline" onClick={handleShareLink} aria-label="مشاركة" disabled={isSharing} className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 text-blue-600 border-blue-200 hover:bg-blue-50">
                   {isSharing ? <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" /> : <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
                   <span className="hidden sm:inline">{isSharing ? 'جاري...' : 'مشاركة'}</span>
                 </Button>
@@ -4867,8 +5412,8 @@ export default function PerformanceEvidence() {
                 <Globe className="w-5 h-5 text-blue-600 shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-blue-800 mb-0.5">رابط العرض الإلكتروني</p>
-                  <p className="text-xs text-blue-600 truncate" dir="ltr">{shareUrl}</p>
-                  {shareAccessCode.trim() && <p className="mt-1 text-[10px] font-medium text-emerald-700">محمي برمز وصول</p>}
+                  <input aria-label="رابط العرض الإلكتروني" className="w-full bg-transparent text-xs text-blue-600" readOnly dir="ltr" value={shareUrl} onFocus={event => event.target.select()} />
+                  <p className="mt-1 text-xs text-muted-foreground">{sharedLink?.hasAccessCode ? "محمي برمز وصول" : "الرابط متاح لمن يحمله دون رمز وصول"}</p>
                 </div>
               </div>
               <div className="flex items-center gap-3 shrink-0">
@@ -4877,7 +5422,14 @@ export default function PerformanceEvidence() {
                 </div>
                 <div className="flex gap-2">
                   <Button size="sm" variant="outline" className="gap-1 text-xs h-7 border-blue-300 text-blue-700 hover:bg-blue-100"
-                    onClick={() => { navigator.clipboard.writeText(shareUrl); toast.success('تم نسخ الرابط!'); }}>
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(shareUrl);
+                        toast.success("تم نسخ الرابط.");
+                      } catch {
+                        toast.info("حدّد الرابط وانسخه من الحقل.");
+                      }
+                    }}>
                     <Copy className="w-3 h-3" />نسخ
                   </Button>
                   <Button size="sm" variant="outline" className="gap-1 text-xs h-7 border-blue-300 text-blue-700 hover:bg-blue-100"
@@ -5176,7 +5728,7 @@ export default function PerformanceEvidence() {
                 </div>
                 {allCriteria.map((c, i) => {
                   const d = criteriaData[c.id];
-                  const evCount = d?.evidences.length || 0;
+                  const { count: evCount, status } = criterionEvidenceCoverage(d?.evidences);
                   return (
                     <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: evCount > 0 ? '#4B5563' : '#9CA3AF', padding: '0.5rem 0', borderBottom: '1px dashed #E5E7EB' }}>
                       <span style={{ fontWeight: 700, color: evCount > 0 ? theme.accent : '#D1D5DB', minWidth: '20px' }}>{i + 3}</span>
@@ -5359,7 +5911,7 @@ export default function PerformanceEvidence() {
                   <tr style={{ background: theme.accent, color: '#fff' }}>
                     <th style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', width: '40px' }}>م</th>
                     <th style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'right' }}>البند</th>
-                    <th style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', width: '70px' }}>الدرجة</th>
+                    <th style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', width: '70px' }}>التقدير الذاتي</th>
                     <th style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', width: '70px' }}>الشواهد</th>
                     <th style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', width: '60px' }}>الحالة</th>
                   </tr>
@@ -5368,17 +5920,17 @@ export default function PerformanceEvidence() {
                   {allCriteria.map((c, i) => {
                     const d = criteriaData[c.id];
                     const score = d?.score || 0;
-                    const evCount = d?.evidences.length || 0;
+                    const { count: evCount, status } = criterionEvidenceCoverage(d?.evidences);
                     const scoreColor = score >= 4 ? '#16A34A' : score >= 2 ? '#CA8A04' : score > 0 ? '#EA580C' : '#9CA3AF';
                     return (
                       <tr key={c.id} style={{ backgroundColor: i % 2 === 0 ? '#fff' : '#f9fafb' }}>
                         <td style={{ padding: '8px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontSize: '0.75rem' }}>{i + 1}</td>
                         <td style={{ padding: '8px', border: `1px solid ${theme.borderColor}` }}>{c.title}</td>
-                        <td style={{ padding: '8px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontWeight: 700, color: scoreColor }}>{score}/{c.maxScore}</td>
+                        <td style={{ padding: '8px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontWeight: 700, color: scoreColor }}>{score ? `${score}/${c.maxScore}` : "—"}</td>
                         <td style={{ padding: '8px', border: `1px solid ${theme.borderColor}`, textAlign: 'center' }}>{evCount}</td>
                         <td style={{ padding: '8px', border: `1px solid ${theme.borderColor}`, textAlign: 'center' }}>
                           <span style={{ fontSize: '0.65rem', padding: '2px 6px', borderRadius: '9999px', fontWeight: 600, backgroundColor: score >= 4 ? '#dcfce7' : score >= 2 ? '#fef9c3' : score > 0 ? '#ffedd5' : '#f3f4f6', color: scoreColor }}>
-                            {score >= 4 ? 'مكتمل' : score >= 2 ? 'جزئي' : score > 0 ? 'ضعيف' : '—'}
+                            {status === 'complete' ? 'مرتبط بشاهد' : status === 'partial' ? 'مسودة شاهد' : 'بلا شاهد'}
                           </span>
                         </td>
                       </tr>
@@ -5386,17 +5938,17 @@ export default function PerformanceEvidence() {
                   })}
                   <tr style={{ background: theme.accent, color: '#fff' }}>
                     <td colSpan={2} style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontWeight: 700 }}>المجموع</td>
-                    <td style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontWeight: 700 }}>{totalScore}/{maxScore}</td>
-                    <td style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontWeight: 700 }}>{Object.values(criteriaData).reduce((s, d) => s + d.evidences.length, 0)}</td>
+                    <td style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontWeight: 700 }}>{reflectionSummary}</td>
+                    <td style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontWeight: 700 }}>{gapAnalysis.totalEvidences}</td>
                     <td style={{ padding: '10px', border: `1px solid ${theme.borderColor}`, textAlign: 'center', fontWeight: 700 }}>{percentage}%</td>
                   </tr>
                 </tbody>
               </table>
 
-              <div style={{ textAlign: 'center', marginTop: '2rem', padding: '1.5rem', borderRadius: '12px', background: `${grade.color}12` }}>
-                <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.25rem' }}>التقدير النهائي</p>
-                <p style={{ fontSize: '2.5rem', fontWeight: 900, color: grade.color }}>{percentage}%</p>
-                <p style={{ fontSize: '1.2rem', fontWeight: 700, color: grade.color, marginTop: '0.25rem' }}>{grade.label}</p>
+              <div style={{ textAlign: 'center', marginTop: '2rem', padding: '1.5rem', borderRadius: '12px', background: `${coverageColor}12` }}>
+                <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.25rem' }}>تغطية البنود بالشواهد</p>
+                <p style={{ fontSize: '2.5rem', fontWeight: 900, color: coverageColor }}>{percentage}%</p>
+                <p style={{ fontSize: '1.2rem', fontWeight: 700, color: coverageColor, marginTop: '0.25rem' }}>تغطية البنود بالشواهد</p>
                 {indicatorsCoverage && (
                   <p style={{ fontSize: '0.75rem', color: '#6B7280', marginTop: '0.5rem' }}>المؤشرات المغطاة: {indicatorsCoverage.covered} من {indicatorsCoverage.total}</p>
                 )}
@@ -5458,7 +6010,7 @@ export default function PerformanceEvidence() {
                         <div style={{ display: 'flex', justifyContent: 'center', gap: '3rem', fontSize: '0.9rem' }}>
                           <div style={{ textAlign: 'center' }}><div style={{ fontSize: '2rem', fontWeight: 900 }}>{d.evidences.length}</div><div style={{ fontSize: '0.75rem', opacity: 0.7 }}>شاهد</div></div>
                           <div style={{ width: '1px', background: 'rgba(255,255,255,0.2)' }} />
-                          <div style={{ textAlign: 'center' }}><div style={{ fontSize: '2rem', fontWeight: 900 }}>{d.score}/{c.maxScore}</div><div style={{ fontSize: '0.75rem', opacity: 0.7 }}>الدرجة</div></div>
+                          <div style={{ textAlign: 'center' }}><div style={{ fontSize: '2rem', fontWeight: 900 }}>{d.score ? `${d.score}/${c.maxScore}` : "—"}</div><div style={{ fontSize: '0.75rem', opacity: 0.7 }}>التقدير الذاتي</div></div>
                         </div>
                       );
                       const sectionFooter = <div style={{ position: 'absolute', bottom: '2rem', left: 0, right: 0, textAlign: 'center', fontSize: '0.7rem', opacity: 0.4 }}>{personalInfo.reportTitle || 'شواهد الأداء الوظيفي'} • {personalInfo.name} • صفحة {coverPage}</div>;
@@ -5499,8 +6051,8 @@ export default function PerformanceEvidence() {
                                 <div style={{ fontSize: '0.7rem', color: '#9CA3AF' }}>شاهد</div>
                               </div>
                               <div style={{ padding: '1rem 1.5rem', border: `1px solid ${theme.accent}30`, borderRadius: '8px', textAlign: 'center' }}>
-                                <div style={{ fontSize: '1.8rem', fontWeight: 900, color: theme.accent }}>{d.score}/{c.maxScore}</div>
-                                <div style={{ fontSize: '0.7rem', color: '#9CA3AF' }}>الدرجة</div>
+                                <div style={{ fontSize: '1.8rem', fontWeight: 900, color: theme.accent }}>{d.score ? `${d.score}/${c.maxScore}` : "—"}</div>
+                                <div style={{ fontSize: '0.7rem', color: '#9CA3AF' }}>التقدير الذاتي</div>
                               </div>
                             </div>
                           </div>
@@ -5521,7 +6073,7 @@ export default function PerformanceEvidence() {
                             <div style={{ width: '60px', height: '3px', background: `linear-gradient(to left, ${theme.accent}, ${a2})`, margin: '1.5rem auto', borderRadius: '2px' }} />
                             <div style={{ display: 'flex', gap: '3rem', marginTop: '1rem' }}>
                               <div style={{ textAlign: 'center' }}><div style={{ fontSize: '2rem', fontWeight: 900, color: theme.accent }}>{d.evidences.length}</div><div style={{ fontSize: '0.75rem', color: '#9CA3AF' }}>شاهد</div></div>
-                              <div style={{ textAlign: 'center' }}><div style={{ fontSize: '2rem', fontWeight: 900, color: theme.accent }}>{d.score}/{c.maxScore}</div><div style={{ fontSize: '0.75rem', color: '#9CA3AF' }}>الدرجة</div></div>
+                              <div style={{ textAlign: 'center' }}><div style={{ fontSize: '2rem', fontWeight: 900, color: theme.accent }}>{d.score ? `${d.score}/${c.maxScore}` : "—"}</div><div style={{ fontSize: '0.75rem', color: '#9CA3AF' }}>التقدير الذاتي</div></div>
                             </div>
                           </div>
                           <div style={{ position: 'absolute', bottom: '2rem', left: 0, right: 0, textAlign: 'center', fontSize: '0.65rem', color: '#D1D5DB' }}>{personalInfo.reportTitle || 'شواهد الأداء الوظيفي'} • {personalInfo.name} • صفحة {coverPage}</div>
@@ -5544,8 +6096,8 @@ export default function PerformanceEvidence() {
                                   <div style={{ fontSize: '0.65rem', color: '#9CA3AF' }}>شاهد</div>
                                 </div>
                                 <div style={{ padding: '0.75rem 1.5rem', background: `${theme.accent}08`, borderRadius: '8px' }}>
-                                  <div style={{ fontSize: '1.5rem', fontWeight: 900, color: theme.accent }}>{d.score}/{c.maxScore}</div>
-                                  <div style={{ fontSize: '0.65rem', color: '#9CA3AF' }}>الدرجة</div>
+                                  <div style={{ fontSize: '1.5rem', fontWeight: 900, color: theme.accent }}>{d.score ? `${d.score}/${c.maxScore}` : "—"}</div>
+                                  <div style={{ fontSize: '0.65rem', color: '#9CA3AF' }}>التقدير الذاتي</div>
                                 </div>
                               </div>
                             </div>
@@ -5565,7 +6117,7 @@ export default function PerformanceEvidence() {
                               <div style={{ display: 'flex', justifyContent: 'center', gap: '2rem' }}>
                                 <div><span style={{ fontSize: '1.5rem', fontWeight: 900, color: theme.accent }}>{d.evidences.length}</span> <span style={{ fontSize: '0.75rem', color: '#9CA3AF' }}>شاهد</span></div>
                                 <div style={{ color: '#D1D5DB' }}>|</div>
-                                <div><span style={{ fontSize: '1.5rem', fontWeight: 900, color: theme.accent }}>{d.score}/{c.maxScore}</span> <span style={{ fontSize: '0.75rem', color: '#9CA3AF' }}>درجة</span></div>
+                                <div><span style={{ fontSize: '1.5rem', fontWeight: 900, color: theme.accent }}>{d.score ? `${d.score}/${c.maxScore}` : "—"}</span> <span style={{ fontSize: '0.75rem', color: '#9CA3AF' }}>تقدير ذاتي</span></div>
                               </div>
                             </div>
                           </div>
@@ -5583,7 +6135,7 @@ export default function PerformanceEvidence() {
                             <div style={{ width: '1px', height: '60px', background: theme.accent, margin: '1.5rem 0' }} />
                             <div style={{ display: 'flex', gap: '3rem', color: '#4B5563' }}>
                               <div><span style={{ fontSize: '0.7rem', color: '#9CA3AF' }}>الشواهد: </span><strong style={{ color: theme.accent }}>{d.evidences.length}</strong></div>
-                              <div><span style={{ fontSize: '0.7rem', color: '#9CA3AF' }}>الدرجة: </span><strong style={{ color: theme.accent }}>{d.score}/{c.maxScore}</strong></div>
+                              <div><span style={{ fontSize: '0.7rem', color: '#9CA3AF' }}>التقدير الذاتي: </span><strong style={{ color: theme.accent }}>{d.score ? `${d.score}/${c.maxScore}` : "—"}</strong></div>
                             </div>
                           </div>
                           <div style={{ position: 'absolute', bottom: '2rem', left: 0, right: 0, textAlign: 'center', fontSize: '0.65rem', color: '#D1D5DB' }}>{personalInfo.reportTitle || 'شواهد الأداء الوظيفي'} • {personalInfo.name} • صفحة {coverPage}</div>
@@ -5637,7 +6189,7 @@ export default function PerformanceEvidence() {
                       <div style={{ flex: 1 }}>
                         <h3 style={{ fontWeight: 800, fontSize: '0.95rem', color: theme.accent, fontFamily: "'Cairo', sans-serif" }}>{c.title}</h3>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.25rem' }}>
-                          <span style={{ fontSize: '0.7rem', color: '#6B7280' }}>الدرجة: <strong style={{ color: d.score >= 4 ? '#16A34A' : d.score >= 2 ? '#CA8A04' : '#9CA3AF' }}>{d.score}/{c.maxScore}</strong></span>
+                          <span style={{ fontSize: '0.7rem', color: '#6B7280' }}>التقدير الذاتي: <strong style={{ color: d.score >= 4 ? '#16A34A' : d.score >= 2 ? '#CA8A04' : '#9CA3AF' }}>{d.score ? `${d.score}/${c.maxScore}` : "—"}</strong></span>
                           <span style={{ fontSize: '0.7rem', color: '#9CA3AF' }}>•</span>
                           <span style={{ fontSize: '0.7rem', color: '#6B7280' }}>{d.evidences.length} شاهد</span>
                         </div>
@@ -5864,7 +6416,7 @@ export default function PerformanceEvidence() {
           </div>{/* إغلاق preview-content */}
           </div>{/* إغلاق wrapper width */}
           </div>{/* إغلاق fullPreviewContainerRef */}
-        </div>
+        </main>
       </div>
     );
   }
@@ -5882,6 +6434,8 @@ function LightboxOverlay({ src, onClose }: { src: string; onClose: () => void })
       >
         <img src={src} alt="" className="max-w-full max-h-[85vh] rounded-2xl shadow-2xl object-contain" />
         <button
+          type="button"
+          aria-label="إغلاق المعاينة"
           onClick={onClose}
           className="absolute -top-3 -left-3 w-10 h-10 rounded-full bg-white dark:bg-gray-800 shadow-lg flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
         >

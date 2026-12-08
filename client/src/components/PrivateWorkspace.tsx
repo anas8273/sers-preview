@@ -67,7 +67,35 @@ function AuthenticatedWorkspace({ children, required }: { children: ReactNode; r
   if (!required) return <div key={cacheEpoch}>{children}</div>;
   if (loading) return <div dir="rtl" className="p-10 text-center">جارٍ التحقق من الجلسة...</div>;
   if (error) return <div dir="rtl" className="p-10 text-center" role="alert">تعذر التحقق من الجلسة. <button onClick={() => void refresh()} className="underline">إعادة المحاولة</button></div>;
-  if (!user) return <main dir="rtl" className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-4 p-8"><h1 className="text-2xl font-bold">مساحة عملك الخاصة</h1><p>سجّل الدخول للوصول إلى تقاريرك وشواهدك.</p><a href={getLoginUrl()} className="rounded-xl bg-teal-700 px-6 py-3 text-white font-bold">تسجيل الدخول</a></main>;
+  if (!user) return (
+    <main dir="rtl" className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
+      <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm flex flex-col items-center gap-4">
+        <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
+          منصة سيرس SERS
+        </span>
+        <h1 className="text-2xl font-black text-slate-950" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+          مساحة عملك الخاصة
+        </h1>
+        <p className="text-sm leading-7 text-slate-600">
+          سجّل الدخول للوصول إلى تقاريرك وشواهدك وأدواتك المحفوظة بأمان.
+        </p>
+        <div className="mt-2 flex w-full flex-col gap-2.5 sm:flex-row sm:justify-center">
+          <a
+            href={getLoginUrl()}
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-teal-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800"
+          >
+            تسجيل الدخول
+          </a>
+          <a
+            href="/"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-5 py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
+          >
+            العودة للرئيسية
+          </a>
+        </div>
+      </div>
+    </main>
+  );
   if (ready !== user.id) return <div dir="rtl" className="p-10 text-center">{storageError ? <><p role="alert">{storageError}</p><button className="underline" onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button> · <a href={getLoginUrl()}>تسجيل الدخول مجددًا</a></> : "جارٍ فتح بياناتك الخاصة..."}</div>;
   return <div key={user.id}><StorageNotice />{children}</div>;
 }

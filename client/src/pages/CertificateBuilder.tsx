@@ -2,12 +2,40 @@
  * شهادات الشكر والتقدير
  * هوية وزارة التعليم السعودية: ألوان مرجعية، مساحة آمنة للشعار، وتخطيط رسمي للطباعة.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Download, Languages, Palette, Printer, Type } from "lucide-react";
 import { useLocation } from "wouter";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { generateQRDataURL } from "@/lib/qr-utils";
 import { MoeLogo } from "@/components/MoeLogo";
+import { ToolPersistenceBanner } from "@/components/ToolPersistenceBanner";
+import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
+import { clearToolDraft, loadToolDraft, mergeUpdatedReportIdentity, saveToolDraftDurably, saveToolDraftSync, toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
+import { trpc } from "@/lib/trpc";
+import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
+import { toast } from "sonner";
+
+const CERTIFICATE_DRAFT_KEY = "sers:tool-draft:certificates:v1";
+
+type CertificateDraftPayload = {
+  selectedThemeId: string;
+  selectedTypeId: string;
+  language: "ar" | "en";
+  formData: {
+    recipientName: string;
+    recipientTitle: string;
+    reason: string;
+    issuerName: string;
+    issuerTitle: string;
+    organization: string;
+    date: string;
+    certNumber: string;
+  };
+  cloudWorkId?: number | null;
+  cloudRevision?: number | null;
+};
 
 const MOE_COLORS = {
   primary: "#008A76",
@@ -95,6 +123,15 @@ export default function CertificateBuilder() {
   const [selectedType, setSelectedType] = useState(CERT_TYPES[0]);
   const [language, setLanguage] = useState<"ar" | "en">("ar");
   const [isExporting, setIsExporting] = useState(false);
+  const [cloudWorkId, setCloudWorkId] = useState<number | null>(null);
+  const [cloudRevision, setCloudRevision] = useState<number | null>(null);
+  const [cloudConflictMessage, setCloudConflictMessage] = useState<string | null>(null);
+  const [copiedLocalConflict, setCopiedLocalConflict] = useState(false);
+  const [copyLocalConflictError, setCopyLocalConflictError] = useState(false);
+  const [isReloadingConflict, setIsReloadingConflict] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [isSavingCloud, setIsSavingCloud] = useState(false);
+  const hydratedRef = useRef(false);
   const [formData, setFormData] = useState({
     recipientName: "",
     recipientTitle: "",
@@ -105,6 +142,300 @@ export default function CertificateBuilder() {
     date: "",
     certNumber: "",
   });
+
+  const utils = trpc.useUtils();
+  const { isAuthenticated } = useAuth();
+  const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { enabled: isAuthenticated, retry: false });
+  const didAutoFillRef = useRef(false);
+  const activeOrgId = orgsQuery.data?.[0]?.id;
+  const createWorkMutation = trpc.domain.work.create.useMutation();
+  const saveReportDraftMutation = trpc.domain.reportDraft.save.useMutation();
+  const preflightCertMutation = trpc.domain.schoolModules.certBatch.preflight.useMutation();
+  const generateCertMutation = trpc.domain.schoolModules.certBatch.generate.useMutation();
+  const revokeOutputMutation = trpc.domain.output.revoke.useMutation();
+
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchCsv, setBatchCsv] = useState(
+    "name,title,date\nأ. سارة العتيبي,شهادة شكر وتقدير,2026-12-01\nأ. نورة الشهري,شهادة تميز,2026-12-01",
+  );
+  const [batchPreflight, setBatchPreflight] = useState<any>(null);
+  const [batchIssued, setBatchIssued] = useState<any[]>([]);
+
+  const handleBatchPreflight = async () => {
+    if (!activeOrgId) {
+      toast.error("تحتاج إلى عضوية مدرسة لفحص الدفعة الجماعية");
+      return;
+    }
+    try {
+      const res = await preflightCertMutation.mutateAsync({
+        organizationId: activeOrgId,
+        csvContent: batchCsv,
+      });
+      setBatchPreflight(res);
+      if (res.canIssue) {
+        toast.success(`جاهز للإصدار: ${res.cleanCount} شهادة`);
+      } else {
+        toast.error(`يوجد ${res.errors.length} ملاحظات في الكشف تمنع الإصدار`);
+      }
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر فحص كشف الشهادات");
+    }
+  };
+
+  const handleBatchGenerate = async () => {
+    if (!activeOrgId) {
+      toast.error("تحتاج إلى عضوية مدرسة لإصدار الشهادات الجماعية");
+      return;
+    }
+    try {
+      const res = await generateCertMutation.mutateAsync({
+        organizationId: activeOrgId,
+        title: selectedType.title,
+        csvContent: batchCsv,
+      });
+      setBatchIssued(res.certificates);
+      toast.success(`تم إصدار ${res.certificates.length} شهادة بملفات DOCX وQR مستقل`);
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر إصدار الشهادات الجماعية");
+    }
+  };
+
+  const handleRevokeSingleCert = async (outputId: number) => {
+    try {
+      await revokeOutputMutation.mutateAsync({ id: outputId });
+      setBatchIssued(prev =>
+        prev.map(c => (c.outputId === outputId ? { ...c, revoked: true } : c)),
+      );
+      toast.success("تم إبطال رمز التحقق لهذه الشهادة فقط");
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر إبطال الشهادة");
+    }
+  };
+
+  const currentDraftPayload = useMemo<CertificateDraftPayload>(() => ({
+    selectedThemeId: selectedTheme.id,
+    selectedTypeId: selectedType.id,
+    language,
+    formData,
+    cloudWorkId,
+    cloudRevision,
+  }), [selectedTheme.id, selectedType.id, language, formData, cloudWorkId, cloudRevision]);
+
+  useEffect(() => {
+    const stored = loadToolDraft<CertificateDraftPayload>(CERTIFICATE_DRAFT_KEY);
+    if (stored?.draft) {
+      const theme = CERT_THEMES.find(item => item.id === stored.draft.selectedThemeId);
+      const type = CERT_TYPES.find(item => item.id === stored.draft.selectedTypeId);
+      if (theme) setSelectedTheme(theme);
+      if (type) setSelectedType(type);
+      if (stored.draft.language === "ar" || stored.draft.language === "en") {
+        setLanguage(stored.draft.language);
+      }
+      if (stored.draft.formData) {
+        setFormData(prev => ({ ...prev, ...stored.draft.formData }));
+      }
+      if (typeof stored.draft.cloudWorkId === "number") {
+        setCloudWorkId(stored.draft.cloudWorkId);
+      }
+      if (typeof stored.draft.cloudRevision === "number") {
+        setCloudRevision(stored.draft.cloudRevision);
+      }
+      setLastSavedAt(stored.updatedAt);
+    }
+    hydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current || didAutoFillRef.current) return;
+    if (isAuthenticated && orgsQuery.isLoading) return;
+    didAutoFillRef.current = true;
+    const primaryOrg = Array.isArray(orgsQuery.data) ? orgsQuery.data[0] : undefined;
+    const patch = resolveAutoFillIdentity({
+      org: primaryOrg ?? null,
+      current: {
+        schoolName: formData.organization,
+        reportPreparer: formData.issuerName,
+      },
+    });
+    if (!patch.schoolName && !patch.reportPreparer) return;
+    setFormData(prev => ({
+      ...prev,
+      ...(prev.organization.trim() ? {} : patch.schoolName ? { organization: patch.schoolName } : {}),
+      ...(prev.issuerName.trim() ? {} : patch.reportPreparer ? { issuerName: patch.reportPreparer } : {}),
+    }));
+  }, [isAuthenticated, orgsQuery.data, orgsQuery.isLoading, formData.organization, formData.issuerName]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const saved = saveToolDraftSync(CERTIFICATE_DRAFT_KEY, currentDraftPayload);
+    if (saved) setLastSavedAt(saved.updatedAt);
+  }, [currentDraftPayload]);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (!hydratedRef.current) return;
+      void saveToolDraftDurably(CERTIFICATE_DRAFT_KEY, currentDraftPayload);
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [currentDraftPayload]);
+
+  const handleSaveLocal = async () => {
+    const saved = await saveToolDraftDurably(CERTIFICATE_DRAFT_KEY, currentDraftPayload);
+    if (saved) {
+      setLastSavedAt(saved.updatedAt);
+      toast.success("تم حفظ مسودة الشهادة محليًا (مشفر)");
+    } else {
+      toast.error("تعذر الحفظ المحلي الآن");
+    }
+  };
+
+  const handleSaveCloud = async () => {
+    setIsSavingCloud(true);
+    setCloudConflictMessage(null);
+    try {
+      const customTemplate = REPORT_TEMPLATE_DEFINITIONS.custom;
+      const workTitle = `${selectedType.title}${formData.recipientName.trim() ? ` — ${formData.recipientName.trim()}` : ""}`.slice(0, 255);
+      let targetWorkId = cloudWorkId;
+      if (!targetWorkId) {
+        const created = await createWorkMutation.mutateAsync({
+          title: workTitle,
+          type: "report",
+          ownerType: "personal",
+        });
+        targetWorkId = created?.id ?? null;
+      }
+      if (!targetWorkId) {
+        toast.error("تعذر إنشاء سجل الشهادة في أعمالي");
+        return;
+      }
+      const summaryLines = [
+        `نوع الشهادة: ${selectedType.title}`,
+        `اللغة: ${language === "ar" ? "العربية" : "الإنجليزية"}`,
+        formData.recipientName ? `المستلم: ${formData.recipientName}` : "",
+        formData.recipientTitle ? `الصفة: ${formData.recipientTitle}` : "",
+        formData.reason ? `النص: ${formData.reason}` : "",
+        formData.date ? `التاريخ: ${formData.date}` : "",
+        formData.certNumber ? `الرقم: ${formData.certNumber}` : "",
+      ].filter(Boolean).join("\n");
+      const existingDraft = cloudWorkId
+        ? await utils.domain.reportDraft.get.fetch({ workItemId: targetWorkId }).catch(() => null)
+        : null;
+      const activeTemplateId = existingDraft?.draft.templateId ?? "custom";
+      const activeTemplateVersionId = existingDraft?.draft.templateVersionId ?? `${customTemplate.id}@${customTemplate.version}`;
+      const activeFieldDefs = toMutableFieldDefinitions(
+        existingDraft?.draft.fieldDefinitions?.length
+          ? existingDraft.draft.fieldDefinitions
+          : customTemplate.fields,
+      );
+      const savePayload = {
+        workItemId: targetWorkId,
+        expectedRevision: existingDraft?.draft.revision ?? 0,
+        schemaVersion: 2 as const,
+        templateId: activeTemplateId,
+        templateVersionId: activeTemplateVersionId,
+        themeId: existingDraft?.draft.themeId ?? "formal",
+        fontFamily: existingDraft?.draft.fontFamily ?? "Cairo",
+        fieldDefinitions: activeFieldDefs,
+        fields: { ...(existingDraft?.draft.fields ?? {}), summary: summaryLines },
+        reportIdentity: mergeUpdatedReportIdentity(existingDraft?.draft.reportIdentity, {
+          schoolName: formData.organization,
+          reportPreparer: formData.issuerName,
+        }),
+        evidenceAssetIds: existingDraft?.draft.evidenceAssetIds ?? [],
+      };
+      if (cloudRevision !== null) {
+        savePayload.expectedRevision = cloudRevision;
+      }
+      const savedCloud = await saveReportDraftMutation.mutateAsync(savePayload);
+      const nextRevision = typeof savedCloud?.revision === "number" ? savedCloud.revision : savePayload.expectedRevision + 1;
+      setCloudWorkId(targetWorkId);
+      setCloudRevision(nextRevision);
+      setCloudConflictMessage(null);
+      const nextPayload = { ...currentDraftPayload, cloudWorkId: targetWorkId, cloudRevision: nextRevision };
+      const saved = await saveToolDraftDurably(CERTIFICATE_DRAFT_KEY, nextPayload);
+      if (saved) setLastSavedAt(saved.updatedAt);
+      toast.success(`تم حفظ الشهادة في أعمالي (#${targetWorkId})`);
+    } catch (error) {
+      if (isTrpcConflictError(error)) {
+        setCloudConflictMessage(
+          extractConflictMessage(
+            error,
+            "تختلف مراجعة الخادم عن مسودتك المحلية في أعمالي السحابية. انسخ تعديلاتك المحلية أو حدّث مراجعة الخادم قبل إعادة الحفظ.",
+          ),
+        );
+        toast.error("تعارض في المراجعة (409) — تم الاحتفاظ بتعديلاتك المحلية");
+      } else {
+        toast.error("تعذر الحفظ في أعمالي السحابية");
+      }
+    } finally {
+      setIsSavingCloud(false);
+    }
+  };
+
+  const handleCopyLocalConflict = async () => {
+    setCopyLocalConflictError(false);
+    const payload = [
+      `نوع الشهادة: ${selectedType.title}`,
+      formData.recipientName ? `المستلم: ${formData.recipientName}` : "",
+      formData.recipientTitle ? `الصفة: ${formData.recipientTitle}` : "",
+      formData.reason ? `النص: ${formData.reason}` : "",
+      formData.organization ? `المدرسة: ${formData.organization}` : "",
+      formData.issuerName ? `المُصدر: ${formData.issuerName}` : "",
+    ].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(payload || JSON.stringify(currentDraftPayload, null, 2));
+      setCopiedLocalConflict(true);
+      window.setTimeout(() => setCopiedLocalConflict(false), 2500);
+    } catch {
+      setCopyLocalConflictError(true);
+    }
+  };
+
+  const handleReloadServerRevision = async () => {
+    if (!cloudWorkId) return;
+    setIsReloadingConflict(true);
+    try {
+      const fresh = await utils.domain.reportDraft.get.fetch({ workItemId: cloudWorkId });
+      const freshRev = fresh?.draft?.revision;
+      if (typeof freshRev === "number") {
+        setCloudRevision(freshRev);
+        const saved = await saveToolDraftDurably(CERTIFICATE_DRAFT_KEY, {
+          ...currentDraftPayload,
+          cloudRevision: freshRev,
+        });
+        if (saved) setLastSavedAt(saved.updatedAt);
+      }
+      setCloudConflictMessage(null);
+      toast.success("تم تحديث مراجعة الخادم مع الاحتفاظ بتعديلاتك المحلية — يمكنك إعادة الحفظ الآن.");
+    } catch {
+      toast.error("تعذر تحديث المراجعة من الخادم");
+    } finally {
+      setIsReloadingConflict(false);
+    }
+  };
+
+  const handleResetDraft = () => {
+    clearToolDraft(CERTIFICATE_DRAFT_KEY);
+    setSelectedTheme(CERT_THEMES[0]);
+    setSelectedType(CERT_TYPES[0]);
+    setLanguage("ar");
+    setCloudWorkId(null);
+    setCloudRevision(null);
+    setCloudConflictMessage(null);
+    setLastSavedAt(null);
+    setFormData({
+      recipientName: "",
+      recipientTitle: "",
+      reason: "",
+      issuerName: "",
+      issuerTitle: "",
+      organization: "",
+      date: "",
+      certNumber: "",
+    });
+    toast.info("تم مسح مسودة الشهادة");
+  };
 
   const qrData = useMemo(
     () =>
@@ -166,7 +497,7 @@ export default function CertificateBuilder() {
   const footerGradId = `certFooterGrad-${t.id}`;
 
   return (
-    <div className="min-h-screen bg-[#F5F8F7] pb-20 lg:pb-0" dir="rtl">
+    <div className="min-h-screen overflow-x-hidden bg-[#F5F8F7] pb-20 lg:pb-0" dir="rtl">
       <div className="flex min-h-screen flex-col lg:flex-row">
         <aside className="lg:sticky lg:top-0 lg:h-screen lg:w-[380px] lg:shrink-0 lg:overflow-y-auto border-l border-[#DCE8E5] bg-white p-5 sm:p-6">
           <button
@@ -184,6 +515,88 @@ export default function CertificateBuilder() {
               شهادات الشكر والتقدير
             </h1>
             <p className="text-xs leading-5 text-[#66736F]">نموذج رسمي قابل للطباعة والتصدير وفق هوية وزارة التعليم.</p>
+          </div>
+
+          <div className="mb-5">
+            <ToolPersistenceBanner
+              lastSavedAt={lastSavedAt}
+              cloudWorkId={cloudWorkId}
+              isSavingCloud={isSavingCloud}
+              onSaveLocal={() => void handleSaveLocal()}
+              onSaveCloud={() => void handleSaveCloud()}
+              onResetDraft={handleResetDraft}
+              cloudConflict={cloudConflictMessage ? {
+                message: cloudConflictMessage,
+                copiedLocal: copiedLocalConflict,
+                copyError: copyLocalConflictError,
+                isReloading: isReloadingConflict,
+                onCopyLocal: () => void handleCopyLocalConflict(),
+                onReloadServerRevision: () => void handleReloadServerRevision(),
+              } : null}
+              compact
+            />
+          </div>
+
+          <div className="mb-5 rounded-xl border border-[#DCE8E5] bg-[#F5F8F7] p-3">
+            <button
+              type="button"
+              onClick={() => setBatchOpen(v => !v)}
+              className="flex w-full items-center justify-between text-xs font-bold text-[#006D5E]"
+            >
+              <span>التوليد الجماعي من CSV/Excel (CERT-BATCH)</span>
+              <span>{batchOpen ? "إخفاء" : "فتح"}</span>
+            </button>
+            {batchOpen && (
+              <div className="mt-3 space-y-2">
+                <textarea
+                  rows={4}
+                  value={batchCsv}
+                  onChange={e => setBatchCsv(e.target.value)}
+                  dir="ltr"
+                  className="w-full rounded-lg border border-[#DCE8E5] bg-white p-2 font-mono text-[11px]"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleBatchPreflight()}
+                    className="rounded-lg border border-[#008A76] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#006D5E]"
+                  >
+                    فحص الكشف (Preflight)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBatchGenerate()}
+                    className="rounded-lg bg-[#006D5E] px-2.5 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    إصدار الدفعة مع QR
+                  </button>
+                </div>
+                {batchPreflight && (
+                  <p className="text-[11px] text-[#34403D]">
+                    صالحة: {batchPreflight.cleanCount} · فارغة: {batchPreflight.blankCount} · مكررة: {batchPreflight.duplicateCount}
+                  </p>
+                )}
+                {batchIssued.map(cert => (
+                  <div
+                    key={cert.outputId}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#DCE8E5] bg-white px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="truncate font-bold">{cert.recipientName}</span>
+                    {cert.revoked ? (
+                      <span className="text-rose-700 font-bold">ملغاة</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeSingleCert(cert.outputId)}
+                        className="text-rose-700 underline"
+                      >
+                        إبطال QR
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <section className="mb-6" aria-labelledby="certificate-type-heading">

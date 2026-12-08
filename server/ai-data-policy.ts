@@ -17,6 +17,17 @@ const MAX_PREPARED_TEXT_BYTES = 128_000;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const PHONE_RE = /(?<!\d)(?:\+?966[\s-]?5\d{8}|05\d{8}|(?:\+?\d[\d\s().-]?){10,14})(?!\d)/g;
 const NATIONAL_ID_RE = /(?<![\d٠-٩])[12١٢][\d٠-٩]{9}(?![\d٠-٩])/g;
+const MINOR_CODE_RE = /\b(?:STU|KG|SP|EI)-\d+\b/gi;
+const MINOR_PII_KEYS = new Set([
+  "studentCode",
+  "childCode",
+  "studentAliasCode",
+  "studentName",
+  "familySummary",
+  "healthNote",
+  "note",
+  "referralTo",
+]);
 
 export type AiDataPolicyApproval = {
   version: string;
@@ -114,7 +125,12 @@ export function sanitizeAiTextInput(value: unknown, key?: string): unknown {
     const output: Record<string, unknown> = {};
     for (const [childKey, childValue] of Object.entries(value)) {
       // Consent and institutional report identity/logos are never provider content.
-      if (childKey === "privacyConfirmation" || childKey === "reportIdentity" || isReportIdentityFieldKey(childKey)) continue;
+      if (
+        childKey === "privacyConfirmation" ||
+        childKey === "reportIdentity" ||
+        childKey === "educationOffice" ||
+        isReportIdentityFieldKey(childKey)
+      ) continue;
       output[childKey] = sanitizeAiTextInput(childValue, childKey);
     }
     return output;
@@ -203,11 +219,43 @@ function classificationApprovalMatches(input: ClassificationInput, env: NodeJS.P
   return !fakePolicyAllowed(env) || approval.source === "fake-test";
 }
 
+export function sanitizeMinorSpecialistPayload(input: unknown): unknown {
+  if (typeof input === "string") {
+    const redacted = redactAiSensitiveText(input) ?? input;
+    return redacted.replace(MINOR_CODE_RE, REDACTED_IDENTITY);
+  }
+  if (Array.isArray(input)) {
+    return input.map(item => sanitizeMinorSpecialistPayload(item));
+  }
+  if (input && typeof input === "object") {
+    const output: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input)) {
+      if (
+        MINOR_PII_KEYS.has(k) ||
+        k === "privacyConfirmation" ||
+        k === "reportIdentity" ||
+        k === "educationOffice" ||
+        isReportIdentityFieldKey(k)
+      ) {
+        continue;
+      }
+      output[k] = sanitizeMinorSpecialistPayload(v);
+    }
+    return output;
+  }
+  return input;
+}
+
 export type AiDataPolicyDecision = {
   allowed: boolean;
   operation: AiOperation;
   policyVersion: typeof AI_DATA_POLICY_VERSION;
-  reason?: "operator_policy_required" | "user_confirmation_required" | "confirmation_mismatch" | "prepared_input_too_large";
+  reason?:
+    | "operator_policy_required"
+    | "user_confirmation_required"
+    | "confirmation_mismatch"
+    | "prepared_input_too_large"
+    | "minor_privacy_strip_required";
   sanitizedInput?: unknown;
   auditMetadata: {
     policyVersion: typeof AI_DATA_POLICY_VERSION;
@@ -221,6 +269,51 @@ export type AiDataPolicyDecision = {
 };
 
 export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env: NodeJS.ProcessEnv = process.env): AiDataPolicyDecision {
+  if (
+    operation !== "specialistSuggestion" &&
+    input &&
+    typeof input === "object" &&
+    (input as Record<string, unknown>).confidentialMinor === true
+  ) {
+    return {
+      allowed: false,
+      operation,
+      policyVersion: AI_DATA_POLICY_VERSION,
+      reason: "minor_privacy_strip_required",
+      sanitizedInput: undefined,
+      auditMetadata: {
+        policyVersion: AI_DATA_POLICY_VERSION,
+        operation,
+        dataClasses: ["confidential-minor-record"],
+        purpose: "minor-privacy-protection",
+        provider: AI_PROVIDER_ID,
+        decision: "deny",
+        redaction: "text-patterns-and-private-link-origin",
+      },
+    };
+  }
+
+  if (operation === "specialistSuggestion") {
+    const prepared = sanitizeMinorSpecialistPayload(input);
+    const tooLarge = preparedTextBytes(prepared) > MAX_PREPARED_TEXT_BYTES;
+    const allowed = !tooLarge;
+    return {
+      allowed,
+      operation,
+      policyVersion: AI_DATA_POLICY_VERSION,
+      reason: allowed ? undefined : "prepared_input_too_large",
+      sanitizedInput: allowed ? prepared : undefined,
+      auditMetadata: {
+        policyVersion: AI_DATA_POLICY_VERSION,
+        operation,
+        dataClasses: ["specialist-pedagogical-context-stripped"],
+        purpose: "specialist-draft-suggestion",
+        provider: AI_PROVIDER_ID,
+        decision: allowed ? "allow" : "deny",
+        redaction: "text-patterns-and-private-link-origin",
+      },
+    };
+  }
   if (operation === "generateCV") {
     const cv = input as CvInput;
     const confirmation = cv.privacyConfirmation;

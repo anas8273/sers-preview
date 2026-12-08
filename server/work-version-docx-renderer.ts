@@ -6,8 +6,20 @@ import {
 } from "docx";
 import JSZip from "jszip";
 import QRCode from "qrcode";
-import { reportFontFamily, type ReportFontFamily } from "../shared/report-appearance";
-import { formatReportFieldValue, normalizeReportDraft, projectReportDocument, type ReportProjectionAsset } from "../shared/report-projection";
+import { reportFontFamily, reportInstitution, type ReportFontFamily } from "../shared/report-appearance";
+import {
+  formatScanStatusAr,
+  formatVerificationStatusAr,
+  formatWorkAssetRoleAr,
+} from "../shared/evidence-readiness";
+import { formatReportFieldValue, isShortGeneralReport, normalizeReportDraft, projectReportDocument, type ReportProjectionAsset } from "../shared/report-projection";
+import {
+  SELF_EVALUATION_INDICATORS,
+  type ImprovementActionStatus,
+  type SelfEvaluationFrozenSnapshot,
+} from "../shared/self-evaluation";
+import type { ModuleRecordFrozenSnapshot } from "../shared/school-modules-contracts";
+import { coerceDiagPairSnapshot } from "../shared/m7a-diagnostics-contracts";
 import { sanitizeInlinePng } from "./work-version-inline-image";
 import { reportFontAssets, reportInstitutionLogos } from "./work-version-report-assets";
 
@@ -62,10 +74,289 @@ async function embedReportFonts(zip: JSZip, family: ReportFontFamily) {
   zip.file("word/settings.xml", settings.replace("<w:evenAndOddHeaders", "<w:embedTrueTypeFonts/><w:evenAndOddHeaders"));
 }
 
+const ACTION_STATUS_AR_DOCX: Record<ImprovementActionStatus, string> = {
+  planned: "مخطط",
+  in_progress: "قيد التنفيذ",
+  executed_pending_measure: "منفذ بانتظار القياس البعدي",
+  closed: "مغلق باعتماد المراجع",
+  extended: "ممدد",
+};
+
+async function renderSelfEvaluationWorkVersionDocx(snapshot: SelfEvaluationFrozenSnapshot, versionNumber: number) {
+  const title = text(snapshot.work?.title, 255) || "دورة التقويم الذاتي المدرسي";
+  const font = reportFontFamily("Cairo", "Arial");
+  const captured = snapshot.capturedAt;
+  const timestamp = captured && Number.isFinite(Date.parse(captured)) ? new Date(captured) : new Date("2000-01-01T00:00:00Z");
+  const dateLabel = new Intl.DateTimeFormat("ar-SA", { calendar: "gregory", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(timestamp);
+  const numericRange = /^[0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+$/;
+  const runs = (val: string, options: { bold?: boolean; color?: string; size?: number } = {}) =>
+    val.split(/([0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+|[A-Za-z0-9]+(?:[ \t]*[A-Za-z0-9.,:%/–—_-]+)*)/g).filter(Boolean).map(part => new TextRun({
+      text: numericRange.test(part) ? `\u202d${part}\u202c` : /^[0-9][0-9.,:%/–—_-]+$/.test(part) ? `\u200e${part}\u200e` : part,
+      font, size: options.size ?? 24, sizeComplexScript: options.size ?? 24,
+      rightToLeft: !numericRange.test(part) && !/^[A-Za-z0-9]/.test(part),
+      language: { value: "ar-SA", bidirectional: "ar-SA" },
+      bold: options.bold, boldComplexScript: options.bold, color: options.color ?? "263445",
+    }));
+  const paragraph = (val: string, options: IParagraphOptions = {}) => new Paragraph({
+    bidirectional: true, alignment: AlignmentType.START, spacing: { after: 140, line: 340 },
+    widowControl: true, children: runs(val), ...options,
+  });
+  const heading = (val: string) => paragraph(val, {
+    heading: HeadingLevel.HEADING_1, keepNext: true,
+    spacing: { before: 240, after: 160 }, children: runs(val, { bold: true, size: 30, color: "000000" }),
+  });
+  const cell = (val: string, header = false, width = 2250) => new TableCell({
+    width: { size: width, type: WidthType.DXA }, verticalAlign: VerticalAlign.CENTER,
+    margins: { top: 90, bottom: 90, left: 120, right: 120 },
+    shading: header ? { type: ShadingType.CLEAR, fill: "EAF1F8" } : undefined,
+    children: [paragraph(val || "—", { children: runs(val || "—", { bold: header, size: 20 }), spacing: { after: 0, line: 300 } })],
+  });
+  const borders = Object.fromEntries(["top", "bottom", "left", "right", "insideHorizontal", "insideVertical"].map(k => [k, { style: BorderStyle.SINGLE, size: 3, color: "D9D9D9" }]));
+
+  const summary = snapshot.cycle.summary;
+  const meta = snapshot.frameworkMeta;
+  const contents: (Paragraph | Table)[] = [
+    paragraph(meta.titleAr, { alignment: AlignmentType.CENTER, children: runs(meta.titleAr, { bold: true, size: 28, color: "000000" }) }),
+    paragraph(title, { heading: HeadingLevel.TITLE, alignment: AlignmentType.CENTER, children: runs(title, { bold: true, size: 38, color: "000000" }) }),
+    paragraph(`نسخة ${versionNumber} · ${dateLabel}`, { alignment: AlignmentType.CENTER }),
+    heading("تنبيه الإطار المرجعي"),
+    paragraph(`حالة الإطار المرجعي: ${meta.status} (إصدار ${meta.version}) — ${meta.sourceNoteAr}`),
+    heading("ملخص تغطية التقويم الذاتي"),
+    paragraph(`تغطية المؤشرات المنطبقة: ${summary.ratedIndicators} / ${summary.totalIndicators} (${summary.completionPercent}%)`),
+    paragraph("نسبة الجاهزية الكلية: غير محتسبة (يلزم استكمال المؤشرات واعتماد الإطار المرجعي)"),
+    paragraph(`متوسط المؤشرات المقيّمة: ${summary.ratedAverageLevel !== null ? `${summary.ratedAverageLevel} من 4` : "—"} · فجوات الأولوية: ${summary.gapIndicatorKeys.length}`),
+  ];
+
+  if (snapshot.cycle.executiveSummary) {
+    contents.push(heading("الملخص التنفيذي"), paragraph(text(snapshot.cycle.executiveSummary, 4000)));
+  }
+
+  contents.push(heading("ملخص المجالات"));
+  const domainRows = [
+    new TableRow({ tableHeader: true, cantSplit: true, children: [cell("المجال", true, 3600), cell("المقيّم / الكلي", true, 1800), cell("المتوسط", true, 1800), cell("الفجوات", true, 1800)] }),
+    ...summary.domains.map(d => new TableRow({
+      cantSplit: true,
+      children: [cell(`${d.code}. ${d.title}`, false, 3600), cell(`${d.ratedCount} / ${d.totalCount}`, false, 1800), cell(d.averageLevel !== null ? `${d.averageLevel} من 4` : "—", false, 1800), cell(String(d.gapCount), false, 1800)],
+    })),
+  ];
+  contents.push(new Table({ rows: domainRows, visuallyRightToLeft: true, width: { size: 9000, type: WidthType.DXA }, columnWidths: [3600, 1800, 1800, 1800], layout: TableLayoutType.FIXED, borders }));
+
+  const indicatorByKey = new Map(SELF_EVALUATION_INDICATORS.map(i => [i.key, i]));
+  const assetById = new Map((snapshot.evidenceAssets ?? []).map(a => [a.id, a]));
+  const rated = Object.values(snapshot.cycle.assessments).filter(a => a.level !== null && a.rationale.trim().length >= 5);
+  if (rated.length > 0) {
+    contents.push(heading("المؤشرات المقيّمة"));
+    const indRows = [
+      new TableRow({ tableHeader: true, cantSplit: true, children: [cell("الرمز", true, 1400), cell("المؤشر", true, 2800), cell("التقدير", true, 1200), cell("المبرر والشواهد", true, 3600)] }),
+      ...rated.map(a => {
+        const ind = indicatorByKey.get(a.indicatorKey);
+        const evNames = a.evidenceAssetIds.map(id => assetById.get(id)?.title || `#${id}`).join("، ");
+        const detail = evNames ? `${text(a.rationale, 3000)} (الشواهد: ${evNames})` : text(a.rationale, 3000);
+        return new TableRow({ cantSplit: true, children: [cell(ind?.code ?? a.indicatorKey, false, 1400), cell(ind?.title ?? a.indicatorKey, false, 2800), cell(`${a.level} من 4`, false, 1200), cell(detail, false, 3600)] });
+      }),
+    ];
+    contents.push(new Table({ rows: indRows, visuallyRightToLeft: true, width: { size: 9000, type: WidthType.DXA }, columnWidths: [1400, 2800, 1200, 3600], layout: TableLayoutType.FIXED, borders }));
+  }
+
+  if (snapshot.cycle.improvementActions.length > 0) {
+    contents.push(heading("خطة التحسين والقياس البعدي"));
+    const actRows = [
+      new TableRow({ tableHeader: true, cantSplit: true, children: [cell("المؤشر", true, 1200), cell("الهدف والإجراء", true, 2600), cell("الحالة", true, 1600), cell("القياس", true, 1800), cell("اعتماد الإغلاق", true, 1800)] }),
+      ...snapshot.cycle.improvementActions.map(act => {
+        const unit = act.unit ? ` ${act.unit}` : "";
+        const measures = [
+          act.baseline !== null && act.baseline !== undefined ? `القبلي: ${act.baseline}${unit}` : "",
+          act.target !== null && act.target !== undefined ? `المستهدف: ${act.target}${unit}` : "",
+          act.postMeasure !== null && act.postMeasure !== undefined ? `البعدي: ${act.postMeasure}${unit}` : "البعدي: لم يسجل",
+        ].filter(Boolean).join(" · ");
+        const closure = act.closureApproval ? `معتمد من ${act.closureApproval.approvedByName}` : "غير مغلق بعد";
+        return new TableRow({ cantSplit: true, children: [cell(act.indicatorKey, false, 1200), cell(`${act.goal} — ${act.action}`, false, 2600), cell(ACTION_STATUS_AR_DOCX[act.status] ?? act.status, false, 1600), cell(measures || "—", false, 1800), cell(closure, false, 1800)] });
+      }),
+    ];
+    contents.push(new Table({ rows: actRows, visuallyRightToLeft: true, width: { size: 9000, type: WidthType.DXA }, columnWidths: [1200, 2600, 1600, 1800, 1800], layout: TableLayoutType.FIXED, borders }));
+  }
+
+  const doc = new Document({
+    creator: "SERS", lastModifiedBy: "SERS", title, subject: `نسخة التقويم الذاتي ${versionNumber}`, revision: versionNumber,
+    styles: { default: { document: { run: { font, size: 24, sizeComplexScript: 24, language: { value: "ar-SA", bidirectional: "ar-SA" } }, paragraph: { alignment: AlignmentType.START, spacing: { after: 140, line: 340 } } } } },
+    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1100, bottom: 1100, left: 1453, right: 1453, header: 500, footer: 500 } } },
+      headers: { default: new Header({ children: [paragraph(title.slice(0, 64), { children: runs(title.slice(0, 64), { color: "000000", size: 18 }), spacing: { after: 0, line: 240 } })] }) },
+      footers: { default: new Footer({ children: [paragraph(`نسخة ${versionNumber}`, { alignment: AlignmentType.CENTER, children: [...runs(`نسخة ${versionNumber}   |   `, { size: 18 }), new TextRun({ children: [PageNumber.CURRENT], size: 18 })] })] }) },
+      children: contents,
+    }],
+  });
+  const packed = await Packer.toBuffer(doc);
+  const zip = await JSZip.loadAsync(packed);
+  await embedReportFonts(zip, font);
+  const corePath = "docProps/core.xml";
+  const core = await zip.file(corePath)!.async("string");
+  zip.file(corePath, core.replace(/(<dcterms:(?:created|modified)[^>]*>)[^<]*(<\/dcterms:(?:created|modified)>)/g, `$1${timestamp.toISOString()}$2`));
+  const epoch = new Date("2000-01-01T00:00:00Z");
+  for (const item of Object.values(zip.files)) item.date = epoch;
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
+}
+
+async function renderModuleRecordWorkVersionDocx(snapshot: ModuleRecordFrozenSnapshot, versionNumber: number) {
+  const title = text(snapshot.work?.title, 255) || text(snapshot.moduleTitleAr, 255) || "سجل مدرسي";
+  const moduleLabel = text(snapshot.moduleTitleAr, 255) || text(snapshot.moduleCode, 64);
+  const font = reportFontFamily("Cairo", "Arial");
+  const captured = snapshot.capturedAt;
+  const timestamp = captured && Number.isFinite(Date.parse(captured)) ? new Date(captured) : new Date("2000-01-01T00:00:00Z");
+  const dateLabel = new Intl.DateTimeFormat("ar-SA", { calendar: "gregory", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(timestamp);
+  const numericRange = /^[0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+$/;
+  const runs = (val: string, options: { bold?: boolean; color?: string; size?: number } = {}) =>
+    val.split(/([0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+|[A-Za-z0-9]+(?:[ \t]*[A-Za-z0-9.,:%/–—_-]+)*)/g).filter(Boolean).map(part => new TextRun({
+      text: numericRange.test(part) ? `\u202d${part}\u202c` : /^[0-9][0-9.,:%/–—_-]+$/.test(part) ? `\u200e${part}\u200e` : part,
+      font, size: options.size ?? 24, sizeComplexScript: options.size ?? 24,
+      rightToLeft: !numericRange.test(part) && !/^[A-Za-z0-9]/.test(part),
+      language: { value: "ar-SA", bidirectional: "ar-SA" },
+      bold: options.bold, boldComplexScript: options.bold, color: options.color ?? "263445",
+    }));
+  const paragraph = (val: string, options: IParagraphOptions = {}) => new Paragraph({
+    bidirectional: true, alignment: AlignmentType.START, spacing: { after: 140, line: 340 },
+    widowControl: true, children: runs(val), ...options,
+  });
+  const heading = (val: string) => paragraph(val, {
+    heading: HeadingLevel.HEADING_1, keepNext: true,
+    spacing: { before: 240, after: 160 }, children: runs(val, { bold: true, size: 30, color: "000000" }),
+  });
+  const borders = Object.fromEntries(["top", "bottom", "left", "right", "insideHorizontal", "insideVertical"].map(k => [k, { style: BorderStyle.SINGLE, size: 3, color: "D9D9D9" }]));
+
+  const institution = reportInstitution(snapshot.reportIdentity);
+  const contents: (Paragraph | Table)[] = [];
+  if (institution.schoolName) {
+    contents.push(paragraph(institution.schoolName, { alignment: AlignmentType.CENTER, children: runs(institution.schoolName, { bold: true, size: 26 }) }));
+  }
+  contents.push(
+    paragraph(moduleLabel, { alignment: AlignmentType.CENTER, children: runs(moduleLabel, { bold: true, size: 28, color: "000000" }) }),
+    paragraph(title, { heading: HeadingLevel.TITLE, alignment: AlignmentType.CENTER, children: runs(title, { bold: true, size: 38, color: "000000" }) }),
+    paragraph(`نسخة ${versionNumber} · ${dateLabel}`, { alignment: AlignmentType.CENTER }),
+  );
+  const yearLabel = text(snapshot.academicContext?.yearLabel, 100);
+  const termLabel = text(snapshot.academicContext?.termLabel, 100);
+  if (yearLabel) contents.push(paragraph(`العام الدراسي ${yearLabel}`, { alignment: AlignmentType.CENTER }));
+  if (termLabel) contents.push(paragraph(termLabel, { alignment: AlignmentType.CENTER }));
+
+  if ((snapshot.notices ?? []).length) {
+    contents.push(heading("تنبيهات وملاحظات"));
+    for (const notice of snapshot.notices!) {
+      contents.push(paragraph(text(notice, 1000)));
+    }
+  }
+
+  if (snapshot.denominatorSummary) {
+    const d = snapshot.denominatorSummary;
+    contents.push(
+      heading(text(d.label, 255)),
+      paragraph(`المعدل / التغطية: ${text(d.badge, 128)} (${d.percent !== null ? `${d.percent}%` : "غير محسوبة"})`),
+    );
+  }
+
+  for (const sec of snapshot.sections ?? []) {
+    contents.push(heading(text(sec.title, 255)));
+    for (const p of sec.paragraphs ?? []) {
+      contents.push(paragraph(text(p, 10_000)));
+    }
+    for (const item of sec.items ?? []) {
+      contents.push(paragraph(`• ${text(item, 2000)}`));
+    }
+  }
+
+  for (const tbl of snapshot.tables ?? []) {
+    if (!tbl.headers.length) continue;
+    contents.push(heading(text(tbl.title, 255)));
+    const colCount = tbl.headers.length;
+    const colWidth = Math.max(1000, Math.floor(9000 / colCount));
+    const widths = Array.from({ length: colCount }, () => colWidth);
+    const makeCell = (val: string, header: boolean) => new TableCell({
+      width: { size: colWidth, type: WidthType.DXA }, verticalAlign: VerticalAlign.CENTER,
+      margins: { top: 90, bottom: 90, left: 120, right: 120 },
+      shading: header ? { type: ShadingType.CLEAR, fill: "EAF1F8" } : undefined,
+      children: [paragraph(val || "—", { children: runs(val || "—", { bold: header, size: 20 }), spacing: { after: 0, line: 300 } })],
+    });
+    const rows = [
+      new TableRow({ tableHeader: true, cantSplit: true, children: tbl.headers.map(h => makeCell(text(h, 255), true)) }),
+      ...tbl.rows.map(row => new TableRow({
+        cantSplit: true,
+        children: tbl.headers.map((_, idx) => makeCell(text(row[idx] ?? "—", 4000), false)),
+      })),
+    ];
+    contents.push(new Table({
+      rows,
+      visuallyRightToLeft: true,
+      width: { size: colWidth * colCount, type: WidthType.DXA },
+      columnWidths: widths,
+      layout: TableLayoutType.FIXED,
+      borders,
+    }));
+  }
+
+  if (institution.signers.length) {
+    const colWidth = Math.floor(9000 / institution.signers.length);
+    const cells = institution.signers.map(({ label, name }) => new TableCell({
+      width: { size: colWidth, type: WidthType.DXA },
+      margins: { top: 140, bottom: 100, left: 200, right: 200 },
+      children: [
+        paragraph(label, { alignment: AlignmentType.CENTER, children: runs(label, { bold: true }), keepNext: true }),
+        paragraph(name, { alignment: AlignmentType.CENTER, keepNext: true }),
+      ],
+    }));
+    const noBorders = Object.fromEntries(["top", "bottom", "left", "right", "insideHorizontal", "insideVertical"].map(k => [k, { style: BorderStyle.NONE }]));
+    contents.push(new Table({
+      rows: [new TableRow({ children: cells, cantSplit: true })],
+      visuallyRightToLeft: true,
+      width: { size: 9000, type: WidthType.DXA },
+      columnWidths: institution.signers.map(() => colWidth),
+      layout: TableLayoutType.FIXED,
+      borders: noBorders,
+    }));
+  }
+
+  if (snapshot.shareReference) {
+    const reference = snapshot.shareReference;
+    let url: URL;
+    try { url = new URL(text(reference.url, 512)); } catch { throw new ReportDocxValidationError("Invalid report share reference"); }
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)) throw new ReportDocxValidationError("Invalid report share reference");
+    const qr = await QRCode.toBuffer(url.href, { type: "png", width: 256, margin: 2, errorCorrectionLevel: "M" });
+    const label = text(reference.label, 255) || "رابط النسخة المشتركة";
+    contents.push(heading(label), new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, children: [new ImageRun({ type: "png", data: qr, transformation: { width: 136, height: 136 }, altText: { name: "module-share-qr", title: label } })] }), paragraph(url.href, { alignment: AlignmentType.CENTER, children: [new TextRun({ text: url.href, font, size: 16, rightToLeft: false })] }));
+  }
+
+  const runningTitle = (institution.schoolName || title).slice(0, 64);
+  const doc = new Document({
+    creator: "SERS", lastModifiedBy: "SERS", title, subject: `نسخة ${moduleLabel} ${versionNumber}`, revision: versionNumber,
+    styles: { default: { document: { run: { font, size: 24, sizeComplexScript: 24, language: { value: "ar-SA", bidirectional: "ar-SA" } }, paragraph: { alignment: AlignmentType.START, spacing: { after: 140, line: 340 } } } } },
+    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1100, bottom: 1100, left: 1453, right: 1453, header: 500, footer: 500 } } },
+      headers: { default: new Header({ children: [paragraph(runningTitle, { children: runs(runningTitle, { color: "000000", size: 18 }), spacing: { after: 0, line: 240 } })] }) },
+      footers: { default: new Footer({ children: [paragraph(`نسخة ${versionNumber}`, { alignment: AlignmentType.CENTER, children: [...runs(`نسخة ${versionNumber}   |   `, { size: 18 }), new TextRun({ children: [PageNumber.CURRENT], size: 18 })] })] }) },
+      children: contents,
+    }],
+  });
+  const packed = await Packer.toBuffer(doc);
+  const zip = await JSZip.loadAsync(packed);
+  await embedReportFonts(zip, font);
+  const corePath = "docProps/core.xml";
+  const core = await zip.file(corePath)!.async("string");
+  zip.file(corePath, core.replace(/(<dcterms:(?:created|modified)[^>]*>)[^<]*(<\/dcterms:(?:created|modified)>)/g, `$1${timestamp.toISOString()}$2`));
+  const epoch = new Date("2000-01-01T00:00:00Z");
+  for (const item of Object.values(zip.files)) item.date = epoch;
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
+}
+
 /** All text comes from the immutable snapshot. No HTML evaluation, external
  * relationship, file URL or storage key is fetched or copied into the document. */
 export async function renderReportWorkVersionDocx(value: unknown, versionNumber: number) {
   if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) throw new ReportDocxValidationError("Invalid version number");
+  if (value && typeof value === "object" && (value as { kind?: unknown }).kind === "self_evaluation") {
+    return renderSelfEvaluationWorkVersionDocx(value as SelfEvaluationFrozenSnapshot, versionNumber);
+  }
+  if (value && typeof value === "object" && (value as { kind?: unknown }).kind === "module_record") {
+    return renderModuleRecordWorkVersionDocx(value as ModuleRecordFrozenSnapshot, versionNumber);
+  }
+  const coercedDiagPair = coerceDiagPairSnapshot(value);
+  if (coercedDiagPair) {
+    return renderModuleRecordWorkVersionDocx(coercedDiagPair, versionNumber);
+  }
   const snapshot = normalize(value);
   let draft;
   let model;
@@ -88,7 +379,8 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
   const runningTitle = headerTitle.length > 64
     ? `${headerBreak >= 40 ? headerPrefix.slice(0, headerBreak) : headerPrefix}…`
     : headerTitle.join("");
-  const compactCover = title.length > 120 || institution.schoolName.length > 80;
+  const shortReport = isShortGeneralReport(model);
+  const compactCover = shortReport || title.length > 120 || institution.schoolName.length > 80;
   const coverTitleSize = title.length > 180 ? 34 : title.length > 120 ? 38 : 44;
   const captured = snapshot.capturedAt || (snapshot.reportDraft?.updatedAt as string | undefined);
   const timestamp = captured && Number.isFinite(Date.parse(captured)) ? new Date(captured) : new Date("2000-01-01T00:00:00Z");
@@ -140,24 +432,45 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
     totalText += content.length;
     if (totalText > 180_000) throw new ReportDocxValidationError("Report text exceeds the export limit");
     if (!content) continue;
-    contents.push(heading(field.label, populated++ === 0));
+    contents.push(heading(field.label, populated === 0 && !shortReport));
+    populated++;
     for (const line of content.split(/\r?\n/)) contents.push(paragraph(line || " "));
   }
-  if (!populated) contents.push(heading("محتوى التقرير", true), paragraph("لا يوجد محتوى نصي مثبت في هذه النسخة."));
+  if (!populated) contents.push(heading("محتوى التقرير", !shortReport), paragraph("لا يوجد محتوى نصي مثبت في هذه النسخة."));
 
   const selected = model.evidence;
   if (selected.length) {
-    contents.push(heading("الشواهد المستخدمة", true));
+    contents.push(heading("الشواهد المستخدمة", !shortReport));
     const cell = (value: string, header = false, width = 4500) => new TableCell({
       width: { size: width, type: WidthType.DXA }, verticalAlign: VerticalAlign.CENTER, margins: { top: 100, bottom: 100, left: 140, right: 140 },
       shading: header ? { type: ShadingType.CLEAR, fill: "EAF1F8" } : undefined,
       children: [paragraph(value, { children: runs(value, { bold: header, size: 22 }), spacing: { after: 0, line: 320 } })],
     });
-    const rows = [new TableRow({ tableHeader: true, children: [cell("الشاهد", true, 3500), cell("الوصف", true, 5500)] })];
+    const rows = [new TableRow({ tableHeader: true, cantSplit: true, children: [cell("الشاهد والدور", true, 2500), cell("الوصف وتاريخ الملاحظة", true, 2300), cell("الفحص التقني", true, 1700), cell("التحقق البشري", true, 2500)] })];
     for (const [index, asset] of Array.from(selected.entries())) {
-      rows.push(new TableRow({ children: [cell(`${index + 1}. ${text(asset.title, 255) || "شاهد"}`, false, 3500), cell(text(asset.caption, 4000) || "—", false, 5500)] }));
+      const roleLabel = formatWorkAssetRoleAr(asset.role);
+      const observedDate = asset.observedAt && Number.isFinite(Date.parse(asset.observedAt))
+        ? new Intl.DateTimeFormat("ar-SA", { calendar: "gregory", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(asset.observedAt))
+        : null;
+      const descText = [text(asset.caption, 4000) || "—", observedDate ? `تاريخ التنفيذ: ${observedDate}` : ""].filter(Boolean).join("\n");
+      const scanLabel = formatScanStatusAr(asset.scanStatus ?? (asset.kind === "file" ? "pending" : "not_applicable"), asset.kind);
+      const verifyStatus = asset.verificationStatus ?? "pending_review";
+      const verifyBase = formatVerificationStatusAr(verifyStatus, asset.verifiedByName);
+      const verifyDate = asset.verifiedAt && Number.isFinite(Date.parse(asset.verifiedAt))
+        ? new Intl.DateTimeFormat("ar-SA", { calendar: "gregory", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(asset.verifiedAt))
+        : null;
+      const verifyText = [verifyBase, verifyDate ? `(${verifyDate})` : "", asset.verificationNote ? text(asset.verificationNote, 1000) : ""].filter(Boolean).join(" — ");
+      rows.push(new TableRow({
+        cantSplit: true,
+        children: [
+          cell(`${index + 1}. ${text(asset.title, 255) || "شاهد"} (${roleLabel})`, false, 2500),
+          cell(descText, false, 2300),
+          cell(scanLabel, false, 1700),
+          cell(verifyText, false, 2500),
+        ],
+      }));
     }
-    contents.push(new Table({ rows, visuallyRightToLeft: true, width: { size: 9000, type: WidthType.DXA }, columnWidths: [3500, 5500], layout: TableLayoutType.FIXED,
+    contents.push(new Table({ rows, visuallyRightToLeft: true, width: { size: 9000, type: WidthType.DXA }, columnWidths: [2500, 2300, 1700, 2500], layout: TableLayoutType.FIXED,
       borders: Object.fromEntries(["top", "bottom", "left", "right", "insideHorizontal", "insideVertical"].map(key => [key, { style: BorderStyle.SINGLE, size: 3, color: "D9D9D9" }])),
     }));
     let images = 0;
@@ -170,7 +483,7 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
       let preview;
       try { preview = sanitizeInlinePng(frozenPreview.dataBase64); } catch { throw new ReportDocxValidationError("Invalid report preview"); }
       const scale = Math.min(1, 470 / preview.width, 400 / preview.height);
-      contents.push(paragraph(text(asset.title, 255) || "صورة الشاهد", { pageBreakBefore: images === 1, keepNext: true, children: runs(text(asset.title, 255) || "صورة الشاهد", { bold: true }) }),
+      contents.push(paragraph(text(asset.title, 255) || "صورة الشاهد", { keepNext: true, children: runs(text(asset.title, 255) || "صورة الشاهد", { bold: true }) }),
         new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: "png", data: preview.bytes, transformation: { width: Math.round(preview.width * scale), height: Math.round(preview.height * scale) }, altText: { name: `evidence-${images}`, title: text(asset.title, 255) || "صورة الشاهد", description: text(asset.caption, 1000) } })] }));
     }
   }
@@ -202,7 +515,7 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
     if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)) throw new ReportDocxValidationError("Invalid report share reference");
     const qr = await QRCode.toBuffer(url.href, { type: "png", width: 256, margin: 2, errorCorrectionLevel: "M" });
     const label = text(reference.label, 255) || "رابط النسخة المشتركة";
-    contents.push(heading(label, true), new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: "png", data: qr, transformation: { width: 160, height: 160 }, altText: { name: "report-share-qr", title: label } })] }), paragraph(url.href, { alignment: AlignmentType.CENTER, children: [new TextRun({ text: url.href, font, size: 16, rightToLeft: false })] }));
+    contents.push(heading(label), new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, children: [new ImageRun({ type: "png", data: qr, transformation: { width: 136, height: 136 }, altText: { name: "report-share-qr", title: label } })] }), paragraph(url.href, { alignment: AlignmentType.CENTER, children: [new TextRun({ text: url.href, font, size: 16, rightToLeft: false })] }));
   }
 
   const doc = new Document({ creator: "SERS", lastModifiedBy: "SERS", title, subject: `نسخة التقرير ${versionNumber}`, revision: versionNumber,

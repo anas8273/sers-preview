@@ -41,15 +41,15 @@ export default function SharedTemplate() {
 
   if (templateQuery.isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC]" dir="rtl">
+      <main className="min-h-screen flex items-center justify-center bg-[#F8FAFC]" dir="rtl">
         <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
-      </div>
+      </main>
     );
   }
 
   if (!template) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC]" dir="rtl">
+      <main className="min-h-screen flex items-center justify-center bg-[#F8FAFC]" dir="rtl">
         <Card className="max-w-md w-full mx-4">
           <CardContent className="p-8 text-center">
             <FileText className="w-16 h-16 text-gray-300 mx-auto mb-4" />
@@ -65,7 +65,7 @@ export default function SharedTemplate() {
             </Button>
           </CardContent>
         </Card>
-      </div>
+      </main>
     );
   }
 
@@ -75,7 +75,7 @@ export default function SharedTemplate() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] py-8 px-4" dir="rtl">
-      <div className="max-w-3xl mx-auto">
+      <main className="max-w-3xl mx-auto">
         {/* Header */}
         <div className="flex items-center gap-3 mb-6">
           <Button variant="ghost" size="sm" onClick={() => navigate("/")}>
@@ -236,7 +236,7 @@ export default function SharedTemplate() {
             </CardContent>
           </Card>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

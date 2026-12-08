@@ -378,7 +378,7 @@ export default function SmartCV() {
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
         <>
           {/* ═══ Editor View ═══ */}
           {view === "editor" && (
@@ -500,17 +500,17 @@ export default function SmartCV() {
                           <div key={entry.id} className="border border-gray-100 rounded-lg p-3">
                             <div className="flex items-center justify-between mb-2">
                               <input type="text" value={entry.title} onChange={(e) => updateEntry(activeSection as any, entry.id, "title", e.target.value)}
-                                placeholder="المسمى / الدرجة" className="flex-1 bg-transparent text-sm font-bold text-gray-800 focus:outline-none" />
-                              <button onClick={() => removeEntry(activeSection as any, entry.id)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
+                                placeholder="المسمى / الدرجة" className="flex-1 bg-transparent text-sm font-bold text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
+                              <button type="button" aria-label="حذف العنصر" onClick={() => removeEntry(activeSection as any, entry.id)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
                             </div>
                             <div className="grid grid-cols-2 gap-2">
                               <input type="text" value={entry.organization} onChange={(e) => updateEntry(activeSection as any, entry.id, "organization", e.target.value)}
-                                placeholder="الجهة / المؤسسة" className="px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none" />
+                                placeholder="الجهة / المؤسسة" className="px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
                               <input type="text" value={entry.period} onChange={(e) => updateEntry(activeSection as any, entry.id, "period", e.target.value)}
-                                placeholder="الفترة (من - إلى)" className="px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none" />
+                                placeholder="الفترة (من - إلى)" className="px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
                             </div>
                             <textarea value={entry.description} onChange={(e) => updateEntry(activeSection as any, entry.id, "description", e.target.value)}
-                              placeholder="وصف مختصر..." rows={2} className="w-full mt-2 px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none resize-none" />
+                              placeholder="وصف مختصر..." rows={2} className="w-full mt-2 px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 resize-none" />
                           </div>
                         ))}
                         {cvData[activeSection as "experience" | "education" | "courses"].length === 0 && (
@@ -530,8 +530,8 @@ export default function SmartCV() {
                         {cvData.skills.map((skill, i) => (
                           <div key={i} className="flex items-center gap-1 bg-gray-50 rounded-lg px-2 py-1 border border-gray-200">
                             <input type="text" value={skill} onChange={(e) => updateSkill(i, e.target.value)} placeholder="مهارة..."
-                              className="bg-transparent text-xs w-28 focus:outline-none" />
-                            <button onClick={() => removeSkill(i)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-3 h-3" /></button>
+                              className="bg-transparent text-xs w-28 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
+                            <button type="button" aria-label="حذف المهارة" onClick={() => removeSkill(i)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-3 h-3" /></button>
                           </div>
                         ))}
                       </div>
@@ -549,8 +549,8 @@ export default function SmartCV() {
                           <div key={i} className="flex items-center gap-2">
                             <Award className="w-4 h-4 text-amber-500 shrink-0" />
                             <input type="text" value={ach} onChange={(e) => updateAchievement(i, e.target.value)} placeholder="إنجاز أو جائزة..."
-                              className="flex-1 px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none" />
-                            <button onClick={() => removeAchievement(i)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-3 h-3" /></button>
+                              className="flex-1 px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
+                            <button type="button" aria-label="حذف الإنجاز" onClick={() => removeAchievement(i)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-3 h-3" /></button>
                           </div>
                         ))}
                       </div>
@@ -568,7 +568,7 @@ export default function SmartCV() {
               <div className={`bg-white border-b border-gray-200 ${fullscreen ? "sticky top-0 z-10 shadow-sm" : "rounded-t-xl border border-gray-200"}`}>
                 <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 gap-2">
                   <div className="flex items-center gap-2 sm:gap-3">
-                    <button onClick={() => { setView("editor"); setFullscreen(false); }} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>
+                    <button type="button" aria-label="العودة للمحرر" onClick={() => { setView("editor"); setFullscreen(false); }} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>
                     <Eye className="w-4 h-4 text-teal-500 hidden sm:block" />
                     <span className="text-xs sm:text-sm font-semibold text-gray-800" style={{ fontFamily: "'Tajawal', sans-serif" }}>معاينة السيرة الذاتية</span>
                   </div>
@@ -578,7 +578,7 @@ export default function SmartCV() {
                       <span className="hidden sm:inline">{exporting ? 'جاري التصدير...' : 'تصدير PDF'}</span>
                       <span className="sm:hidden">PDF</span>
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
+                    <Button variant="ghost" size="sm" aria-label="تبديل ملء الشاشة" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
                       {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                     </Button>
                   </div>
@@ -617,7 +617,7 @@ export default function SmartCV() {
             </div>
           )}
         </>
-      </div>
+      </main>
     </div>
   );
 }

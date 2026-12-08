@@ -12,8 +12,10 @@ import {
   SelfEvaluationValidationError,
 } from "../shared/self-evaluation";
 import {
+  approveImprovementActionClosureForUser,
   createReportFromImprovementActionForUser,
   createSelfEvaluationCycleForUser,
+  freezeSelfEvaluationVersionForUser,
   getSelfEvaluationCycleForUser,
   listSelfEvaluationCyclesForUser,
   saveSelfEvaluationCycleForUser,
@@ -38,6 +40,16 @@ const committeeMemberSchema = z.object({
     .default("all"),
 });
 
+const closureApprovalSchema = z
+  .object({
+    approvedByUserId: z.number().int().positive(),
+    approvedByName: z.string().max(120),
+    approvedAt: z.string().max(64),
+    note: z.string().max(1000).nullable().optional(),
+  })
+  .nullable()
+  .optional();
+
 const actionSchema = z.object({
   id: z.string().trim().min(2).max(64),
   indicatorKey: z.string().trim().min(2).max(64),
@@ -46,9 +58,27 @@ const actionSchema = z.object({
   goal: z.string().max(300).default(""),
   action: z.string().max(600).default(""),
   ownerName: z.string().max(120).default(""),
+  ownerUserId: z.number().int().positive().nullable().optional().default(null),
+  assignmentId: z.number().int().positive().nullable().optional().default(null),
   dueDate: z.string().max(16).default(""),
-  status: z.enum(["planned", "in_progress", "completed"]).default("planned"),
+  status: z
+    .enum([
+      "planned",
+      "in_progress",
+      "executed_pending_measure",
+      "closed",
+      "extended",
+      "completed",
+    ])
+    .default("planned"),
   linkedWorkItemId: z.number().int().positive().nullable().default(null),
+  unit: z.string().max(64).optional().default(""),
+  baseline: z.number().finite().nullable().optional().default(null),
+  target: z.number().finite().nullable().optional().default(null),
+  postMeasure: z.number().finite().nullable().optional().default(null),
+  executionProofAssetId: z.number().int().positive().nullable().optional().default(null),
+  postMeasureEvidenceAssetId: z.number().int().positive().nullable().optional().default(null),
+  closureApproval: closureApprovalSchema,
 });
 
 function mapError(error: unknown): never {
@@ -129,7 +159,13 @@ export const selfEvaluationRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       try {
-        return await saveSelfEvaluationCycleForUser(ctx.user.id, input);
+        return await saveSelfEvaluationCycleForUser(ctx.user.id, {
+          ...input,
+          improvementActions: input.improvementActions.map(a => ({
+            ...a,
+            status: a.status === "completed" ? "executed_pending_measure" : a.status,
+          })),
+        });
       } catch (error) {
         mapError(error);
       }
@@ -137,15 +173,73 @@ export const selfEvaluationRouter = router({
 
   createActionReport: protectedProcedure
     .input(
-      z.object({
-        workItemId: z.number().int().positive(),
-        expectedRevision: z.number().int().positive(),
-        actionId: z.string().trim().min(2).max(64),
-      }),
+      z
+        .object({
+          workItemId: z.number().int().positive(),
+          expectedRevision: z.number().int().positive().optional(),
+          actionId: z.string().trim().min(2).max(64).optional(),
+          indicatorKey: z.string().trim().min(2).max(64).optional(),
+          goal: z.string().trim().min(3).max(300).optional(),
+          action: z.string().trim().min(3).max(600).optional(),
+          unit: z.string().max(64).optional(),
+          baseline: z.number().finite().nullable().optional(),
+          baselineTotal: z.number().finite().positive().nullable().optional(),
+          target: z.number().finite().nullable().optional(),
+          targetTotal: z.number().finite().positive().nullable().optional(),
+          ownerUserId: z.number().int().positive().nullable().optional(),
+          ownerName: z.string().max(120).optional(),
+          dueDate: z.string().max(32).optional(),
+        })
+        .refine(
+          val => Boolean(val.actionId) || Boolean(val.indicatorKey && val.goal && val.action),
+          "أدخل معرف الإجراء أو بيانات إجراء التحسين كاملة",
+        ),
     )
     .mutation(async ({ ctx, input }) => {
       try {
         return await createReportFromImprovementActionForUser(ctx.user.id, input);
+      } catch (error) {
+        mapError(error);
+      }
+    }),
+
+  approveActionClosure: protectedProcedure
+    .input(
+      z
+        .object({
+          workItemId: z.number().int().positive(),
+          expectedRevision: z.number().int().positive().optional(),
+          actionId: z.string().trim().min(2).max(64),
+          note: z.string().trim().max(1000).optional(),
+          postMeasurePassed: z.number().finite().nonnegative().optional(),
+          postMeasureTotal: z.number().finite().positive().optional(),
+        })
+        .refine(
+          val =>
+            (val.postMeasurePassed === undefined && val.postMeasureTotal === undefined) ||
+            (val.postMeasurePassed !== undefined && val.postMeasureTotal !== undefined),
+          "يجب إدخال عدد المجتازين وإجمالي العينة للقياس البعدي معًا",
+        ),
+    )
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await approveImprovementActionClosureForUser(ctx.user.id, input);
+      } catch (error) {
+        mapError(error);
+      }
+    }),
+
+  freezeVersion: protectedProcedure
+    .input(
+      z.object({
+        workItemId: z.number().int().positive(),
+        expectedRevision: z.number().int().positive().optional(),
+        reason: z.string().trim().max(255).optional(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await freezeSelfEvaluationVersionForUser(ctx.user.id, input);
       } catch (error) {
         mapError(error);
       }

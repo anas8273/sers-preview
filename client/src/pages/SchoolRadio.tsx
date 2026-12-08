@@ -369,15 +369,15 @@ export default function SchoolRadio() {
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
         <>
           {/* ═══ List View ═══ */}
           {view === "list" && (
             <div key="list">
               <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
                 <h2 className="text-lg font-bold text-gray-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>برامج الإذاعة</h2>
-                <div className="flex items-center gap-2">
-                  <div className="relative w-48">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-full sm:w-48">
                     <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                     <input type="text" placeholder="بحث..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-full pr-10 pl-3 py-2 rounded-lg bg-white border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
@@ -403,8 +403,8 @@ export default function SchoolRadio() {
                           <p className="text-xs text-gray-400 mt-1">{prog.theme} · {prog.segments.length} فقرات · {new Date(prog.createdAt).toLocaleDateString("ar-SA")}</p>
                         </div>
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button onClick={() => editProgram(prog)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500"><Edit3 className="w-4 h-4" /></button>
-                          <button onClick={() => handleDelete(prog.id)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-400"><Trash2 className="w-4 h-4" /></button>
+                          <button type="button" aria-label="تعديل البرنامج" onClick={() => editProgram(prog)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500"><Edit3 className="w-4 h-4" /></button>
+                          <button type="button" aria-label="حذف البرنامج" onClick={() => handleDelete(prog.id)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-400"><Trash2 className="w-4 h-4" /></button>
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -490,15 +490,15 @@ export default function SchoolRadio() {
                       className="bg-white rounded-xl border border-gray-200 overflow-hidden">
                       <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100" style={{ backgroundColor: color + "06" }}>
                         <div className="flex flex-col gap-0.5">
-                          <button onClick={() => moveSegment(index, "up")} disabled={index === 0} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronUp className="w-3 h-3" /></button>
-                          <button onClick={() => moveSegment(index, "down")} disabled={index === segments.length - 1} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronDown className="w-3 h-3" /></button>
+                          <button type="button" aria-label="تحريك الفقرة للأعلى" onClick={() => moveSegment(index, "up")} disabled={index === 0} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronUp className="w-3 h-3" /></button>
+                          <button type="button" aria-label="تحريك الفقرة للأسفل" onClick={() => moveSegment(index, "down")} disabled={index === segments.length - 1} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronDown className="w-3 h-3" /></button>
                         </div>
                         <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ backgroundColor: color + "15" }}>
                           <Icon className="w-4 h-4" style={{ color }} />
                         </div>
                         <span className="text-xs font-bold text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">{index + 1}</span>
                         <input type="text" value={seg.title} onChange={(e) => updateSegment(seg.id, "title", e.target.value)}
-                          className="flex-1 bg-transparent text-sm font-bold text-gray-800 focus:outline-none" style={{ fontFamily: "'Tajawal', sans-serif" }} />
+                          className="flex-1 bg-transparent text-sm font-bold text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" style={{ fontFamily: "'Tajawal', sans-serif" }} />
                         <input type="text" value={seg.presenter || ""} onChange={(e) => updateSegment(seg.id, "presenter", e.target.value)}
                           placeholder="اسم المقدم" className="w-32 bg-white/80 px-2 py-1 rounded-md text-xs border border-gray-200 focus:outline-none focus:ring-1 focus:ring-gray-300" />
                         <button onClick={() => removeSegment(seg.id)} className="text-gray-400 hover:text-red-500 transition-colors"><Trash2 className="w-4 h-4" /></button>
@@ -545,7 +545,7 @@ export default function SchoolRadio() {
               <div className={`bg-white border-b border-gray-200 ${fullscreen ? "sticky top-0 z-10 shadow-sm" : "rounded-t-xl border border-gray-200"}`}>
                 <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 gap-2">
                   <div className="flex items-center gap-2 sm:gap-3">
-                    <button onClick={() => { setView("editor"); setFullscreen(false); }} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>
+                    <button type="button" aria-label="العودة للمحرر" onClick={() => { setView("editor"); setFullscreen(false); }} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>
                     <Eye className="w-4 h-4 text-teal-500 hidden sm:block" />
                     <span className="text-xs sm:text-sm font-semibold text-gray-800" style={{ fontFamily: "'Tajawal', sans-serif" }}>معاينة الإذاعة</span>
                   </div>
@@ -555,7 +555,7 @@ export default function SchoolRadio() {
                       <span className="hidden sm:inline">{exporting ? 'جاري التصدير...' : 'تصدير PDF'}</span>
                       <span className="sm:hidden">PDF</span>
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
+                    <Button variant="ghost" size="sm" aria-label="تبديل ملء الشاشة" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
                       {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                     </Button>
                   </div>
@@ -594,7 +594,7 @@ export default function SchoolRadio() {
             </div>
           )}
         </>
-      </div>
+      </main>
     </div>
   );
 }

@@ -3,6 +3,11 @@ import { CheckCircle2, Clock3, Loader2, MessageSquareText, RefreshCcw, UserCheck
 import { useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
 import { trpc } from "@/lib/trpc";
+import {
+  formatScanStatusAr,
+  formatVerificationStatusAr,
+  formatWorkAssetRoleAr,
+} from "@shared/evidence-readiness";
 
 const statusLabel = {
   pending: "بانتظار القرار",
@@ -35,6 +40,20 @@ export default function ReviewsHub() {
     { id: selectedReviewId ?? 0 },
     { enabled: Boolean(selectedReviewId), retry: false },
   );
+  const workAssetsQuery = trpc.domain.work.get.useQuery(
+    { id: reviewQuery.data?.workId ?? 0 },
+    { enabled: Boolean(reviewQuery.data?.workId), retry: false },
+  );
+  const verifyWorkAsset = trpc.domain.work.verifyAssetLink.useMutation({
+    onSuccess: async () => {
+      if (reviewQuery.data?.workId) {
+        await utils.domain.work.get.invalidate({ id: reviewQuery.data.workId });
+      }
+      if (selectedReviewId) {
+        await utils.domain.review.get.invalidate({ id: selectedReviewId });
+      }
+    },
+  });
   const eligibleReviewersQuery = trpc.reviewSupport.reviewers.useQuery(
     { organizationId: reviewQuery.data?.ownerOrganizationId ?? 0 },
     { enabled: Boolean(reviewQuery.data?.canReassign && reviewQuery.data?.ownerOrganizationId), retry: false },
@@ -142,7 +161,7 @@ export default function ReviewsHub() {
       <AppSidebar currentPath={location} />
       <main className="lg:mr-72">
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
-          <header>
+          <header className="mr-12 lg:mr-0">
             <p className="text-xs font-bold text-teal-700">المراجعات والاعتمادات</p>
             <h1 className="mt-1 text-2xl font-black text-slate-950 sm:text-3xl" style={{ fontFamily: "'Tajawal', sans-serif" }}>المراجعات</h1>
             <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-600">كل قرار وتعليق هنا مرتبط بنسخة ثابتة من العمل؛ أي تعديل لاحق لا يغيّر النسخة التي تمت مراجعتها.</p>
@@ -215,10 +234,55 @@ export default function ReviewsHub() {
                         </div>
                       ))}
                       {reviewQuery.data.report.evidence.length > 0 && (
-                        <div><h4 className="text-xs font-bold text-slate-600">الشواهد المختارة</h4>
-                          <ul className="mt-1 list-inside list-disc text-sm leading-7">{reviewQuery.data.report.evidence.map((asset, index) => (
-                            <li key={index}>{asset.title}{asset.caption && <span> — {asset.caption}</span>}</li>
+                        <div><h4 className="text-xs font-bold text-slate-600">الشواهد المختارة في هذه النسخة</h4>
+                          <ul className="mt-2 space-y-2 text-sm leading-6">{reviewQuery.data.report.evidence.map((asset, index) => (
+                            <li key={index} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                              <div className="font-bold text-slate-900">{asset.title}{asset.caption && <span className="font-normal text-slate-600"> — {asset.caption}</span>}</div>
+                              <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                                <span className="rounded bg-slate-200 px-2 py-0.5 text-slate-800">{asset.roleLabel || formatWorkAssetRoleAr(asset.role)}</span>
+                                {asset.scanStatusLabel && <span className="rounded bg-cyan-50 px-2 py-0.5 text-cyan-800">{asset.scanStatusLabel}</span>}
+                                <span className={`rounded px-2 py-0.5 ${asset.verificationStatus === "verified" ? "bg-emerald-50 text-emerald-800" : asset.verificationStatus === "rejected_relevance" ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>
+                                  {asset.verificationStatusLabel || formatVerificationStatusAr(asset.verificationStatus, asset.verifiedByName)}
+                                </span>
+                              </div>
+                            </li>
                           ))}</ul>
+                        </div>
+                      )}
+                      {reviewQuery.data.reviewerUserId === meQuery.data?.id && reviewQuery.data.status === "pending" && (workAssetsQuery.data?.assets?.length ?? 0) > 0 && (
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                          <h4 className="text-xs font-bold text-slate-900">التحقق البشري من الشواهد المرتبطة بالعمل</h4>
+                          <div className="mt-2 space-y-2">
+                            {(workAssetsQuery.data?.assets ?? []).map(asset => (
+                              <div key={`${asset.id}-${asset.role}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+                                <div className="min-w-0">
+                                  <p className="font-bold text-slate-900">{asset.title}</p>
+                                  <p className="text-[11px] text-slate-600">
+                                    {formatWorkAssetRoleAr(asset.role)} · {formatScanStatusAr(asset.scanStatus, asset.kind)} · {formatVerificationStatusAr(asset.verificationStatus, asset.verifiedByName)}
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={verifyWorkAsset.isPending}
+                                    onClick={() => verifyWorkAsset.mutate({ workItemId: reviewQuery.data!.workId, assetId: asset.id, decision: "verified" })}
+                                    className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    توثيق الشاهد
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={verifyWorkAsset.isPending}
+                                    onClick={() => verifyWorkAsset.mutate({ workItemId: reviewQuery.data!.workId, assetId: asset.id, decision: "rejected_relevance", note: "غير ذي صلة بموضوع العمل" })}
+                                    className="rounded-lg bg-red-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                                  >
+                                    رفض لعدم الصلة
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          {verifyWorkAsset.error && <p role="alert" className="mt-2 text-xs text-red-700">{verifyWorkAsset.error.message}</p>}
                         </div>
                       )}
                     </section>
@@ -263,7 +327,7 @@ export default function ReviewsHub() {
                       ))}
                     </div>
                     <div className="mt-3 flex gap-2">
-                      <input value={comment} onChange={event => setComment(event.target.value)} maxLength={4000} placeholder="أضف تعليقًا على النسخة..." className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-400" />
+                      <input value={comment} onChange={event => setComment(event.target.value)} maxLength={4000} placeholder="أضف تعليقًا على النسخة..." className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500" />
                       <button type="button" onClick={() => comment.trim() && addComment.mutate({ reviewId: selectedReviewId, content: comment.trim() })} disabled={!comment.trim() || addComment.isPending} className="min-h-11 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">إرسال</button>
                     </div>
                     {addComment.error && <p role="alert" className="mt-2 text-xs text-red-700">{addComment.error.message}</p>}
@@ -319,7 +383,7 @@ export default function ReviewsHub() {
                   {reviewQuery.data.reviewerUserId === meQuery.data?.id && reviewQuery.data.status === "pending" && (
                     <div className="mt-6 border-t border-slate-100 pt-5">
                       <h3 className="text-sm font-bold text-slate-900">قرار المراجع</h3>
-                      <textarea value={decisionNote} onChange={event => setDecisionNote(event.target.value)} rows={3} maxLength={4000} placeholder="ملاحظة القرار (اختياري)" className="mt-3 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-400" />
+                      <textarea value={decisionNote} onChange={event => setDecisionNote(event.target.value)} rows={3} maxLength={4000} placeholder="ملاحظة القرار (اختياري)" className="mt-3 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500" />
                       <div className="mt-3 grid gap-2 sm:grid-cols-3">
                         <button type="button" onClick={() => decide.mutate({ reviewId: selectedReviewId, decision: "approved", note: decisionNote.trim() || undefined })} disabled={decide.isPending} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50"><CheckCircle2 className="h-4 w-4" />اعتماد</button>
                         <button type="button" onClick={() => decide.mutate({ reviewId: selectedReviewId, decision: "changes_requested", note: decisionNote.trim() || undefined })} disabled={decide.isPending} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50"><RefreshCcw className="h-4 w-4" />طلب تعديل</button>

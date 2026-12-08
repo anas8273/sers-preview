@@ -8,6 +8,7 @@ import {
   notifications,
   organizations,
   outputs,
+  products,
   purchases,
   reviewComments,
   reviews,
@@ -21,6 +22,7 @@ import {
   createAssetForUser,
   createWorkItemForUser,
   createWorkVersionForUser,
+  copyWorkToPersonalForUser,
   getWorkItemForUser,
   linkAssetToWorkForUser,
   unlinkAssetFromWorkForUser,
@@ -32,6 +34,8 @@ import {
   revokeOutputForUser,
 } from "./review-output-db";
 import { getDb } from "./db";
+import { listUserEntitlements } from "./commerce-sandbox";
+import { exportAccountDataForUser, setSchoolMemberForUser } from "./account-db";
 import { assertDisposableMySQL, clearDisposableAcademicFixtures } from "../tests/fixtures/assert-disposable-mysql";
 
 const integrationEnabled = process.env.SERS_INTEGRATION === "1";
@@ -119,6 +123,52 @@ suite("SERS domain integration against real MySQL", () => {
     expect(work?.ownerUserId).toBe(ownerId);
     expect(await assertWorkAccess(outsiderId, work!.id, "read")).toBeUndefined();
     expect(await assertWorkAccess(outsiderId, work!.id, "write")).toBeUndefined();
+  });
+
+  it("D019/O003 keeps personal ownership, school access and template expiry independent", async () => {
+    const db = (await getDb())!;
+    const personal = (await createAssetForUser(memberId, { kind: "text", title: "ملاحظة المعلم التجريبية" }))!;
+    const work = (await createWorkItemForUser(memberId, {
+      ownerType: "organization", organizationId: orgId, type: "report", title: "سجل مدرسي تجريبي",
+    }))!;
+    const sample = "نتيجة الطالب الاصطناعي رقم 17";
+    const schoolAsset = (await createAssetForUser(memberId, {
+      ownerType: "organization", organizationId: orgId, kind: "text", title: "ورقة متابعة",
+      metadata: { text: sample },
+    }))!;
+    await linkAssetToWorkForUser(memberId, { workItemId: work.id, assetId: schoolAsset.id });
+    const [membership] = await db.select().from(memberships).where(and(
+      eq(memberships.userId, memberId), eq(memberships.organizationId, orgId),
+    ));
+    const [product] = await db.insert(products).values({ name: "قالب اصطناعي مرخّص", productType: "template" });
+    const productId = Number(product.insertId);
+    try {
+      await db.insert(entitlements).values([
+        { organizationId: orgId, productId, status: "expired", expiresAt: new Date("2020-01-01T00:00:00Z") },
+        { userId: memberId, productId, status: "active", expiresAt: null },
+      ]);
+      expect((await listUserEntitlements(memberId)).some(row => row.productId === productId)).toBe(true);
+      expect((await getWorkItemForUser(memberId, work.id))?.assets.map(asset => asset.id)).toContain(schoolAsset.id);
+      await db.update(entitlements).set({ expiresAt: new Date("2020-01-01T00:00:00Z") }).where(and(
+        eq(entitlements.userId, memberId), eq(entitlements.productId, productId),
+      ));
+      expect((await listUserEntitlements(memberId)).some(row => row.productId === productId)).toBe(false);
+      expect((await assertAssetAccess(memberId, personal.id))?.ownerUserId).toBe(memberId);
+      expect((await assertWorkAccess(memberId, work.id))?.ownerOrganizationId).toBe(orgId);
+      expect(JSON.stringify(await exportAccountDataForUser(memberId))).not.toContain(sample);
+
+      await setSchoolMemberForUser(ownerId, { organizationId: orgId, membershipId: membership.id, role: "member", status: "left" });
+      expect(await assertWorkAccess(memberId, work.id)).toBeUndefined();
+      expect(await assertAssetAccess(memberId, schoolAsset.id)).toBeUndefined();
+      expect(await copyWorkToPersonalForUser(memberId, work.id)).toBeUndefined();
+      expect((await assertAssetAccess(ownerId, schoolAsset.id))?.metadata?.text).toBe(sample);
+      expect((await assertAssetAccess(memberId, personal.id))?.ownerUserId).toBe(memberId);
+      expect(await assertAssetAccess(ownerId, personal.id)).toBeUndefined();
+    } finally {
+      await db.update(memberships).set({ status: "active" }).where(eq(memberships.id, membership.id));
+      await db.delete(entitlements).where(eq(entitlements.productId, productId));
+      await db.delete(products).where(eq(products.id, productId));
+    }
   });
 
   it("enforces organization membership and separates reviewer write access", async () => {

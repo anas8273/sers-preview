@@ -1,7 +1,7 @@
 /*
  * المتجر الرقمي الموحد - عرض جميع المنتجات الرقمية
  * فلترة حسب الفئة + الوظيفة + البحث
- * بدون دفع حالياً - عرض فقط مع "قريباً"
+ * بدون دفع حالياً - عرض فقط مع "قريباً" (O001 display-only)
  */
 import { useState, useMemo } from "react";
 import { useLocation } from "wouter";
@@ -73,6 +73,17 @@ export default function Store() {
     enabled: isAuthenticated,
     retry: false,
   });
+
+  const storeError =
+    commerceStatusQuery.error ??
+    commerceProductsQuery.error ??
+    myEntitlementsQuery.error;
+
+  const retryFailedStoreQueries = () => {
+    if (commerceStatusQuery.error) void commerceStatusQuery.refetch();
+    if (commerceProductsQuery.error) void commerceProductsQuery.refetch();
+    if (myEntitlementsQuery.error) void myEntitlementsQuery.refetch();
+  };
 
   const allItems = useMemo(() => getAllStoreItems(), []);
 
@@ -160,11 +171,11 @@ export default function Store() {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
         <section aria-label="حالة المتجر والصلاحيات" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs leading-6 text-amber-950">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-bold">
-              بانتظار اعتماد مزود الدفع O001 — الدفع والشراء الحقيقي معطلان في هذه المرحلة.
+              قريباً — الشراء والدفع الإلكتروني الحقيقي غير مفعلَين في هذه المرحلة (وضع العرض فقط).
             </p>
             {isAuthenticated && commerceStatusQuery.data && (
               <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 border border-amber-200">
@@ -172,10 +183,26 @@ export default function Store() {
               </span>
             )}
           </div>
+          {isAuthenticated && storeError && (
+            <div role="alert" className="mt-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+              <p className="font-bold">تعذر تحميل بيانات المتجر والصلاحيات: {storeError.message}</p>
+              <button
+                type="button"
+                onClick={retryFailedStoreQueries}
+                className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-900 hover:bg-red-100"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          )}
           {isAuthenticated && (
             <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-amber-900">
-              <span>المنتجات المسجلة في الخادم: <strong>{commerceProductsQuery.data?.length ?? 0}</strong></span>
-              <span>صلاحياتي النشطة: <strong>{myEntitlementsQuery.data?.length ?? 0}</strong></span>
+              {commerceProductsQuery.data !== undefined && !commerceProductsQuery.error && (
+                <span>المنتجات المسجلة في الخادم: <strong>{commerceProductsQuery.data.length}</strong></span>
+              )}
+              {myEntitlementsQuery.data !== undefined && !myEntitlementsQuery.error && (
+                <span>صلاحياتي النشطة: <strong>{myEntitlementsQuery.data.length}</strong></span>
+              )}
             </div>
           )}
           {isAuthenticated && (myEntitlementsQuery.data?.length ?? 0) > 0 && (
@@ -201,7 +228,7 @@ export default function Store() {
               className="w-full pr-10 pl-4 py-2.5 rounded-xl bg-white border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500/20 focus:border-pink-400 transition-all"
             />
             {searchQuery && (
-              <button type="button" onClick={() => setSearchQuery("")} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+              <button type="button" aria-label="مسح البحث" onClick={() => setSearchQuery("")} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
                 <X className="w-4 h-4" />
               </button>
             )}
@@ -374,8 +401,8 @@ export default function Store() {
                               <Star className="w-3.5 h-3.5" /> مجاني
                             </span>
                           )}
-                          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-gray-100 text-gray-500" aria-label="الشراء والتنزيل غير منشورين">
-                            <Clock className="w-3 h-3" /> قريباً
+                          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200" aria-label="الشراء والتنزيل غير منشورين">
+                            <Clock className="w-3 h-3" /> قريباً — للعرض فقط
                           </span>
                         </div>
                       </div>
@@ -386,7 +413,7 @@ export default function Store() {
             )}
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

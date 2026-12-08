@@ -6,11 +6,18 @@ import { getConfiguredPrivateStorage } from "./upload-runtime";
 import { storageGet as legacyGet, storagePut as legacyPut } from "./storage";
 import { MAX_EVIDENCE_BYTES } from "./upload-validation";
 
+const ARTIFACT_MIME_TYPES: Record<"pdf" | "docx" | "xlsx" | "pptx", string> = {
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
 const digest = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 function artifactIdentity(key: string) {
-  const match = /^outputs\/work-([1-9][0-9]*)\/version-([1-9][0-9]*)\/([a-f0-9]{64})\.(pdf|docx)$/.exec(key);
+  const match = /^outputs\/work-([1-9][0-9]*)\/version-([1-9][0-9]*)\/([a-f0-9]{64})\.(pdf|docx|xlsx|pptx)$/.exec(key);
   if (!match) throw new Error("Invalid artifact key");
-  return { key: `artifacts/${digest(key)}`, workId: Number(match[1]), versionId: Number(match[2]), sha256: match[3], type: match[4] as "pdf" | "docx" };
+  return { key: `artifacts/${digest(key)}`, workId: Number(match[1]), versionId: Number(match[2]), sha256: match[3], type: match[4] as "pdf" | "docx" | "xlsx" | "pptx" };
 }
 /** Server-generated artifacts use private storage in self-host deployments.
  * Existing Forge-backed deployments retain their configured storage contract. */
@@ -36,7 +43,7 @@ export async function storageGet(key: string): Promise<{ key: string; url: strin
 }
 export async function readPrivateOutputForUser(userId: number, id: number) {
   const output = await getOutputRecordForUser(userId, id);
-  if (!output || output.visibility !== "private" || !["pdf", "docx"].includes(output.type) || !output.storageKey || output.revokedAt || (output.expiresAt && output.expiresAt.getTime() <= Date.now())) return undefined;
+  if (!output || output.visibility !== "private" || !["pdf", "docx", "xlsx", "pptx"].includes(output.type) || !output.storageKey || output.revokedAt || (output.expiresAt && output.expiresAt.getTime() <= Date.now())) return undefined;
   const identity = artifactIdentity(output.storageKey);
   if (identity.type !== output.type || identity.workId !== output.workId || identity.versionId !== output.workVersionId || !output.token?.startsWith(`artifact:v${output.workVersionId}:${output.type}:r`)) return undefined;
   const { hasRevokedRendererArtifact, recognizedRenderer } = await import("./work-version-output-service");
@@ -54,7 +61,7 @@ export async function readPrivateOutputForUser(userId: number, id: number) {
   if (!version) return undefined;
   const rawTitle = (version.snapshot as { work?: { title?: unknown } }).work?.title;
   const title = (typeof rawTitle === "string" ? rawTitle : "report").replace(/[\r\n\\/\x00-\x1f\x7f]/g, "-").slice(0, 100);
-  return { bytes: read.bytes, fileName: `${title}-v${output.versionNumber}.${output.type}`, mimeType: output.type === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+  return { bytes: read.bytes, fileName: `${title}-v${output.versionNumber}.${output.type}`, mimeType: ARTIFACT_MIME_TYPES[identity.type] };
 }
 export function registerPrivateOutputRoutes(app: Express, authenticate: (request: Request) => Promise<User | null>) {
   app.get("/api/work-outputs/:id/download", async (req, res) => {

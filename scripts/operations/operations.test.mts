@@ -5,13 +5,36 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, stat } from 'node:fs/
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { runtimeEnvironment } from './entrypoint.mjs';
-import { command, identifier, restoreName, sha256, verifiedManifest } from './ops-common.mjs';
+import { command, compose, identifier, repoRoot, restoreName, sha256, verifiedManifest } from './ops-common.mjs';
 import { extractEvidenceArchive } from './archive.mjs';
 import { assertDemoConfiguration } from './seed-demo.mts';
 import { verifyRestoredEvidence } from './verify-restored-evidence.mts';
 import { createPrivateFilesystemStorage } from '../../server/private-filesystem-storage';
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+
+test('backup and restore use the release Compose pair and preserve source and demo selection', async () => {
+  const releaseDir = path.resolve(tmpdir(), 'sers release fixture');
+  const calls: string[][] = [];
+  const record = async (binary: string, args: string[]) => {
+    calls.push([binary, ...args]);
+    return '';
+  };
+  const inspect = (release: string, mode = '') => compose(['version'], {
+    env: { SERS_RELEASE_DIR: release, SERS_COMPOSE_MODE: mode },
+  }, record);
+
+  await inspect(releaseDir);
+  await inspect('');
+  await inspect('', 'demo');
+  await assert.rejects(inspect('relative/package'), /absolute/);
+  await assert.rejects(inspect(releaseDir, 'demo'), /staging/);
+  assert.deepEqual(calls, [
+    ['docker', 'compose', '-f', path.join(releaseDir, 'compose.staging.yml'), '-f', path.join(releaseDir, 'compose.release.yml'), 'version'],
+    ['docker', 'compose', '-f', path.join(repoRoot, 'compose.staging.yml'), 'version'],
+    ['docker', 'compose', '-f', path.join(repoRoot, 'compose.demo.yml'), 'version'],
+  ]);
+});
 
 test('operations refuse production/ambiguous database identity and malformed restore targets', async () => {
   await assert.rejects(runtimeEnvironment({ DATABASE_URL: 'mysql://user:pass@localhost/production', JWT_SECRET: 'a'.repeat(64) }), /refuse/);

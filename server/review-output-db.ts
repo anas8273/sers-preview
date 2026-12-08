@@ -10,6 +10,11 @@ import {
   workVersions,
 } from "../drizzle/domain-core";
 import { auditLogs, users } from "../drizzle/schema";
+import { assertActiveAssignmentInTx } from "./assignment-db";
+import {
+  canAccessConfidentialMinorWork,
+  isConfidentialMinorWork,
+} from "./specialist-privacy";
 import { assertWorkAccess } from "./domain-db";
 import { getDb } from "./db";
 import { projectReportSnapshot } from "./public-output-service";
@@ -37,7 +42,7 @@ export class OutputValidationError extends Error {
   }
 }
 
-const OUTPUT_TYPES = ["pdf", "link", "qr", "docx"] as const;
+const OUTPUT_TYPES = ["pdf", "link", "qr", "docx", "xlsx", "pptx"] as const;
 const OUTPUT_VISIBILITIES = ["private", "protected", "public"] as const;
 type OutputType = (typeof OUTPUT_TYPES)[number];
 type OutputVisibility = (typeof OUTPUT_VISIBILITIES)[number];
@@ -66,8 +71,8 @@ export function validateOutputContract(input: {
   const visibility = input.visibility ?? "private";
   if (!isOutputType(input.type)) throw new OutputValidationError("Unsupported output type");
   if (!isOutputVisibility(visibility)) throw new OutputValidationError("Unsupported output visibility");
-  if (input.type === "docx" && visibility !== "private") {
-    throw new OutputValidationError("Editable DOCX outputs must remain private");
+  if ((input.type === "docx" || input.type === "xlsx" || input.type === "pptx") && visibility !== "private") {
+    throw new OutputValidationError("Editable DOCX, XLSX, and PPTX outputs must remain private");
   }
   if (visibility !== "private" && input.type !== "link" && input.type !== "qr") {
     throw new OutputValidationError("Only link and QR outputs can be shared");
@@ -164,13 +169,21 @@ function canReviewOrganization(role: MembershipRow["role"]) {
 
 // Hint reads only locate the scope. Authorization and mutable state are current
 // locking reads after the scope lock, even at MySQL REPEATABLE READ isolation.
-async function lockWorkAccess(tx: Transaction, userId: number, hint: typeof workItems.$inferSelect, mode: "read" | "write" | "review") {
+async function lockWorkAccess(
+  tx: Transaction,
+  userId: number,
+  hint: typeof workItems.$inferSelect,
+  mode: "read" | "write" | "review",
+  options?: { allowAdminRevokeOnInactiveAssignment?: boolean },
+) {
+  let actorOrgRole: MembershipRow["role"] | undefined;
   if (hint.ownerType === "organization") {
     if (!hint.ownerOrganizationId || !await lockActiveOrganization(tx, hint.ownerOrganizationId)) return undefined;
     const [membership] = await tx.select().from(memberships).where(and(
       eq(memberships.organizationId, hint.ownerOrganizationId), eq(memberships.userId, userId), eq(memberships.status, "active"),
     )).limit(1).for("update");
     if (!membership || (mode === "write" && !canWriteOrganization(membership.role)) || (mode === "review" && !canReviewOrganization(membership.role))) return undefined;
+    actorOrgRole = membership.role;
   } else {
     if (mode === "review") return undefined;
     const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1).for("update");
@@ -179,6 +192,22 @@ async function lockWorkAccess(tx: Transaction, userId: number, hint: typeof work
   const [work] = await tx.select().from(workItems).where(and(eq(workItems.id, hint.id), isNull(workItems.deletedAt))).limit(1).for("update");
   if (!work || work.ownerType !== hint.ownerType || work.ownerOrganizationId !== hint.ownerOrganizationId) return undefined;
   if (work.ownerType === "personal" && work.ownerUserId !== userId) return undefined;
+  if (work.ownerType === "organization" && isConfidentialMinorWork(work)) {
+    const allowed = await canAccessConfidentialMinorWork(tx, userId, work);
+    if (!allowed) return undefined;
+  }
+  if (mode === "write" && work.assignmentId != null) {
+    const adminRevokeBypass =
+      options?.allowAdminRevokeOnInactiveAssignment &&
+      (actorOrgRole === "owner" || actorOrgRole === "admin");
+    if (!adminRevokeBypass) {
+      await assertActiveAssignmentInTx(tx, userId, {
+        assignmentId: work.assignmentId,
+        organizationId: work.ownerOrganizationId,
+        ownerType: work.ownerType,
+      });
+    }
+  }
   return work;
 }
 
@@ -670,7 +699,7 @@ export async function decideReviewForUser(userId: number, reviewId: number, deci
 
 export async function createOutputForUser(userId: number, input: {
   workVersionId: number;
-  type: "pdf" | "link" | "qr" | "docx";
+  type: "pdf" | "link" | "qr" | "docx" | "xlsx" | "pptx";
   visibility?: "private" | "protected" | "public";
   token?: string;
   passwordHash?: string;
@@ -692,6 +721,10 @@ export async function createOutputForUser(userId: number, input: {
     if (!row) return undefined;
 
     if (!await lockWorkAccess(tx, userId, row.work, "write")) return undefined;
+
+    if (isConfidentialMinorWork(row.work) && visibility === "public") {
+      throw new OutputValidationError("لا يجوز نشر سجلات القاصرين السرية كرابط عام (PDPL)");
+    }
 
     if (visibility !== "private") {
       const [approvedReview] = await tx
@@ -805,7 +838,7 @@ export async function revokeOutputForUser(userId: number, outputId: number) {
     const [hint] = await tx.select({ work: workItems, version: workVersions }).from(outputs)
       .innerJoin(workVersions, eq(outputs.workVersionId, workVersions.id))
       .innerJoin(workItems, eq(workVersions.workItemId, workItems.id)).where(eq(outputs.id, outputId)).limit(1);
-    if (!hint || !await lockWorkAccess(tx, userId, hint.work, "write")) return false;
+    if (!hint || !await lockWorkAccess(tx, userId, hint.work, "write", { allowAdminRevokeOnInactiveAssignment: true })) return false;
     const [output] = await tx.select().from(outputs).where(eq(outputs.id, outputId)).limit(1).for("update");
     if (!output) return false;
     if (!output.revokedAt) {

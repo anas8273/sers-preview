@@ -77,8 +77,45 @@ test('post-merge runs with cleared pull-request arrays still bind exact main and
   await verifyCandidateEvidence(candidate(), evidence, api);
   state.mergeParents[0].sha = '0'.repeat(40);
   await assert.rejects(verifyCandidateEvidence(candidate(), evidence, api), /ancestry/);
+});
+
+test('a squash result binds the same source tree, tested base, six jobs and exact candidate', async () => {
+  const { state, api } = fixture();
   state.mainParents = [{ sha: base }];
-  await assert.rejects(selectEvidence(api, context), /two-parent/);
+  for (const run of state.runs) run.pull_requests = [];
+  const evidence = await selectEvidence(api, context);
+  assert.equal(evidence.sourceHead, source);
+  assert.equal(evidence.producer.baseSha, base);
+  assert.equal(evidence.gates.flatMap(gate => gate.jobs).length, 6);
+  await verifyCandidateEvidence(candidate(), evidence, api);
+
+  for (const change of [{ sourceHead: main }, { testedTree: '0'.repeat(40) }, { prNumber: 38 }, { runAttempt: 2 }]) {
+    await assert.rejects(verifyCandidateEvidence({ ...candidate(), ...change }, evidence, api), /disagree/);
+  }
+  state.mergeParents = [{ sha: '0'.repeat(40) }, { sha: source }];
+  await assert.rejects(verifyCandidateEvidence(candidate(), evidence, api), /ancestry/);
+  state.mergeParents = [{ sha: base }, { sha: '0'.repeat(40) }];
+  await assert.rejects(verifyCandidateEvidence(candidate(), evidence, api), /ancestry/);
+});
+
+test('squash requires an unambiguous merged PR for this result and an identical source tree', async () => {
+  for (const change of [
+    state => { state.pr.merge_commit_sha = source; },
+    state => { state.pr.head.sha = main; },
+    state => { state.pr.base.sha = '0'.repeat(40); },
+    state => { state.pr.merged = false; },
+    state => { state.pr.head.repo = { id: 42, full_name: 'example/fork' }; },
+    state => { state.sourceTree = '0'.repeat(40); },
+    state => { state.associatedAncestors.push({ ...state.pr, number: 36 }); },
+    state => { state.mainParents = []; },
+    state => { state.mainParents.push({ sha: source }, { sha: testedMerge }); },
+    state => { state.artifact.workflow_run.head_sha = main; },
+  ]) {
+    const { state, api } = fixture();
+    state.mainParents = [{ sha: base }];
+    change(state);
+    await assert.rejects(selectEvidence(api, context));
+  }
 });
 
 test('automatically closed ancestor PRs cannot replace the exact second-parent merge source', async () => {

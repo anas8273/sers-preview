@@ -9,6 +9,7 @@ import {
   REPORT_SCHOOL_LOGO_ALT,
   REPORT_SCHOOL_LOGO_MAX_BASE64,
   REPORT_SCHOOL_LOGO_MAX_DIMENSION,
+  hasForbiddenMinistryClaim,
   normalizeReportIdentity,
   reportFontFamily,
   reportInstitution,
@@ -23,11 +24,19 @@ import {
   type ReportFieldValue,
 } from "@shared/report-projection";
 import { evaluateReportPreflight } from "@shared/report-preflight";
+import {
+  formatScanStatusAr,
+  formatVerificationStatusAr,
+  formatWorkAssetRoleAr,
+} from "@shared/evidence-readiness";
 import ministryLogoUrl from "@shared/report-assets/ministry-logo.png";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   CheckCircle2,
   Cloud,
@@ -43,6 +52,7 @@ import {
   Save,
   Send,
   ShieldAlert,
+  Sparkles,
 } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
@@ -51,6 +61,8 @@ import TemplateSwitchDialog from "@/components/TemplateSwitchDialog";
 import { trpc } from "@/lib/trpc";
 import { useUserStore } from "@/stores/userStore";
 import { buildReportIdentityDefaults, normalizeEducatorGender, normalizeEducatorRoleKey } from "@shared/arabic-grammar";
+import { prepareSchoolLogo } from "@/lib/report-logo";
+import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
 import "./work-report-fonts.css";
 
 const templateOptions = REPORT_TEMPLATE_OPTIONS;
@@ -152,28 +164,6 @@ function backupKey(workId: number) {
   return `sers:report-draft:${workId}`;
 }
 
-async function prepareSchoolLogo(file: File) {
-  if (file.type !== "image/png" || file.size > 2 * 1024 * 1024) throw new Error("Choose a PNG up to 2 MiB");
-  const header = new DataView(await file.slice(0, 24).arrayBuffer());
-  if (header.byteLength !== 24 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a || header.getUint32(12) !== 0x49484452
-    || header.getUint32(16) > 4096 || header.getUint32(20) > 4096) throw new Error("Unsupported PNG");
-  const image = await createImageBitmap(file);
-  try {
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Image processing is unavailable");
-    for (const max of [REPORT_SCHOOL_LOGO_MAX_DIMENSION, 224, 160]) {
-      const scale = Math.min(1, max / Math.max(image.width, image.height));
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const base64 = canvas.toDataURL("image/png").slice("data:image/png;base64,".length);
-      if (base64 && base64.length <= REPORT_SCHOOL_LOGO_MAX_BASE64) return base64;
-    }
-    throw new Error("School logo exceeds the report limit");
-  } finally { image.close(); }
-}
-
 function parseBackup(workId: number): LocalBackup | undefined {
   if (typeof window === "undefined") return undefined;
   try {
@@ -239,6 +229,7 @@ function ReportEditor({ workId }: { workId: number }) {
   const versionPending = useRef(false);
   const logoRequest = useRef(0);
   const logoPending = useRef(false);
+  const autoFilledInitRef = useRef(false);
 
   const [creatingVersion, setCreatingVersion] = useState(false);
   const [processingLogo, setProcessingLogo] = useState(false);
@@ -368,14 +359,36 @@ function ReportEditor({ workId }: { workId: number }) {
   }, [workId, updateBackup]);
 
   useEffect(() => {
+    autoFilledInitRef.current = false;
+  }, [workId]);
+
+  useEffect(() => {
     if (reportQuery.data && reportQuery.isSuccess && !reportQuery.isFetching && !sessionRef.current) {
       applyServerDraft(reportQuery.data, true);
     }
   }, [applyServerDraft, reportQuery.data, reportQuery.isFetching, reportQuery.isSuccess]);
 
+  const assignmentBlocked = Boolean(workQuery.data?.assignment && !workQuery.data.assignment.writable);
+
+  useEffect(() => {
+    const session = sessionRef.current;
+    if (!session || autoFilledInitRef.current || assignmentBlocked) return;
+    if (workQuery.isLoading || organizationsQuery.isLoading) return;
+    autoFilledInitRef.current = true;
+    if (session.revision !== 0) return;
+    const org = organizationsQuery.data?.find(o => o.id === organizationId);
+    const patch = resolveAutoFillIdentity({
+      org: org ?? null,
+      current: session.content.reportIdentity,
+    });
+    if (Object.keys(patch).length > 0) {
+      editIdentity(patch);
+    }
+  });
+
   const editDraft = (changes: Partial<ReportDraftContent> | ((current: ReportDraftContent) => Partial<ReportDraftContent>)) => {
     const session = sessionRef.current;
-    if (!session || !isCurrent(session)) return;
+    if (!session || !isCurrent(session) || assignmentBlocked) return;
     setDraft(session.edit(typeof changes === "function" ? changes(session.content) : changes));
     setCreatedVersion(undefined);
     // During a conflict the backup must keep its original revision until the
@@ -401,18 +414,23 @@ function ReportEditor({ workId }: { workId: number }) {
   });
 
   const handleAutoFillIdentity = () => {
+    const org = organizationsQuery.data?.find(item => item.id === organizationId);
     const { personalInfo, profile } = useUserStore.getState();
-    const orgName = organizationsQuery.data?.find(org => org.id === organizationId)?.name?.trim();
-    const patch = buildReportIdentityDefaults({
-      organizationName: orgName,
+    const orgPatch = resolveAutoFillIdentity({
+      org: org ?? null,
+      current: reportIdentity,
+    });
+    const fallbackPatch = buildReportIdentityDefaults({
+      organizationName: org?.name?.trim(),
       department: personalInfo.department,
       fullName: profile.fullName,
       preparer: personalInfo.preparer,
       principalName: personalInfo.principalName,
       gender: normalizeEducatorGender(personalInfo.gender),
       roleKey: personalInfo.roleKey ? normalizeEducatorRoleKey(personalInfo.roleKey) : undefined,
-      existing: reportIdentity,
+      existing: { ...reportIdentity, ...orgPatch },
     });
+    const patch = { ...fallbackPatch, ...orgPatch };
     if (Object.keys(patch).length === 0) {
       setIdentityAutoFillNotice("لم تُعدل الحقول المملوءة يدويًا أو لا توجد بيانات حساب/مدرسة محفوظة للتعبئة.");
       return;
@@ -511,7 +529,7 @@ function ReportEditor({ workId }: { workId: number }) {
 
   const handleRollbackTemplate = async (historyId: string, expectedRev?: number) => {
     const session = sessionRef.current;
-    if (!session || !isCurrent(session) || conflict.current) return;
+    if (!session || !isCurrent(session) || conflict.current || assignmentBlocked) return;
     setTemplateError(undefined);
     try {
       let currentRevision = expectedRev ?? session.revision;
@@ -549,7 +567,7 @@ function ReportEditor({ workId }: { workId: number }) {
 
   const saveDraft = useCallback(async (): Promise<number | undefined> => {
     const session = sessionRef.current;
-    if (!session || !isCurrent(session) || conflict.current) return;
+    if (!session || !isCurrent(session) || conflict.current || assignmentBlocked) return;
     if (!navigator.onLine) { setSaveState("offline"); return; }
     try {
       return await session.flush(async (content, expectedRevision) => {
@@ -595,7 +613,7 @@ function ReportEditor({ workId }: { workId: number }) {
         setSaveState(conflict.current ? "conflict" : navigator.onLine ? "error" : "offline");
       }
     }
-  }, [isCurrent, workId, writeDraft, updateBackup]);
+  }, [assignmentBlocked, isCurrent, workId, writeDraft, updateBackup]);
 
   useEffect(() => {
     if (saveState !== "dirty") return;
@@ -748,10 +766,12 @@ function ReportEditor({ workId }: { workId: number }) {
   };
 
   const linkedAssets = workQuery.data?.assets ?? [];
-  const selectedEvidence = useMemo(
-    () => linkedAssets.filter(asset => evidenceAssetIds.includes(asset.id)),
-    [evidenceAssetIds, linkedAssets],
-  );
+  const selectedEvidence = useMemo(() => {
+    const byId = new Map(linkedAssets.map(asset => [asset.id, asset]));
+    return evidenceAssetIds
+      .map(id => byId.get(id))
+      .filter((asset): asset is (typeof linkedAssets)[number] => asset !== undefined);
+  }, [evidenceAssetIds, linkedAssets]);
   const fieldDefinitions = editorFields(draft);
   const preflight = useMemo(
     () => evaluateReportPreflight({
@@ -823,8 +843,16 @@ function ReportEditor({ workId }: { workId: number }) {
               </div>
               <button
                 type="button"
+                disabled={assignmentBlocked}
+                onClick={() => setLocation(`/assistant?workId=${workId}`)}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Sparkles className="h-4 w-4" /> استكمال بمساعد التقارير
+              </button>
+              <button
+                type="button"
                 onClick={() => void saveDraft()}
-                disabled={saveState === "saving" || saveState === "saved" || saveState === "conflict" || saveState === "idle"}
+                disabled={assignmentBlocked || saveState === "saving" || saveState === "saved" || saveState === "conflict" || saveState === "idle"}
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {saveState === "saving" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} حفظ الآن
@@ -896,6 +924,15 @@ function ReportEditor({ workId }: { workId: number }) {
                 </aside>
               )}
 
+              {workQuery.data.assignment && !workQuery.data.assignment.writable && (
+                <aside role="status" className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs font-bold leading-6 text-amber-950">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <p>
+                    التكليف المدرسي المرتبط بهذا العمل ({workQuery.data.assignment.rolePackTitleAr}) منتهٍ أو مسحوب أو معاد إسناده؛ الأعمال والنسخ السابقة محفوظة للقراءة ولا يمكن تعديل المسودة أو تثبيت نسخة جديدة.
+                  </p>
+                </aside>
+              )}
+
               <div className="sticky top-2 z-30 mt-5 xl:hidden" role="group" aria-label="تبديل العرض بين التحرير والمعاينة">
                 <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur">
                   <button
@@ -918,22 +955,22 @@ function ReportEditor({ workId }: { workId: number }) {
               </div>
 
               <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(420px,0.78fr)]">
-                <div className={`space-y-6 ${mobileView === "preview" ? "hidden xl:block" : "block"}`}>
+                <div className={`min-w-0 space-y-6 ${mobileView === "preview" ? "hidden xl:block" : "block"}`}>
                   <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                     <div className="grid gap-4 md:grid-cols-3">
                       <label className="text-xs font-bold text-slate-700">نوع التقرير
-                        <select ref={templateSelectRef} value={templateId} onChange={event => void changeTemplate(event.target.value)} className={inputClassName}>
+                        <select ref={templateSelectRef} disabled={assignmentBlocked} value={templateId} onChange={event => void changeTemplate(event.target.value)} className={`${inputClassName} disabled:opacity-60`}>
                           {!templateOptions.some(option => option.id === templateId) && <option value={templateId}>القالب التاريخي ({templateId})</option>}
                           {templateOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
                         </select>
                       </label>
                       <label className="text-xs font-bold text-slate-700">الطابع البصري
-                        <select value={themeId} onChange={event => editDraft({ themeId: event.target.value })} className={inputClassName}>
+                        <select disabled={assignmentBlocked} value={themeId} onChange={event => editDraft({ themeId: event.target.value })} className={`${inputClassName} disabled:opacity-60`}>
                           {themeOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
                         </select>
                       </label>
                       <label className="text-xs font-bold text-slate-700">الخط
-                        <select value={selectedFont} onChange={event => editDraft({ fontFamily: event.target.value })} className={inputClassName}>
+                        <select disabled={assignmentBlocked} value={selectedFont} onChange={event => editDraft({ fontFamily: event.target.value })} className={`${inputClassName} disabled:opacity-60`}>
                           {selectedFont === "Arial" && <option value="Arial">Arial</option>}
                           {REPORT_FONT_FAMILIES.map(option => <option key={option} value={option}>{option}</option>)}
                         </select>
@@ -944,8 +981,9 @@ function ReportEditor({ workId }: { workId: number }) {
                       <button
                         ref={legacyImportTriggerRef}
                         type="button"
+                        disabled={assignmentBlocked}
                         onClick={() => setShowLegacyImport(true)}
-                        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
                       >
                         استيراد مسودة قديمة
                       </button>
@@ -955,9 +993,9 @@ function ReportEditor({ workId }: { workId: number }) {
                         <span>تم تبديل القالب</span>
                         <button
                           type="button"
-                          disabled={rollbackTemplateMutation.isPending}
+                          disabled={assignmentBlocked || rollbackTemplateMutation.isPending}
                           onClick={() => void handleRollbackTemplate(templateSwitchNotice.historyId, templateSwitchNotice.revision)}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-emerald-400 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-emerald-400 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {rollbackTemplateMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           تراجع
@@ -978,9 +1016,9 @@ function ReportEditor({ workId }: { workId: number }) {
                                 <span className="flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    disabled={rollbackTemplateMutation.isPending}
+                                    disabled={assignmentBlocked || rollbackTemplateMutation.isPending}
                                     onClick={() => void handleRollbackTemplate(entry.historyId)}
-                                    className="min-h-11 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                                    className="min-h-11 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
                                   >
                                     تأكيد الاستعادة
                                   </button>
@@ -995,9 +1033,9 @@ function ReportEditor({ workId }: { workId: number }) {
                               ) : (
                                 <button
                                   type="button"
-                                  disabled={rollbackTemplateMutation.isPending}
+                                  disabled={assignmentBlocked || rollbackTemplateMutation.isPending || saveState === "conflict"}
                                   onClick={() => setConfirmRestoreHistoryId(entry.historyId)}
-                                  className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                                  className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   استعادة
                                 </button>
@@ -1016,7 +1054,7 @@ function ReportEditor({ workId }: { workId: number }) {
                         <button
                           type="button"
                           onClick={handleAutoFillIdentity}
-                          disabled={creatingVersion}
+                          disabled={creatingVersion || assignmentBlocked}
                           className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:opacity-50"
                         >
                           تعبئة من بيانات الحساب/المدرسة
@@ -1033,19 +1071,26 @@ function ReportEditor({ workId }: { workId: number }) {
                         <label key={key} className="text-xs font-bold text-slate-700">{label}
                           <input
                             name={key}
+                            disabled={assignmentBlocked}
                             value={reportIdentity?.[key] ?? ""}
                             maxLength={REPORT_IDENTITY_TEXT_LIMIT}
                             onChange={event => editIdentity({ [key]: event.target.value || undefined })}
-                            className={inputClassName}
+                            className={`${inputClassName} disabled:bg-slate-50 disabled:opacity-70`}
                           />
                         </label>
                       ))}
                     </div>
+                    {REPORT_IDENTITY_FIELDS.some(({ key }) => hasForbiddenMinistryClaim(reportIdentity?.[key] ?? "")) && (
+                      <p role="alert" className="mt-2 text-xs font-bold text-red-700">
+                        لا يجوز إدراج ادعاء «معتمد من الوزارة» أو «معتمد من وزارة التعليم» في هوية التقرير؛ أزل العبارة قبل الحفظ.
+                      </p>
+                    )}
                     <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-slate-700">
                       <label className="inline-flex min-h-11 cursor-pointer items-center gap-2">
                         <input
                           name="ministryLogo"
                           type="checkbox"
+                          disabled={assignmentBlocked}
                           className="h-4 w-4 accent-teal-700"
                           checked={Boolean(reportIdentity?.ministryLogo)}
                           onChange={event => editIdentity({ ministryLogo: event.target.checked ? true : undefined })}
@@ -1061,7 +1106,7 @@ function ReportEditor({ workId }: { workId: number }) {
                           aria-label="اختيار شعار المدرسة"
                           aria-describedby="school-logo-help"
                           className="sr-only"
-                          disabled={creatingVersion}
+                          disabled={creatingVersion || assignmentBlocked}
                           onChange={event => {
                             const file = event.currentTarget.files?.[0];
                             event.currentTarget.value = "";
@@ -1078,7 +1123,7 @@ function ReportEditor({ workId }: { workId: number }) {
                           />
                           <button
                             type="button"
-                            disabled={creatingVersion || processingLogo}
+                            disabled={creatingVersion || processingLogo || assignmentBlocked}
                             className="min-h-11 rounded-lg px-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"
                             onClick={() => { setLogoError(false); editIdentity({ schoolLogoPng: undefined }); }}
                           >
@@ -1098,6 +1143,20 @@ function ReportEditor({ workId }: { workId: number }) {
                       <div><p className="text-xs font-bold text-teal-700">محتوى التقرير</p><h2 className="mt-1 text-lg font-bold text-slate-950">البيانات الأساسية</h2></div>
                       <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">مراجعة {revision}</span>
                     </div>
+                    {templateId === "meeting-report" && (
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs text-teal-950">
+                        <span>
+                          ربط نصاب الحضور والقرارات التنفيذية ({String(fields.attendees ?? "").split(/[،,\n]/).filter(s => s.trim()).length} حاضر مسجّل)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setLocation("/modules/leadership?tab=minutes")}
+                          className="font-bold text-teal-800 underline hover:text-teal-950"
+                        >
+                          فتح سجل محاضر اللجان الرسمي
+                        </button>
+                      </div>
+                    )}
                     <div className="mt-5 space-y-5">
                       {fieldDefinitions.map(field => {
                         const value = fields[field.key] ?? "";
@@ -1106,7 +1165,7 @@ function ReportEditor({ workId }: { workId: number }) {
                           <label key={field.key} className="block text-xs font-bold text-slate-700">
                             {field.label}
                             {field.type === "select" ? (
-                              <select value={value} onChange={event => onFieldChange(event.target.value)} className={inputClassName}>
+                              <select disabled={assignmentBlocked} value={value} onChange={event => onFieldChange(event.target.value)} className={`${inputClassName} disabled:bg-slate-50 disabled:opacity-70`}>
                                 <option value="">اختر قيمة</option>
                                 {(field.options ?? []).map(option => <option key={option} value={option}>{option}</option>)}
                               </select>
@@ -1114,37 +1173,41 @@ function ReportEditor({ workId }: { workId: number }) {
                               <input
                                 type="date"
                                 dir="ltr"
+                                disabled={assignmentBlocked}
                                 value={value}
                                 onChange={event => onFieldChange(event.target.value)}
-                                className={`${inputClassName} text-right`}
+                                className={`${inputClassName} text-right disabled:bg-slate-50 disabled:opacity-70`}
                               />
                             ) : field.type === "number" ? (
                               <input
                                 type="number"
                                 inputMode="numeric"
+                                disabled={assignmentBlocked}
                                 value={value}
                                 onChange={event => onFieldChange(event.target.value)}
                                 placeholder={field.placeholder}
-                                className={inputClassName}
+                                className={`${inputClassName} disabled:bg-slate-50 disabled:opacity-70`}
                               />
                             ) : field.type === "text" ? (
                               <input
                                 type="text"
+                                disabled={assignmentBlocked}
                                 value={value}
                                 maxLength={field.maxLength ?? 2_000}
                                 placeholder={field.placeholder}
                                 onChange={event => onFieldChange(event.target.value)}
-                                className={inputClassName}
+                                className={`${inputClassName} disabled:bg-slate-50 disabled:opacity-70`}
                               />
                             ) : (
                               <>
                                 <textarea
+                                  disabled={assignmentBlocked}
                                   value={value}
                                   onChange={event => onFieldChange(event.target.value)}
                                   rows={field.rows ?? (field.type === "list" ? 4 : 3)}
                                   maxLength={field.maxLength ?? 20_000}
                                   placeholder={field.placeholder || (field.type === "list" ? "عنصر في كل سطر" : undefined)}
-                                  className="mt-2 w-full resize-y rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal leading-7 outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                                  className="mt-2 w-full resize-y rounded-xl border border-slate-200 px-3 py-3 text-sm font-normal leading-7 outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50 disabled:opacity-70"
                                 />
                                 {field.type === "list" && (
                                   <span className="mt-1 block text-[11px] font-normal text-slate-600">أدخل كل عنصر في سطر مستقل.</span>
@@ -1158,36 +1221,106 @@ function ReportEditor({ workId }: { workId: number }) {
                   </section>
 
                   <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div><p className="text-xs font-bold text-teal-700">الشواهد</p><h2 className="mt-1 text-lg font-bold text-slate-950">تحديد الشواهد المستخدمة داخل التقرير</h2></div>
-                      <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800">{evidenceAssetIds.length} محدد</span>
+                      <div className="flex items-center gap-2">
+                        {evidenceAssetIds.length >= 2 && (
+                          <button
+                            type="button"
+                            disabled={assignmentBlocked}
+                            onClick={() => editDraft(current => {
+                              if (current.evidenceAssetIds.length < 2) return {};
+                              const next = [...current.evidenceAssetIds];
+                              const first = next[0]!;
+                              next[0] = next[1]!;
+                              next[1] = first;
+                              return { evidenceAssetIds: next };
+                            })}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <ArrowUpDown className="h-3.5 w-3.5" /> تبديل موضع الصورتين
+                          </button>
+                        )}
+                        <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800">{evidenceAssetIds.length} محدد</span>
+                      </div>
                     </div>
                     {linkedAssets.length === 0 ? (
                       <div className="mt-5 rounded-xl border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-600">اربط الشواهد بالعمل أولًا من صفحة تفاصيل العمل، ثم اختر ما يظهر في التقرير.</div>
                     ) : (
-                      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                        {linkedAssets.map(asset => {
-                          const checked = evidenceAssetIds.includes(asset.id);
-                          return (
-                            <label key={`${asset.id}-${asset.role}`} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${checked ? "border-teal-500 bg-teal-50" : "border-slate-200 bg-white hover:border-slate-300"}`}>
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => editDraft(current => ({
-                                  evidenceAssetIds: current.evidenceAssetIds.includes(asset.id)
-                                    ? current.evidenceAssetIds.filter(id => id !== asset.id)
-                                    : [...current.evidenceAssetIds, asset.id],
-                                }))}
-                                className="mt-1 h-4 w-4 accent-teal-700"
-                              />
-                              <span className="min-w-0">
-                                <span className="block truncate text-sm font-bold text-slate-900">{asset.title}</span>
-                                <span className="mt-1 block text-xs text-slate-600">{evidenceKindLabels[asset.kind]} · شاهد مرتبط</span>
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
+                      <>
+                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                          {linkedAssets.map(asset => {
+                            const checked = evidenceAssetIds.includes(asset.id);
+                            return (
+                              <label key={`${asset.id}-${asset.role}`} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${checked ? "border-teal-500 bg-teal-50" : "border-slate-200 bg-white hover:border-slate-300"}`}>
+                                <input
+                                  type="checkbox"
+                                  disabled={assignmentBlocked}
+                                  checked={checked}
+                                  onChange={() => editDraft(current => ({
+                                    evidenceAssetIds: current.evidenceAssetIds.includes(asset.id)
+                                      ? current.evidenceAssetIds.filter(id => id !== asset.id)
+                                      : [...current.evidenceAssetIds, asset.id],
+                                  }))}
+                                  className="mt-1 h-4 w-4 accent-teal-700"
+                                />
+                                <span className="min-w-0">
+                                  <span className="block truncate text-sm font-bold text-slate-900">{asset.title}</span>
+                                  <span className="mt-1 block text-xs text-slate-600">
+                                    {evidenceKindLabels[asset.kind]} · {formatWorkAssetRoleAr(asset.role)} · {formatScanStatusAr(asset.scanStatus, asset.kind)} · {formatVerificationStatusAr(asset.verificationStatus, asset.verifiedByName)}
+                                  </span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        {selectedEvidence.length > 1 && (
+                          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                            <p className="text-xs font-bold text-slate-800">ترتيب ظهور الشواهد في التقرير والمخرج:</p>
+                            <ol className="mt-2 space-y-1.5">
+                              {selectedEvidence.map((asset, index) => (
+                                <li key={asset.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs">
+                                  <span className="font-semibold text-slate-800">{index + 1}. {asset.title}</span>
+                                  <span className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      aria-label={`تحريك ${asset.title} للأعلى`}
+                                      disabled={assignmentBlocked || index === 0}
+                                      onClick={() => editDraft(current => {
+                                        const next = [...current.evidenceAssetIds];
+                                        if (index <= 0 || index >= next.length) return {};
+                                        const tmp = next[index - 1]!;
+                                        next[index - 1] = next[index]!;
+                                        next[index] = tmp;
+                                        return { evidenceAssetIds: next };
+                                      })}
+                                      className="rounded border border-slate-200 p-1 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                      <ArrowUp className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`تحريك ${asset.title} للأسفل`}
+                                      disabled={assignmentBlocked || index === selectedEvidence.length - 1}
+                                      onClick={() => editDraft(current => {
+                                        const next = [...current.evidenceAssetIds];
+                                        if (index < 0 || index >= next.length - 1) return {};
+                                        const tmp = next[index + 1]!;
+                                        next[index + 1] = next[index]!;
+                                        next[index] = tmp;
+                                        return { evidenceAssetIds: next };
+                                      })}
+                                      className="rounded border border-slate-200 p-1 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                      <ArrowDown className="h-3.5 w-3.5" />
+                                    </button>
+                                  </span>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
+                      </>
                     )}
                   </section>
 
@@ -1212,11 +1345,11 @@ function ReportEditor({ workId }: { workId: number }) {
                         </li>
                       ))}
                     </ul>
-                    <textarea value={versionReason} onChange={event => setVersionReason(event.target.value)} rows={2} maxLength={255} placeholder="سبب إنشاء النسخة، مثل: جاهزة للمراجعة" className="mt-4 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100" />
+                    <textarea disabled={assignmentBlocked} value={versionReason} onChange={event => setVersionReason(event.target.value)} rows={2} maxLength={255} placeholder="سبب إنشاء النسخة، مثل: جاهزة للمراجعة" className="mt-4 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50 disabled:opacity-70" />
                     <button
                       type="button"
                       onClick={() => void handleCreateVersion()}
-                      disabled={creatingVersion || processingLogo || saveState === "conflict" || saveState === "offline" || (saveState === "saved" && revision === 0)}
+                      disabled={creatingVersion || processingLogo || saveState === "conflict" || saveState === "offline" || (saveState === "saved" && revision === 0) || assignmentBlocked}
                       className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {creatingVersion ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileCheck2 className="h-4 w-4" />} إنشاء نسخة ثابتة
@@ -1238,7 +1371,7 @@ function ReportEditor({ workId }: { workId: number }) {
                                 <span className="flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    disabled={restoreVersionMutation.isPending}
+                                    disabled={assignmentBlocked || restoreVersionMutation.isPending}
                                     onClick={() => void handleRestoreVersionAsDraft(version.id)}
                                     className="min-h-11 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
                                   >
@@ -1255,7 +1388,7 @@ function ReportEditor({ workId }: { workId: number }) {
                               ) : (
                                 <button
                                   type="button"
-                                  disabled={restoreVersionMutation.isPending || saveState === "conflict"}
+                                  disabled={assignmentBlocked || restoreVersionMutation.isPending || saveState === "conflict"}
                                   onClick={() => setConfirmRestoreVersionId(version.id)}
                                   className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
                                 >
@@ -1298,7 +1431,7 @@ function ReportEditor({ workId }: { workId: number }) {
                   </section>
                 </div>
 
-                <aside className={`${mobileView === "edit" ? "hidden xl:block" : "block"} xl:sticky xl:top-6 xl:h-fit`}>
+                <aside className={`min-w-0 ${mobileView === "edit" ? "hidden xl:block" : "block"} xl:sticky xl:top-6 xl:h-fit`}>
                   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
                       <div><p className="text-xs font-bold text-teal-700">معاينة لحظية</p><h2 className="mt-1 text-base font-bold text-slate-950">شكل المحتوى قبل إنشاء النسخة</h2></div>
@@ -1317,7 +1450,7 @@ function ReportEditor({ workId }: { workId: number }) {
                             </div>
                           )}
                           {institution.schoolName && <p className="mb-2 break-words text-sm font-bold text-slate-800">{renderBidiText(institution.schoolName)}</p>}
-                          <h2 className="mt-1 text-xl font-black text-slate-950">{renderBidiText(workQuery.data.title)}</h2>
+                          <h2 className="mt-1 text-xl font-black text-slate-950 [overflow-wrap:anywhere]">{renderBidiText(workQuery.data.title)}</h2>
                           <p className="mt-2 text-xs text-slate-600">{previewModel?.template.label || templateOptions.find(option => option.id === templateId)?.label || templateId}</p>
                         </div>
                         <div className="mt-6 space-y-6">
@@ -1341,7 +1474,10 @@ function ReportEditor({ workId }: { workId: number }) {
                               <div className="mt-3 space-y-2">
                                 {selectedEvidence.map(asset => (
                                   <div key={asset.id} className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700">
-                                    <div>{renderBidiText(asset.title)} · {evidenceKindLabels[asset.kind]}</div>
+                                    <div>{renderBidiText(asset.title)} · {evidenceKindLabels[asset.kind]} · {formatWorkAssetRoleAr(asset.role)}</div>
+                                    <div className="mt-0.5 text-[11px] text-slate-500">
+                                      {formatScanStatusAr(asset.scanStatus, asset.kind)} · {formatVerificationStatusAr(asset.verificationStatus, asset.verifiedByName)}
+                                    </div>
                                     {asset.kind === "file" && <div className="mt-1 rounded border border-dashed border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-900">الصورة لا تُقرأ من رابط أو مصدر متغير؛ ستظهر هنا فقط بعد تثبيتها داخل النسخة.</div>}
                                   </div>
                                 ))}

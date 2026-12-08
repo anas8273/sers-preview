@@ -543,7 +543,7 @@ export default function ReportCenter() {
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
         <LegacyUploadNotice />
         <>
           {/* ═══ Templates View ═══ */}
@@ -811,7 +811,7 @@ export default function ReportCenter() {
             </div>
           )}
         </>
-      </div>
+      </main>
     </div>
   );
 }

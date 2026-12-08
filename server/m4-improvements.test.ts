@@ -98,7 +98,7 @@ describe("IMP-1: shared/arabic-grammar helpers", () => {
 });
 
 describe("IMP-2: shared/evidence-readiness analyzer", () => {
-  it("reports ready status when verified file asset, academic context, and content exist", () => {
+  it("reports ready status when a linked file asset, academic context, and content exist", () => {
     const result = evaluateWorkReadiness({
       workType: "report",
       linkedAssets: [
@@ -112,8 +112,10 @@ describe("IMP-2: shared/evidence-readiness analyzer", () => {
     });
 
     expect(result.status).toBe("ready");
-    expect(result.proofBadge).toBe("شاهد أصلي موثّق");
-    expect(result.verifiedFileCount).toBe(1);
+    expect(result.proofBadge).toBe("ملف مرتبط بالعمل");
+    expect(result.linkedFileCount).toBe(1);
+    expect(result.proofBadge).not.toMatch(/موثق|موثّق|معتمد/);
+    expect(result.summaryLabel).toBe("تتوفر بيانات لعرضها على المراجع");
     expect(result.supportingAssetCount).toBe(1);
     expect(result.missingItems).toEqual([]);
     expect(result.checks.find(c => c.key === "standardsLinkage")?.status).toBe("pass");
@@ -127,9 +129,9 @@ describe("IMP-2: shared/evidence-readiness analyzer", () => {
       hasSubstantiveContent: true,
     });
 
-    expect(linkOnly.status).toBe("needs_attention");
-    expect(linkOnly.proofBadge).toBe("شواهد مساعدة بدون ملف مرفق");
-    expect(linkOnly.missingItems.length).toBe(1);
+    expect(linkOnly.status).toBe("ready");
+    expect(linkOnly.proofBadge).toBe("رابط أو نص مرتبط بالعمل");
+    expect(linkOnly.missingItems.length).toBe(0);
 
     const noAssets = evaluateWorkReadiness({
       workType: "portfolio",
@@ -139,8 +141,8 @@ describe("IMP-2: shared/evidence-readiness analyzer", () => {
     });
 
     expect(noAssets.status).toBe("incomplete");
-    expect(noAssets.proofBadge).toBe("مسودة نصية بدون شاهد مرفق");
-    expect(noAssets.missingItems.length).toBe(3);
+    expect(noAssets.proofBadge).toBe("لا توجد أصول مرتبطة");
+    expect(noAssets.missingItems.length).toBe(2);
   });
 
   it("treats missing academic context as needs_attention and standards linkage as optional advisory", () => {

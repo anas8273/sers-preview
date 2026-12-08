@@ -1,3 +1,4 @@
+import type { AssetScanStatus, AssetVerificationStatus } from "./evidence-readiness";
 import {
   isReportIdentityFieldKey,
   normalizeReportIdentity,
@@ -100,6 +101,7 @@ export const REPORT_TEMPLATE_DEFINITIONS: Readonly<Record<string, ReportTemplate
   "program-report": { id: "program-report", label: "تقرير برنامج", version: 1, fields: mergeFields(programFields) },
   "initiative-report": { id: "initiative-report", label: "تقرير مبادرة", version: 1, fields: mergeFields(initiativeFields) },
   "workshop-report": { id: "workshop-report", label: "تقرير ورشة", version: 1, fields: mergeFields(workshopFields) },
+  "workshop-plan": { id: "workshop-plan", label: "خطة ورشة", version: 1, fields: mergeFields(workshopFields) },
   "meeting-report": { id: "meeting-report", label: "محضر/تقرير اجتماع", version: 1, fields: mergeFields(meetingFields) },
   "visit-report": { id: "visit-report", label: "تقرير زيارة", version: 1, fields: mergeFields(visitFields) },
 };
@@ -309,6 +311,15 @@ export type ReportProjectionAsset = {
   kind?: string;
   role?: string;
   caption?: string | null;
+  observedAt?: string | null;
+  scanStatus?: AssetScanStatus | null;
+  verificationStatus?: AssetVerificationStatus | null;
+  verifiedByUserId?: number | null;
+  verifiedByName?: string | null;
+  verifiedAt?: string | null;
+  verificationNote?: string | null;
+  viaShareGrantId?: number | null;
+  piiStripped?: boolean | null;
   frozen?: {
     referenceVersion: string;
     digest: string;
@@ -359,11 +370,13 @@ export function projectReportDocument(input: { reportDraft: unknown; assets?: Re
   const fields = draft.fieldDefinitions
     .map(definition => ({ key: definition.key, label: definition.label, type: definition.type, value: draft.fields[definition.key] }))
     .filter((field): field is ReportDocumentModel["fields"][number] => field.value !== undefined && field.value !== "" && (!Array.isArray(field.value) || field.value.length > 0));
-  const selected = new Set(draft.evidenceAssetIds);
+  const assetById = new Map((input.assets ?? []).map(asset => [asset.id, asset]));
   const template = draft.migratedFromSchemaVersion === 1
     ? getReportTemplate(draft.templateId)
     : frozenTemplate(draft.templateId, draft.fieldDefinitions);
-  const evidence = (input.assets ?? []).filter(asset => selected.has(asset.id));
+  const evidence = draft.evidenceAssetIds
+    .map(id => assetById.get(id))
+    .filter((asset): asset is ReportProjectionAsset => asset !== undefined);
   for (const asset of evidence) assertFrozenEvidence(asset);
   const identity = reportInstitution(draft.reportIdentity);
   return {
@@ -378,6 +391,11 @@ export function projectReportDocument(input: { reportDraft: unknown; assets?: Re
 
 export function formatReportFieldValue(value: ReportFieldValue): string {
   return Array.isArray(value) ? value.join("\n") : String(value);
+}
+
+export function isShortGeneralReport(model: ReportDocumentModel): boolean {
+  return model.template.id === "custom" && model.fields.length <= 3 && model.evidence.length <= 1
+    && model.fields.reduce((length, field) => length + formatReportFieldValue(field.value).length, 0) <= 600;
 }
 
 export function reportFieldValueToEditorString(value: ReportFieldValue | undefined): string {

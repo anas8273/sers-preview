@@ -85,16 +85,26 @@ export async function selectEvidence(api, context) {
   if (ref.object?.sha !== context.mainSha) throw new Error('Main changed before promotion');
   const main = await api(`${prefix}/git/commits/${context.mainSha}`);
   if (main.sha !== context.mainSha || !SHA.test(main.tree?.sha ?? '')) throw new Error('Main tree cannot be verified');
-  if (main.parents?.length !== 2 || !main.parents.every(parent => SHA.test(parent?.sha ?? ''))) throw new Error('Promotion requires the exact two-parent pull-request merge');
-  const associated = await list(api, `${prefix}/commits/${context.mainSha}/pulls`);
-  const candidates = associated.filter(pr => pr.merge_commit_sha === context.mainSha && pr.merged_at && pr.state === 'closed' && pr.base?.ref === 'main' && pr.head?.sha === main.parents[1].sha);
-  if (candidates.length !== 1 || !positiveInteger(candidates[0].number)) throw new Error('Main must be the exact merge of one reviewed pull request');
-  const pr = await api(`${prefix}/pulls/${candidates[0].number}`);
-  if (!pr.merged || pr.draft || pr.state !== 'closed' || pr.merge_commit_sha !== context.mainSha || pr.base?.ref !== 'main' || !sameRepository(pr.base?.repo) || !sameRepository(pr.head?.repo) || !SHA.test(pr.head?.sha ?? '')) throw new Error('Merged pull request identity is invalid');
-  // GitHub can clear run.pull_requests after merge. Bind the source to the
-  // actual main merge ancestry instead of treating that ephemeral list as proof.
-  if (main.parents?.length !== 2 || !SHA.test(main.parents[0]?.sha ?? '') || main.parents[1]?.sha !== pr.head.sha) throw new Error('Promotion requires the exact two-parent pull-request merge');
+  if (!Array.isArray(main.parents) || ![1, 2].includes(main.parents.length) || !main.parents.every(parent => SHA.test(parent?.sha ?? ''))) throw new Error('Unsupported main commit ancestry');
   const baseSha = main.parents[0].sha;
+  const mergeHead = main.parents[1]?.sha;
+  const associated = await list(api, `${prefix}/commits/${context.mainSha}/pulls`);
+  const candidates = associated.filter(pr =>
+    pr.merge_commit_sha === context.mainSha && pr.merged_at && pr.state === 'closed' &&
+    pr.base?.ref === 'main' && (!mergeHead || pr.head?.sha === mergeHead));
+  if (candidates.length !== 1 || !positiveInteger(candidates[0].number)) throw new Error('Main must be the exact merge of one reviewed pull request');
+  const [selected] = candidates;
+  const pr = await api(`${prefix}/pulls/${selected.number}`);
+  if (pr.number !== selected.number || pr.merged !== true || pr.draft || pr.state !== 'closed' ||
+      pr.merge_commit_sha !== context.mainSha || pr.base?.ref !== 'main' ||
+      !sameRepository(pr.base?.repo) || !sameRepository(pr.head?.repo) ||
+      !SHA.test(pr.head?.sha ?? '') || pr.head.sha !== selected.head?.sha) {
+    throw new Error('Merged pull request identity is invalid');
+  }
+  // A squash records only the old main as its parent. GitHub must identify the
+  // exact PR result on that base. The candidate's tested merge still has to
+  // contain both this base and the original PR head, even after run links clear.
+  if (!mergeHead && (pr.base.sha !== baseSha || pr.head.sha === context.mainSha)) throw new Error('Squash result does not match the merged pull request ancestry');
   const head = await api(`${prefix}/git/commits/${pr.head.sha}`);
   if (head.sha !== pr.head.sha || head.tree?.sha !== main.tree.sha) throw new Error('Merged content differs from the tested source tree');
   const gates = [];

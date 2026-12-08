@@ -13,6 +13,44 @@ function cookie(req: Request, name: string) {
 }
 function noStore(res: Response) { res.setHeader("Cache-Control", "no-store"); res.setHeader("Referrer-Policy", "no-referrer"); }
 
+function sendBrowserAuthUnavailable(req: Request, res: Response, status: number, jsonError: string, arabicTitle: string, arabicDetail: string) {
+  const accept = req.headers.accept ?? "";
+  if (accept.includes("text/html")) {
+    res.status(status).type("html; charset=utf-8").send(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${arabicTitle} — سيرس SERS</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:"Tajawal","Cairo",system-ui,sans-serif;padding:24px;box-sizing:border-box}
+    .card{max-width:440px;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:32px;text-align:center;box-shadow:0 10px 30px rgba(15,23,42,.06)}
+    .badge{display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fde68a;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:700;margin-bottom:14px}
+    h1{margin:0 0 10px;font-size:22px;font-weight:800;color:#0f172a}
+    p{margin:0 0 24px;font-size:14px;line-height:1.7;color:#475569}
+    .actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+    a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:12px;font-size:14px;font-weight:700;text-decoration:none}
+    .primary{background:#0f766e;color:#fff}
+    .secondary{background:#f1f5f9;color:#334155;border:1px solid #cbd5e1}
+  </style>
+</head>
+<body>
+  <main class="card" role="alert">
+    <span class="badge">منصة سيرس SERS</span>
+    <h1>${arabicTitle}</h1>
+    <p>${arabicDetail}</p>
+    <div class="actions">
+      <a class="primary" href="/">العودة للرئيسية</a>
+      <a class="secondary" href="/store">تصفح المتجر</a>
+    </div>
+  </main>
+</body>
+</html>`);
+    return;
+  }
+  res.status(status).json({ error: jsonError });
+}
+
 export function registerOAuthRoutes(app: Express) {
   app.get("/api/oauth/start", async (req: Request, res: Response) => {
     noStore(res);
@@ -30,9 +68,27 @@ export function registerOAuthRoutes(app: Express) {
       res.cookie(OAUTH_ATTEMPT_COOKIE, browser, { ...getOAuthAttemptCookieOptions(), maxAge: OAUTH_ATTEMPT_TTL_MS });
       res.redirect(302, authorize.toString());
     } catch (error) {
-      if (error instanceof AuthRateLimitError) { res.setHeader("Retry-After", "600"); res.status(429).json({ error: "Sign-in temporarily rate limited" }); return; }
+      if (error instanceof AuthRateLimitError) {
+        res.setHeader("Retry-After", "600");
+        sendBrowserAuthUnavailable(
+          req,
+          res,
+          429,
+          "Sign-in temporarily rate limited",
+          "تم تجاوز حد محاولات تسجيل الدخول مؤقتًا",
+          "يرجى الانتظار بضع دقائق ثم المحاولة مرة أخرى."
+        );
+        return;
+      }
       console.warn("[Auth] Sign-in start unavailable");
-      res.status(503).json({ error: "Sign-in temporarily unavailable" });
+      sendBrowserAuthUnavailable(
+        req,
+        res,
+        503,
+        "Sign-in temporarily unavailable",
+        "خدمة تسجيل الدخول غير متاحة حاليًا",
+        "تعذّر الاتصال بمزوّد الهوية في هذه البيئة حاليًا. يمكنك العودة إلى الصفحة الرئيسية وتجربة معاينة التقرير الفورية."
+      );
     }
   });
 

@@ -9,6 +9,10 @@
       "title": "الرئيسية"
     },
     {
+      "path": "/discovery",
+      "title": "لوحة اكتشاف الأعمال والأدوار"
+    },
+    {
       "path": "/work/:id/report",
       "title": "محرر التقرير"
     },
@@ -21,12 +25,36 @@
       "title": "أعمالي"
     },
     {
+      "path": "/assistant",
+      "title": "مساعد التقارير الذكي"
+    },
+    {
+      "path": "/reports/assistant",
+      "title": "مساعد التقارير الذكي"
+    },
+    {
       "path": "/evidence",
       "title": "الشواهد"
     },
     {
       "path": "/self-evaluation",
       "title": "التقويم الذاتي وخطة التحسين"
+    },
+    {
+      "path": "/modules/leadership",
+      "title": "إدارة العمليات والقيادة المدرسية"
+    },
+    {
+      "path": "/modules/diagnostics",
+      "title": "وحدات التشخيص والاختبارات والشهادات"
+    },
+    {
+      "path": "/modules/specialist",
+      "title": "وحدات التوجيه والطفولة والتربية الخاصة والموهبة"
+    },
+    {
+      "path": "/modules/support",
+      "title": "وحدات الكادر المساند والعمليات والخدمات"
     },
     {
       "path": "/reviews",

@@ -1,4 +1,4 @@
-export const AI_OPERATIONS = ["classifyEvidence", "suggestEvidence", "fillFormFields", "improveText", "suggest", "analyzeGaps", "fillReport", "generateRadio", "generateCV", "generateExamQuestions", "extractGradesFromImage", "generatePortfolioContent"] as const;
+export const AI_OPERATIONS = ["classifyEvidence", "suggestEvidence", "fillFormFields", "improveText", "suggest", "analyzeGaps", "fillReport", "generateRadio", "generateCV", "generateExamQuestions", "extractGradesFromImage", "generatePortfolioContent", "specialistSuggestion"] as const;
 export type AiOperation = typeof AI_OPERATIONS[number];
 export const AI_PROVIDER = "manus-forge";
 export const AI_CONFIGURED_MODEL = "gemini-2.5-flash";

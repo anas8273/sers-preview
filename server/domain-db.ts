@@ -1,18 +1,62 @@
 import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import {
   assets,
+  assetStandardLinks,
   contentBlocks,
   memberships,
+  notifications,
   organizations,
   workAssetLinks,
   workItems,
   workVersions,
 } from "../drizzle/domain-core";
 import { getDb } from "./db";
-import { users } from "../drizzle/schema";
+import { auditLogs, users } from "../drizzle/schema";
+import { uploadIntents } from "../drizzle/upload-intents";
+import { workAssignments } from "../drizzle/school-modules";
 import { captureAcademicContext } from "./account-db";
-import { normalizeReportDraft, ReportDocumentValidationError } from "../shared/report-projection";
+import { normalizeReportDraft, REPORT_TEMPLATE_OPTIONS, getReportTemplate, ReportDocumentValidationError } from "../shared/report-projection";
 import { normalizePortfolioDraft, PortfolioValidationError } from "../shared/portfolio-projection";
+import {
+  isSupportingMaterialAssetMetadata,
+  normalizeWorkAssetRole,
+  type AssetScanStatus,
+  type AssetVerificationStatus,
+} from "../shared/evidence-readiness";
+import { getRolePack } from "../shared/role-pack-registry";
+import { REPORT_IDENTITY_TEXT_LIMIT } from "../shared/report-appearance";
+import {
+  sanitizeModuleReportIdentity,
+  stripForbiddenMinistryClaims,
+} from "../shared/school-modules-contracts";
+import {
+  assertActiveAssignmentInTx,
+  effectiveAssignmentStatus,
+  isAssignmentWritableNow,
+} from "./assignment-db";
+import { hasActiveShareGrantForAsset, resolveRedactedShareGrantTitle } from "./share-grant-db";
+import {
+  canAccessConfidentialMinorWork,
+  isConfidentialMinorWork,
+} from "./specialist-privacy";
+
+export function deriveAssetScanStatus(
+  kind: string,
+  intentState: string | null | undefined,
+  tombstonedAt: Date | null | undefined,
+): AssetScanStatus {
+  if (kind !== "file") return "not_applicable";
+  if (intentState === "ready" && !tombstonedAt) return "clean";
+  if (intentState === "rejected" || intentState === "quarantined") return "rejected";
+  return "pending";
+}
+
+export class AssetVerificationError extends Error {
+  constructor(message: string, public readonly code: "FORBIDDEN" | "NOT_FOUND" | "BAD_REQUEST" = "FORBIDDEN") {
+    super(message);
+    this.name = "AssetVerificationError";
+  }
+}
 
 export type WorkAccessMode = "read" | "write";
 export type NewWorkItem = typeof workItems.$inferInsert;
@@ -28,6 +72,13 @@ export class WorkCopyValidationError extends Error {
   constructor(message = "تعذر نسخ هذا العمل لأن مسودته بصيغة غير صالحة أو غير مدعومة") {
     super(message);
     this.name = "WorkCopyValidationError";
+  }
+}
+
+export class DomainValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DomainValidationError";
   }
 }
 
@@ -101,11 +152,30 @@ export async function assertWorkAccess(userId: number, workItemId: number, mode:
   if (!work.ownerOrganizationId) return undefined;
   const membership = await activeMembership(userId, work.ownerOrganizationId);
   if (!membership) return undefined;
+  if (isConfidentialMinorWork(work)) {
+    const allowed = await canAccessConfidentialMinorWork(db, userId, work);
+    if (!allowed) return undefined;
+  }
   if (mode === "write") {
     if (isSelfEvaluationModuleWork(work)) {
       if (membership.role !== "owner" && membership.role !== "admin") return undefined;
     } else if (!canWriteOrganization(membership.role)) {
       return undefined;
+    }
+    if (work.assignmentId != null) {
+      const [assignment] = await db
+        .select()
+        .from(workAssignments)
+        .where(eq(workAssignments.id, work.assignmentId))
+        .limit(1);
+      if (
+        !assignment ||
+        assignment.organizationId !== work.ownerOrganizationId ||
+        assignment.assigneeUserId !== userId ||
+        !isAssignmentWritableNow(assignment)
+      ) {
+        return undefined;
+      }
     }
   }
   return work;
@@ -124,12 +194,18 @@ export async function assertAssetAccess(userId: number, assetId: number, mode: W
 
   if (!asset.ownerOrganizationId) return undefined;
   const membership = await activeMembership(userId, asset.ownerOrganizationId);
-  if (!membership) return undefined;
-  if (mode === "write" && !canWriteOrganization(membership.role)) return undefined;
-  return asset;
+  if (membership) {
+    if (mode === "write" && !canWriteOrganization(membership.role)) return undefined;
+    return asset;
+  }
+  if (mode === "read") {
+    const grant = await hasActiveShareGrantForAsset(db, userId, assetId, "personal_performance_reuse");
+    if (grant) return asset;
+  }
+  return undefined;
 }
 
-export async function listWorkItemsForUser(userId: number, filter?: { academicYearId?: number; academicTermId?: number; unassigned?: boolean }) {
+export async function listWorkItemsForUser(userId: number, filter?: { academicYearId?: number; academicTermId?: number; unassigned?: boolean; assignmentId?: number }) {
   const db = await getDb();
   if (!db) return [];
 
@@ -144,9 +220,25 @@ export async function listWorkItemsForUser(userId: number, filter?: { academicYe
     ? or(and(eq(workItems.ownerType, "personal"), eq(workItems.ownerUserId, userId)), and(eq(workItems.ownerType, "organization"), inArray(workItems.ownerOrganizationId, organizationIds)))
     : and(eq(workItems.ownerType, "personal"), eq(workItems.ownerUserId, userId));
 
-  return db.select().from(workItems)
-    .where(and(isNull(workItems.deletedAt), ownership, filter?.academicYearId ? eq(workItems.academicYearId, filter.academicYearId) : undefined, filter?.academicTermId ? eq(workItems.academicTermId, filter.academicTermId) : undefined, filter?.unassigned ? isNull(workItems.academicYearId) : undefined))
+  const rows = await db.select().from(workItems)
+    .where(and(
+      isNull(workItems.deletedAt),
+      ownership,
+      filter?.academicYearId ? eq(workItems.academicYearId, filter.academicYearId) : undefined,
+      filter?.academicTermId ? eq(workItems.academicTermId, filter.academicTermId) : undefined,
+      filter?.unassigned ? isNull(workItems.academicYearId) : undefined,
+      filter?.assignmentId ? eq(workItems.assignmentId, filter.assignmentId) : undefined,
+    ))
     .orderBy(desc(workItems.updatedAt));
+
+  const visibleRows: WorkRow[] = [];
+  for (const row of rows) {
+    if (row.ownerType === "organization" && isConfidentialMinorWork(row)) {
+      if (!(await canAccessConfidentialMinorWork(db, userId, row))) continue;
+    }
+    visibleRows.push(row);
+  }
+  return visibleRows;
 }
 
 /** Lock scope before a work/asset so revocation and writes serialize. */
@@ -171,35 +263,62 @@ async function lockWriteScope(
   }
   return canWriteOrganization(member.role);
 }
+async function assertWorkWriteInTx(tx: Transaction, userId: number, workItemId: number, preloadedHint?: WorkRow) {
+  const hint = preloadedHint ?? (await tx.select().from(workItems).where(and(eq(workItems.id, workItemId), isNull(workItems.deletedAt))).limit(1))[0];
+  if (!hint || (hint.ownerType === "personal" && hint.ownerUserId !== userId)) return undefined;
+  const requireOrgAdmin = hint.ownerType === "organization" && isSelfEvaluationModuleWork(hint);
+  if (!await lockWriteScope(tx, userId, hint.ownerType, hint.ownerOrganizationId, { requireOrgAdmin })) return undefined;
+  const [work] = await tx.select().from(workItems).where(and(eq(workItems.id, workItemId), isNull(workItems.deletedAt))).limit(1).for("update");
+  if (!work || work.ownerType !== hint.ownerType || work.ownerUserId !== hint.ownerUserId || work.ownerOrganizationId !== hint.ownerOrganizationId) return undefined;
+  if (work.ownerType === "organization" && isSelfEvaluationModuleWork(work) && !requireOrgAdmin) return undefined;
+  if (work.ownerType === "organization" && isConfidentialMinorWork(work)) {
+    if (!(await canAccessConfidentialMinorWork(tx, userId, work))) return undefined;
+  }
+  if (work.assignmentId != null) {
+    await assertActiveAssignmentInTx(tx, userId, {
+      assignmentId: work.assignmentId,
+      organizationId: work.ownerOrganizationId,
+      ownerType: work.ownerType,
+    });
+  }
+  return work;
+}
+
 async function withWorkWrite<T>(userId: number, workItemId: number, operation: (tx: Transaction, work: WorkRow) => Promise<T>) {
   const db = await getDb(); if (!db) throw new Error("Database not available");
   const [hint] = await db.select().from(workItems).where(and(eq(workItems.id, workItemId), isNull(workItems.deletedAt))).limit(1);
   if (!hint || (hint.ownerType === "personal" && hint.ownerUserId !== userId)) return undefined;
-  const requireOrgAdmin = hint.ownerType === "organization" && isSelfEvaluationModuleWork(hint);
   return db.transaction(async tx => {
-    if (!await lockWriteScope(tx, userId, hint.ownerType, hint.ownerOrganizationId, { requireOrgAdmin })) return undefined;
-    const [work] = await tx.select().from(workItems).where(and(eq(workItems.id, workItemId), isNull(workItems.deletedAt))).limit(1).for("update");
-    if (!work || work.ownerType !== hint.ownerType || work.ownerUserId !== hint.ownerUserId || work.ownerOrganizationId !== hint.ownerOrganizationId) return undefined;
-    if (work.ownerType === "organization" && isSelfEvaluationModuleWork(work) && !requireOrgAdmin) return undefined;
+    const work = await assertWorkWriteInTx(tx, userId, workItemId, hint);
+    if (!work) return undefined;
     return operation(tx, work);
   });
 }
 
 export async function createWorkItemForUser(userId: number, input: {
   title: string; type: "report" | "portfolio"; ownerType?: "personal" | "organization"; organizationId?: number;
-  academicYearId?: number; academicTermId?: number;
+  academicYearId?: number; academicTermId?: number; assignmentId?: number;
 }) {
   const db = await getDb(); if (!db) throw new Error("Database not available");
   const ownerType = input.ownerType ?? "personal";
   const id = await db.transaction(async tx => {
     if (!await lockWriteScope(tx, userId, ownerType, input.organizationId)) throw new Error("Organization write access denied");
+    if (input.assignmentId !== undefined) {
+      await assertActiveAssignmentInTx(tx, userId, {
+        assignmentId: input.assignmentId,
+        organizationId: input.organizationId ?? null,
+        ownerType,
+      });
+    }
     const scopeKey = ownerType === "personal" ? `personal:${userId}` : `organization:${input.organizationId}`;
     const academicContext = await captureAcademicContext(tx, scopeKey, input.academicYearId, input.academicTermId);
     const value: NewWorkItem = {
       creatorUserId: userId, ownerType, ownerUserId: ownerType === "personal" ? userId : null,
       ownerOrganizationId: ownerType === "organization" ? input.organizationId! : null,
       type: input.type, title: input.title, status: "draft", currentVersionNumber: 0,
-      academicYearId: input.academicYearId ?? null, academicTermId: input.academicTermId ?? null, academicContext,
+      academicYearId: input.academicYearId ?? null, academicTermId: input.academicTermId ?? null,
+      assignmentId: input.assignmentId ?? null,
+      academicContext,
     };
     const [inserted] = await tx.insert(workItems).values(value); return Number(inserted.insertId);
   });
@@ -212,18 +331,142 @@ export async function getWorkItemForUser(userId: number, workItemId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   const linkedAssets = await db
-    .select({ id: assets.id, title: assets.title, kind: assets.kind, mimeType: assets.mimeType, role: workAssetLinks.role, caption: workAssetLinks.caption })
+    .select({
+      id: assets.id,
+      title: assets.title,
+      kind: assets.kind,
+      mimeType: assets.mimeType,
+      ownerType: assets.ownerType,
+      ownerUserId: assets.ownerUserId,
+      ownerOrganizationId: assets.ownerOrganizationId,
+      role: workAssetLinks.role,
+      caption: workAssetLinks.caption,
+      observedAt: workAssetLinks.observedAt,
+      verificationStatus: workAssetLinks.verificationStatus,
+      verifiedByUserId: workAssetLinks.verifiedByUserId,
+      verifiedAt: workAssetLinks.verifiedAt,
+      verificationNote: workAssetLinks.verificationNote,
+    })
     .from(workAssetLinks)
     .innerJoin(assets, eq(workAssetLinks.assetId, assets.id))
     .where(and(eq(workAssetLinks.workItemId, workItemId), isNull(assets.deletedAt)));
 
+  const linkedAssetIds = linkedAssets.map(a => a.id);
+  const intentRows = linkedAssetIds.length > 0
+    ? await db
+        .select({
+          assetId: uploadIntents.assetId,
+          state: uploadIntents.state,
+          tombstonedAt: uploadIntents.tombstonedAt,
+        })
+        .from(uploadIntents)
+        .where(inArray(uploadIntents.assetId, linkedAssetIds))
+    : [];
+  const intentByAssetId = new Map<number, { state: string; tombstonedAt: Date | null }>();
+  for (const intent of intentRows) {
+    if (intent.assetId && !intentByAssetId.has(intent.assetId)) {
+      intentByAssetId.set(intent.assetId, { state: intent.state, tombstonedAt: intent.tombstonedAt });
+    }
+  }
+
+  const verifierIds = Array.from(
+    new Set(
+      linkedAssets
+        .map(a => a.verifiedByUserId)
+        .filter((id): id is number => typeof id === "number" && id > 0),
+    ),
+  );
+  const verifierRows = verifierIds.length > 0
+    ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, verifierIds))
+    : [];
+  const verifierNameById = new Map(verifierRows.map(u => [u.id, u.name]));
+
   const visibleAssets = [];
   for (const linkedAsset of linkedAssets) {
-    if (await assertAssetAccess(userId, linkedAsset.id, "read")) visibleAssets.push(linkedAsset);
+    const sameScope = sameOwnershipScope(work, linkedAsset as unknown as AssetRow);
+    let shareGrant: Awaited<ReturnType<typeof hasActiveShareGrantForAsset>> | undefined;
+    if (!sameScope && work.ownerType === "personal" && work.ownerUserId === userId && linkedAsset.ownerType === "organization") {
+      shareGrant = await hasActiveShareGrantForAsset(db, userId, linkedAsset.id, "personal_performance_reuse");
+    }
+    if (sameScope || shareGrant) {
+      const intent = intentByAssetId.get(linkedAsset.id);
+      if (await assertAssetAccess(userId, linkedAsset.id, "read")) {
+        visibleAssets.push({
+          id: linkedAsset.id,
+          title: shareGrant
+            ? resolveRedactedShareGrantTitle(shareGrant.sanitizedTitle, "شاهد مدرسي مأذون")
+            : linkedAsset.title,
+          kind: linkedAsset.kind,
+          mimeType: linkedAsset.mimeType,
+          role: normalizeWorkAssetRole(linkedAsset.role),
+          rawRole: linkedAsset.role,
+          caption: linkedAsset.caption,
+          observedAt: linkedAsset.observedAt ? linkedAsset.observedAt.toISOString() : null,
+          scanStatus: deriveAssetScanStatus(linkedAsset.kind, intent?.state, intent?.tombstonedAt),
+          verificationStatus: (linkedAsset.verificationStatus ?? "pending_review") as AssetVerificationStatus,
+          verifiedByUserId: linkedAsset.verifiedByUserId ?? null,
+          verifiedByName: linkedAsset.verifiedByUserId ? (verifierNameById.get(linkedAsset.verifiedByUserId) ?? null) : null,
+          verifiedAt: linkedAsset.verifiedAt ? linkedAsset.verifiedAt.toISOString() : null,
+          verificationNote: linkedAsset.verificationNote ?? null,
+          viaShareGrant: Boolean(shareGrant),
+          piiStripped: shareGrant ? true : undefined,
+        });
+      }
+    }
   }
+  const visibleIds = visibleAssets.map(asset => asset.id);
+  const standards = visibleIds.length ? await db
+    .selectDistinct({ id: assetStandardLinks.standardVersionId })
+    .from(assetStandardLinks)
+    .where(inArray(assetStandardLinks.assetId, visibleIds)) : [];
+
+  let assignmentInfo: {
+    id: number;
+    rolePackId: string;
+    rolePackTitleAr: string;
+    title: string | null;
+    decisionRef: string | null;
+    assigneeUserId: number;
+    startsAt: Date;
+    endsAt: Date;
+    status: string;
+    effectiveStatus: string;
+    writable: boolean;
+  } | null = null;
+  if (work.assignmentId != null) {
+    const [assignmentRow] = await db
+      .select()
+      .from(workAssignments)
+      .where(eq(workAssignments.id, work.assignmentId))
+      .limit(1);
+    if (assignmentRow) {
+      const now = new Date();
+      assignmentInfo = {
+        id: assignmentRow.id,
+        rolePackId: assignmentRow.rolePackId,
+        rolePackTitleAr: getRolePack(assignmentRow.rolePackId)?.titleAr ?? assignmentRow.rolePackId,
+        title: assignmentRow.title,
+        decisionRef: assignmentRow.decisionRef,
+        assigneeUserId: assignmentRow.assigneeUserId,
+        startsAt: assignmentRow.startsAt,
+        endsAt: assignmentRow.endsAt,
+        status: assignmentRow.status,
+        effectiveStatus: effectiveAssignmentStatus(assignmentRow, now),
+        writable: assignmentRow.assigneeUserId === userId && isAssignmentWritableNow(assignmentRow, now),
+      };
+    }
+  }
+
   // `viewerIsCreator` & `viewerCanWrite` let the UI match server-side authorization rules accurately.
   const viewerCanWrite = Boolean(await assertWorkAccess(userId, workItemId, "write"));
-  return { ...work, assets: visibleAssets, viewerIsCreator: work.creatorUserId === userId, viewerCanWrite };
+  return {
+    ...work,
+    assets: visibleAssets,
+    linkedStandardsCount: standards.length,
+    assignment: assignmentInfo,
+    viewerIsCreator: work.creatorUserId === userId,
+    viewerCanWrite,
+  };
 }
 
 export async function updateWorkItemForUser(
@@ -288,13 +531,8 @@ export async function softDeleteWorkItemForUser(userId: number, workItemId: numb
   }));
 }
 
-/**
- * Pure sanitizer enforcing O003 & D015 when copying an organizational work's
- * editable draft structure into an educator's personal workspace:
- * - Preserves text fields, template choice, and educator preparer name.
- * - Strips organization-owned `evidenceAssetIds`, `schoolLogoPng`, `schoolName`,
- *   `schoolPrincipal`, and cross-scope portfolio entries.
- */
+// A cross-owner copy starts a new document from a template in the SERS catalogue.
+// Frozen school field definitions, as well as their values, may contain personal information.
 export function sanitizeCopiedDraftForPersonalScope(
   type: "report" | "portfolio",
   rawBlockData: Record<string, unknown> | undefined,
@@ -309,27 +547,27 @@ export function sanitizeCopiedDraftForPersonalScope(
       if (error instanceof ReportDocumentValidationError) throw new WorkCopyValidationError();
       throw error;
     }
-    const sanitizedIdentity = normalized.reportIdentity?.reportPreparer
-      ? {
-          version: normalized.reportIdentity.version,
-          reportPreparer: normalized.reportIdentity.reportPreparer,
-        }
-      : undefined;
-    const { reportIdentity: _droppedIdentity, migratedFromSchemaVersion: _droppedMig, ...restNormalized } = normalized;
+    const catalogueId = REPORT_TEMPLATE_OPTIONS.find(option => option.id === normalized.templateId)?.id ?? "custom";
+    const template = getReportTemplate(catalogueId);
     return {
       blockType: "report_document",
       data: {
-        ...restNormalized,
-        revision: 1,
+        schemaVersion: normalized.schemaVersion,
+        templateId: template.id,
+        templateVersionId: `${template.id}@${template.version}`,
+        fieldDefinitions: template.fields,
+        themeId: normalized.themeId,
+        fontFamily: normalized.fontFamily,
+        fields: {},
         evidenceAssetIds: [],
-        ...(sanitizedIdentity ? { reportIdentity: sanitizedIdentity } : {}),
+        revision: 1,
         updatedAt: nowIso,
       },
     };
   }
   let normalizedPortfolio: ReturnType<typeof normalizePortfolioDraft>;
   try {
-    // Sanitize only `introduction` since organization-scoped `entries` are intentionally cleared (`entries: []`).
+    // Validate the old draft before creating a fresh personal portfolio.
     normalizedPortfolio = normalizePortfolioDraft({
       schemaVersion: 1,
       revision: 1,
@@ -343,8 +581,9 @@ export function sanitizeCopiedDraftForPersonalScope(
   return {
     blockType: "portfolio_document",
     data: {
-      ...normalizedPortfolio,
+      schemaVersion: normalizedPortfolio.schemaVersion,
       revision: 1,
+      introduction: "",
       entries: [],
       updatedAt: nowIso,
     },
@@ -370,7 +609,8 @@ export async function copyWorkToPersonalForUser(userId: number, sourceWorkItemId
   if (
     readable.ownerType !== "organization" ||
     readable.creatorUserId !== userId ||
-    isSelfEvaluationModuleWork(readable)
+    isSelfEvaluationModuleWork(readable) ||
+    isConfidentialMinorWork(readable)
   ) {
     return undefined;
   }
@@ -413,7 +653,8 @@ export async function copyWorkToPersonalForUser(userId: number, sourceWorkItemId
       source.ownerUserId !== readable.ownerUserId ||
       source.ownerOrganizationId !== readable.ownerOrganizationId ||
       source.creatorUserId !== userId ||
-      isSelfEvaluationModuleWork(source)
+      isSelfEvaluationModuleWork(source) ||
+      isConfidentialMinorWork(source)
     ) {
       return undefined;
     }
@@ -440,7 +681,7 @@ export async function copyWorkToPersonalForUser(userId: number, sourceWorkItemId
       .orderBy(asc(contentBlocks.id))
       .limit(1);
 
-    const personalTitle = `${source.title} (نسخة شخصية)`.slice(0, 255);
+    const personalTitle = source.type === "report" ? "تقرير شخصي جديد" : "ملف إنجاز شخصي جديد";
     const [inserted] = await tx.insert(workItems).values({
       creatorUserId: userId,
       ownerType: "personal",
@@ -488,8 +729,29 @@ export async function createWorkVersionForUser(userId: number, workItemId: numbe
     // Approval belongs to the previous immutable version, never its successor.
     const updated = await tx.update(workItems).set({ currentVersionNumber: nextVersion, status: "draft" }).where(and(eq(workItems.id, workItemId), eq(workItems.currentVersionNumber, expectedVersion)));
     if (getAffectedRows(updated) !== 1) throw new WorkVersionConflictError();
+    let assignmentSnapshot: Record<string, unknown> | undefined;
+    if (work.assignmentId != null) {
+      const [assignmentRow] = await tx
+        .select()
+        .from(workAssignments)
+        .where(eq(workAssignments.id, work.assignmentId))
+        .limit(1);
+      if (assignmentRow) {
+        assignmentSnapshot = {
+          id: assignmentRow.id,
+          rolePackId: assignmentRow.rolePackId,
+          title: assignmentRow.title,
+          decisionRef: assignmentRow.decisionRef,
+          assigneeUserId: assignmentRow.assigneeUserId,
+        };
+      }
+    }
     const inserted = await tx.insert(workVersions).values({ workItemId, versionNumber: nextVersion,
-      createdByUserId: userId, snapshot: { ...snapshot, academicContext: work.academicContext }, reason: reason ?? null });
+      createdByUserId: userId, snapshot: {
+        ...snapshot,
+        academicContext: work.academicContext,
+        ...(assignmentSnapshot ? { assignment: assignmentSnapshot } : {}),
+      }, reason: reason ?? null });
     return { id: Number(inserted[0].insertId), versionNumber: nextVersion };
   });
 }
@@ -506,12 +768,29 @@ export async function listAssetsForUser(userId: number) {
   const ownership = organizationIds.length > 0
     ? or(and(eq(assets.ownerType, "personal"), eq(assets.ownerUserId, userId)), and(eq(assets.ownerType, "organization"), inArray(assets.ownerOrganizationId, organizationIds)))
     : and(eq(assets.ownerType, "personal"), eq(assets.ownerUserId, userId));
-  const rows = await db.select().from(assets).where(and(isNull(assets.deletedAt), ownership)).orderBy(desc(assets.updatedAt));
-  return rows.map(row => ({ id: row.id, title: row.title, kind: row.kind, ownerType: row.ownerType,
+  const rows = await db
+    .select({
+      asset: assets,
+      intentState: uploadIntents.state,
+      intentTombstonedAt: uploadIntents.tombstonedAt,
+      scanCompletedAt: uploadIntents.scanCompletedAt,
+      scanEngineVersion: uploadIntents.scanEngineVersion,
+    })
+    .from(assets)
+    .leftJoin(uploadIntents, eq(uploadIntents.assetId, assets.id))
+    .where(and(isNull(assets.deletedAt), ownership))
+    .orderBy(desc(assets.updatedAt));
+  return rows.map(({ asset: row, intentState, intentTombstonedAt, scanCompletedAt, scanEngineVersion }) => ({
+    id: row.id, title: row.title, kind: row.kind, ownerType: row.ownerType,
     ownerUserId: row.ownerUserId, ownerOrganizationId: row.ownerOrganizationId,
     mimeType: row.mimeType, fileSize: row.fileSize, createdAt: row.createdAt, updatedAt: row.updatedAt,
     externalUrl: row.kind === "link" && /^https?:\/\//i.test(row.externalUrl ?? "") ? row.externalUrl : null,
     metadata: row.kind === "text" && typeof row.metadata?.text === "string" ? { text: row.metadata.text } : null,
+    ...(row.metadata?.materialRole === "supporting_material" ? { materialRole: "supporting_material" as const } : {}),
+    ...(row.metadata?.countsAsExecutionProof === false ? { countsAsExecutionProof: false as const } : {}),
+    scanStatus: deriveAssetScanStatus(row.kind, intentState, intentTombstonedAt),
+    scanCompletedAt: scanCompletedAt ?? null,
+    scanEngineVersion: scanEngineVersion ?? null,
   }));
 }
 
@@ -540,23 +819,267 @@ export async function createAssetForUser(userId: number, input: {
   return assertAssetAccess(userId, id, "read");
 }
 
-export async function linkAssetToWorkForUser(userId: number, input: { workItemId: number; assetId: number; role?: string; caption?: string }) {
-  return withWorkWrite(userId, input.workItemId, async (tx, work) => {
-    if (isSelfEvaluationModuleWork(work)) return undefined;
-    const [asset] = await tx.select().from(assets).where(and(eq(assets.id, input.assetId), isNull(assets.deletedAt))).limit(1).for("update");
-    if (!asset || !sameOwnershipScope(work, asset)) return undefined;
-    const role = input.role ?? "evidence";
-    await tx.insert(workAssetLinks).values({ workItemId: input.workItemId, assetId: input.assetId, role, caption: input.caption ?? null }).onDuplicateKeyUpdate({ set: { caption: input.caption ?? null } });
-    return { success: true, workItemId: input.workItemId, assetId: input.assetId, role };
-  });
+export async function linkAssetToWorkInTx(
+  tx: Transaction,
+  userId: number,
+  input: { workItemId: number; assetId: number; role?: string; caption?: string; observedAt?: Date | null },
+) {
+  const work = await assertWorkWriteInTx(tx, userId, input.workItemId);
+  if (!work) return undefined;
+  if (isSelfEvaluationModuleWork(work)) return undefined;
+  const [asset] = await tx.select().from(assets).where(and(eq(assets.id, input.assetId), isNull(assets.deletedAt))).limit(1).for("update");
+  if (!asset) return undefined;
+  const sameScope = sameOwnershipScope(work, asset);
+  const shareGrant =
+    !sameScope &&
+    work.ownerType === "personal" &&
+    work.ownerUserId === userId &&
+    asset.ownerType === "organization"
+      ? await hasActiveShareGrantForAsset(tx, userId, asset.id, "personal_performance_reuse")
+      : undefined;
+  if (!sameScope && !shareGrant) return undefined;
+
+  const isSupportingAsset = isSupportingMaterialAssetMetadata(asset.metadata);
+  const role = isSupportingAsset ? "supporting_material" : normalizeWorkAssetRole(input.role);
+  const effectiveInputObservedAt = isSupportingAsset ? null : input.observedAt;
+  if (effectiveInputObservedAt && Number.isNaN(effectiveInputObservedAt.getTime())) {
+    throw new DomainValidationError("تاريخ الملاحظة أو التنفيذ غير صالح");
+  }
+  if (effectiveInputObservedAt && effectiveInputObservedAt.getTime() > Date.now()) {
+    throw new DomainValidationError("لا يجوز أن يكون تاريخ الملاحظة أو التنفيذ في المستقبل");
+  }
+  const existingLinks = await tx
+    .select()
+    .from(workAssetLinks)
+    .where(and(eq(workAssetLinks.workItemId, input.workItemId), eq(workAssetLinks.assetId, input.assetId)))
+    .orderBy(asc(workAssetLinks.id))
+    .for("update");
+  const effectiveCaption =
+    input.caption !== undefined
+      ? (input.caption?.trim() ?? "")
+      : (existingLinks[0]?.caption?.trim() ?? "");
+  if (role === "execution_proof" && !effectiveCaption) {
+    throw new DomainValidationError("أدخل وصفًا أو مسوغًا يوضح صلة شاهد التنفيذ بالعمل");
+  }
+
+  if (existingLinks.length > 0) {
+    const primary = existingLinks[0]!;
+    const extraIds = existingLinks.slice(1).map(l => l.id);
+    if (extraIds.length > 0) {
+      await tx.delete(workAssetLinks).where(inArray(workAssetLinks.id, extraIds));
+    }
+    const nextObservedAt = isSupportingAsset
+      ? null
+      : (input.observedAt !== undefined ? input.observedAt : primary.observedAt);
+    const nextCaption = input.caption !== undefined ? (input.caption ?? null) : primary.caption;
+    const roleChanged = primary.role !== role;
+    const captionChanged = nextCaption !== primary.caption;
+    const observedChanged =
+      (nextObservedAt?.getTime() ?? null) !== (primary.observedAt?.getTime() ?? null);
+    await tx
+      .update(workAssetLinks)
+      .set({
+        role,
+        caption: nextCaption,
+        observedAt: nextObservedAt ?? null,
+        ...(roleChanged || observedChanged || captionChanged
+          ? {
+              verificationStatus: "pending_review",
+              verifiedByUserId: null,
+              verifiedAt: null,
+              verificationNote: null,
+            }
+          : {}),
+      })
+      .where(eq(workAssetLinks.id, primary.id));
+  } else {
+    await tx.insert(workAssetLinks).values({
+      workItemId: input.workItemId,
+      assetId: input.assetId,
+      role,
+      caption: input.caption ?? null,
+      observedAt: effectiveInputObservedAt ?? null,
+      verificationStatus: "pending_review",
+    });
+  }
+  return {
+    success: true,
+    workItemId: input.workItemId,
+    assetId: input.assetId,
+    role,
+    viaShareGrant: Boolean(shareGrant),
+  };
+}
+
+export async function linkAssetToWorkForUser(
+  userId: number,
+  input: { workItemId: number; assetId: number; role?: string; caption?: string; observedAt?: Date | null },
+) {
+  const db = await getDb(); if (!db) throw new Error("Database not available");
+  return db.transaction(tx => linkAssetToWorkInTx(tx, userId, input));
 }
 
 export async function unlinkAssetFromWorkForUser(userId: number, input: { workItemId: number; assetId: number; role?: string }) {
   return Boolean(await withWorkWrite(userId, input.workItemId, async (tx, work) => {
     if (isSelfEvaluationModuleWork(work)) return false;
-    await tx.delete(workAssetLinks).where(and(eq(workAssetLinks.workItemId, input.workItemId), eq(workAssetLinks.assetId, input.assetId), eq(workAssetLinks.role, input.role ?? "evidence")));
+    if (input.role) {
+      const normalized = normalizeWorkAssetRole(input.role);
+      const roleCandidates = Array.from(new Set([input.role, normalized, ...(normalized === "supporting_material" ? ["evidence"] : [])]));
+      await tx.delete(workAssetLinks).where(and(
+        eq(workAssetLinks.workItemId, input.workItemId),
+        eq(workAssetLinks.assetId, input.assetId),
+        inArray(workAssetLinks.role, roleCandidates),
+      ));
+    } else {
+      await tx.delete(workAssetLinks).where(and(
+        eq(workAssetLinks.workItemId, input.workItemId),
+        eq(workAssetLinks.assetId, input.assetId),
+      ));
+    }
     return true;
   }));
+}
+
+export async function verifyWorkAssetLinkForUser(
+  actorUserId: number,
+  input: {
+    workItemId: number;
+    assetId: number;
+    decision: AssetVerificationStatus;
+    note?: string;
+  },
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  return db.transaction(async tx => {
+    const [work] = await tx
+      .select()
+      .from(workItems)
+      .where(and(eq(workItems.id, input.workItemId), isNull(workItems.deletedAt)))
+      .limit(1)
+      .for("update");
+    if (!work) throw new AssetVerificationError("العمل غير موجود", "NOT_FOUND");
+    if (work.ownerType !== "organization" || !work.ownerOrganizationId) {
+      throw new AssetVerificationError(
+        "التحقق البشري المؤسسي متاح لأعمال المدرسة فقط؛ الأعمال الشخصية تبقى تقييمًا ذاتيًا غير موثق مؤسسيًا",
+        "FORBIDDEN",
+      );
+    }
+
+    const [org] = await tx
+      .select()
+      .from(organizations)
+      .where(eq(organizations.id, work.ownerOrganizationId))
+      .limit(1)
+      .for("update");
+    if (!org || org.status !== "active") {
+      throw new AssetVerificationError("المدرسة غير نشطة", "FORBIDDEN");
+    }
+
+    const [actorMembership] = await tx
+      .select()
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.organizationId, work.ownerOrganizationId),
+          eq(memberships.userId, actorUserId),
+          eq(memberships.status, "active"),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (
+      !actorMembership ||
+      !["owner", "admin", "reviewer"].includes(actorMembership.role)
+    ) {
+      throw new AssetVerificationError(
+        "توثيق الشواهد متاح للمراجع أو مدير المدرسة أو مالكها فقط",
+        "FORBIDDEN",
+      );
+    }
+
+    const [asset] = await tx
+      .select()
+      .from(assets)
+      .where(and(eq(assets.id, input.assetId), isNull(assets.deletedAt)))
+      .limit(1)
+      .for("update");
+    if (!asset) throw new AssetVerificationError("الشاهد غير موجود", "NOT_FOUND");
+
+    // BR01: prevent self-verification by work creator or asset uploader/creator.
+    if (actorUserId === work.creatorUserId || actorUserId === asset.creatorUserId) {
+      throw new AssetVerificationError(
+        "لا يجوز للمعدّ أو منشئ الشاهد توثيق شاهده لنفسه (BR01)",
+        "FORBIDDEN",
+      );
+    }
+
+    const links = await tx
+      .select()
+      .from(workAssetLinks)
+      .where(and(eq(workAssetLinks.workItemId, input.workItemId), eq(workAssetLinks.assetId, input.assetId)))
+      .for("update");
+    if (links.length === 0) {
+      throw new AssetVerificationError("رابط الشاهد غير موجود لهذا العمل", "NOT_FOUND");
+    }
+
+    const now = new Date();
+    const isReset = input.decision === "pending_review";
+    await tx
+      .update(workAssetLinks)
+      .set({
+        verificationStatus: input.decision,
+        verifiedByUserId: isReset ? null : actorUserId,
+        verifiedAt: isReset ? null : now,
+        verificationNote: input.note?.trim() || null,
+      })
+      .where(and(eq(workAssetLinks.workItemId, input.workItemId), eq(workAssetLinks.assetId, input.assetId)));
+
+    await tx.insert(auditLogs).values({
+      actorUserId,
+      action: "work_asset.verification_updated",
+      resourceType: "work_asset_link",
+      resourceId: `${input.workItemId}:${input.assetId}`,
+      metadata: {
+        workItemId: input.workItemId,
+        assetId: input.assetId,
+        decision: input.decision,
+        note: input.note?.trim() || null,
+      },
+    });
+
+    if (input.decision === "rejected_relevance" && work.creatorUserId !== actorUserId) {
+      await tx
+        .insert(notifications)
+        .values({
+          userId: work.creatorUserId,
+          type: "asset_verification_rejected",
+          dedupeKey: `work-asset:${input.workItemId}:${input.assetId}:rejected`,
+          title: `تم رفض شاهد لعدم الصلة في: ${work.title}`,
+          body: input.note?.trim() || asset.title,
+          targetType: "work",
+          targetId: String(work.id),
+        })
+        .onDuplicateKeyUpdate({ set: { readAt: null, createdAt: now } });
+    }
+
+    const [actorRow] = await tx
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, actorUserId))
+      .limit(1);
+
+    return {
+      workItemId: input.workItemId,
+      assetId: input.assetId,
+      verificationStatus: input.decision,
+      verifiedByUserId: isReset ? null : actorUserId,
+      verifiedByName: isReset ? null : (actorRow?.name ?? null),
+      verifiedAt: isReset ? null : now.toISOString(),
+      verificationNote: input.note?.trim() || null,
+    };
+  });
 }
 
 function snapshotReferencesAsset(snapshot: unknown, assetId: number): boolean {
@@ -817,10 +1340,40 @@ export async function deleteAssetForUser(
 export async function listOrganizationsForUser(userId: number) {
   const db = await getDb();
   if (!db) return [];
-  return db
-    .select({ id: organizations.id, name: organizations.name, status: organizations.status, role: memberships.role })
+  const rows = await db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      status: organizations.status,
+      role: memberships.role,
+      settings: organizations.settings,
+    })
     .from(memberships)
     .innerJoin(organizations, eq(memberships.organizationId, organizations.id))
     .where(and(eq(memberships.userId, userId), eq(memberships.status, "active"), eq(organizations.status, "active")))
     .orderBy(organizations.name);
+
+  return rows.map(row => {
+    const settings =
+      row.settings && typeof row.settings === "object" && !Array.isArray(row.settings)
+        ? (row.settings as Record<string, unknown>)
+        : null;
+    const rawIdentity = settings?.reportIdentity;
+    const reportIdentity =
+      rawIdentity && typeof rawIdentity === "object" && !Array.isArray(rawIdentity)
+        ? (sanitizeModuleReportIdentity(rawIdentity, row.name).reportIdentity ?? null)
+        : null;
+    const rawOffice =
+      typeof settings?.educationOffice === "string"
+        ? stripForbiddenMinistryClaims(settings.educationOffice).trim().slice(0, REPORT_IDENTITY_TEXT_LIMIT)
+        : "";
+    return {
+      id: row.id,
+      name: row.name,
+      status: row.status,
+      role: row.role,
+      reportIdentity,
+      educationOffice: rawOffice || null,
+    };
+  });
 }

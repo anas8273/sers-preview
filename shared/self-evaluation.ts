@@ -1,16 +1,6 @@
 /**
- * Official Saudi ETEC School Evaluation & Accreditation Framework (`O009`)
- * الهيئة العامة لتقويم التعليم والتدريب — المركز الوطني للتقويم والتميز المدرسي (تميز)
- *
- * Models the 4 official domains (total weight 100%: الإدارة المدرسية 25%,
- * التعليم والتعلم 35%, نواتج التعلم 25%, البيئة المدرسية 15%), the 10 official
- * standards (`1-1` through `4-2`), and the full set of procedural performance
- * indicators (`1-1-1-1` through `4-2-1-3`: 48 indicators for government schools,
- * 51 indicators for private & international schools).
- *
- * Governance rule (§10 / O009): SERS computes internal school self-evaluation
- * readiness and links gaps to improvement plans and execution reports; official
- * external accreditation classification is issued exclusively by ETEC ("تميز").
+ * The stored framework ID and indicator keys identify existing SERS cycles.
+ * Its 2026 reference and weighting have not been verified with the issuer.
  */
 export const SELF_EVALUATION_FRAMEWORK_ID = "etec-school-accreditation-2026-v2" as const;
 
@@ -26,11 +16,12 @@ export type SelfEvaluationMeasurementTool =
 export const SELF_EVALUATION_FRAMEWORK_META = {
   id: SELF_EVALUATION_FRAMEWORK_ID,
   version: "2026.2",
-  status: "etec_aligned" as const,
-  titleAr: "معايير ومؤشرات التقويم والاعتماد المدرسي (ETEC — تميز)",
-  authorityAr: "هيئة تقويم التعليم والتدريب — المركز الوطني للتقويم والتميز المدرسي",
+  status: "reference_unverified" as const,
+  titleAr: "نموذج سيرس للتقويم الذاتي المدرسي",
+  authorityAr: "سيرس",
+  referenceUrl: "https://se.etec.gov.sa/",
   sourceNoteAr:
-    "مبني على المجالات الأربعة الرسمية بالأوزان النسبية المعتمدة (الإدارة المدرسية 25%، التعليم والتعلم 35%، نواتج التعلم 25%، البيئة المدرسية 15%) والمعايير العشرة والمؤشرات المرمّزة (48 مؤشرًا للمدارس الحكومية و51 للأهلية والعالمية). تُستخدم النتائج للتقويم الذاتي المدرسي وبناء خطة التحسين، بينما يصدر الاعتماد والتصنيف الخارجي الرسمي حصريًا عبر منصة «تميز» التابعة للهيئة.",
+    "تستخدم المدرسة هذه النسخة لتوثيق تقديراتها ومتابعة التحسين. مطابقة مؤشرات نسخة 2026 وأوزانها مع وثيقة الهيئة قيد التحقق. يمكن مراجعة إجراءات التقويم والاعتماد لدى منصة «تميز».",
 } as const;
 
 export type SelfEvaluationDomainKey =
@@ -41,7 +32,19 @@ export type SelfEvaluationDomainKey =
 
 export type SelfEvaluationLevel = 1 | 2 | 3 | 4;
 
-export type ImprovementActionStatus = "planned" | "in_progress" | "completed";
+export type ImprovementActionStatus =
+  | "planned"
+  | "in_progress"
+  | "executed_pending_measure"
+  | "closed"
+  | "extended";
+
+export type ImprovementActionClosureApproval = {
+  approvedByUserId: number;
+  approvedByName: string;
+  approvedAt: string;
+  note?: string | null;
+};
 
 export type SelfEvaluationLevelInfo = {
   level: SelfEvaluationLevel;
@@ -83,25 +86,25 @@ export const SELF_EVALUATION_LEVELS: readonly SelfEvaluationLevelInfo[] = [
     level: 1,
     label: "التهيئة",
     minPercent: 0,
-    description: "أقل من 50% — ممارسات أولية غير منتظمة تتطلب تأسيسًا وخطة تدخل وتحسين عاجلة.",
+    description: "ممارسة أولية تحتاج إلى خطة تدخل وتحسين.",
   },
   {
     level: 2,
     label: "الانطلاق",
     minPercent: 50,
-    description: "من 50% إلى أقل من 75% — ممارسات مطبقة جزئيًا تحتاج انتظامًا وتوسيعًا في الأثر والشواهد.",
+    description: "ممارسة مطبقة جزئيًا تحتاج إلى انتظام ومتابعة.",
   },
   {
     level: 3,
     label: "التقدم",
     minPercent: 75,
-    description: "من 75% إلى أقل من 90% — ممارسات فاعلة ومنتظمة مدعومة بشواهد تنفيذ حقيقية وأثر واضح.",
+    description: "ممارسة منتظمة تدعمها شواهد تنفيذ وأثر.",
   },
   {
     level: 4,
     label: "التميز",
     minPercent: 90,
-    description: "90% فأعلى — ممارسات مؤسسية مبتكرة ومستدامة تحقق أثرًا استثنائيًا قابلًا للقياس.",
+    description: "ممارسة مستدامة لها أثر موثق قابل للقياس.",
   },
 ] as const;
 
@@ -785,7 +788,7 @@ export const SELF_EVALUATION_INDICATORS: readonly SelfEvaluationIndicatorDef[] =
 
 /**
  * Lossless mapping from v1 guided indicator keys (`sers-guided-self-review-v1`)
- * to official v2 ETEC indicator codes so pre-existing saved cycles & API payloads
+ * to the stored v2 indicator codes so pre-existing saved cycles & API payloads
  * upgrade seamlessly without losing any rating, rationale, evidence link, or action.
  */
 export const LEGACY_V1_INDICATOR_KEY_MAP: Readonly<Record<string, string>> = {
@@ -805,7 +808,13 @@ export const LEGACY_V1_INDICATOR_KEY_MAP: Readonly<Record<string, string>> = {
 
 const VALID_INDICATOR_KEYS = new Set(SELF_EVALUATION_INDICATORS.map(item => item.key));
 const VALID_DOMAIN_KEYS = new Set<SelfEvaluationDomainKey>(SELF_EVALUATION_DOMAINS.map(item => item.key));
-const VALID_ACTION_STATUSES = new Set<ImprovementActionStatus>(["planned", "in_progress", "completed"]);
+const VALID_ACTION_STATUSES = new Set<ImprovementActionStatus>([
+  "planned",
+  "in_progress",
+  "executed_pending_measure",
+  "closed",
+  "extended",
+]);
 
 export function resolveIndicatorKey(rawKey: string): string | null {
   const trimmed = rawKey.trim();
@@ -840,9 +849,55 @@ export type ImprovementAction = {
   goal: string;
   action: string;
   ownerName: string;
+  ownerUserId?: number | null;
+  assignmentId?: number | null;
   dueDate: string;
   status: ImprovementActionStatus;
   linkedWorkItemId: number | null;
+  unit?: string;
+  baseline?: number | null;
+  target?: number | null;
+  postMeasure?: number | null;
+  executionProofAssetId?: number | null;
+  postMeasureEvidenceAssetId?: number | null;
+  closureApproval?: ImprovementActionClosureApproval | null;
+};
+
+export type SelfEvaluationFrozenSnapshot = {
+  schemaVersion: 2;
+  kind: "self_evaluation";
+  frameworkMeta: typeof SELF_EVALUATION_FRAMEWORK_META;
+  work: {
+    id: number;
+    title: string;
+    ownerType: "personal" | "organization";
+    ownerUserId: number | null;
+    ownerOrganizationId: number | null;
+  };
+  academicContext: {
+    yearId: number;
+    yearLabel: string;
+    yearStartsOn: string;
+    yearEndsOn: string;
+    termId: number | null;
+    termLabel: string | null;
+    termStartsOn: string | null;
+    termEndsOn: string | null;
+  } | null;
+  cycle: {
+    schoolCategory: SelfEvaluationSchoolCategory;
+    executiveSummary: string;
+    committeeMembers: SelfEvaluationCommitteeMember[];
+    assessments: Record<string, IndicatorAssessment>;
+    improvementActions: ImprovementAction[];
+    summary: SelfEvaluationSummary;
+  };
+  evidenceAssets: Array<{
+    id: number;
+    title: string;
+    kind: string;
+  }>;
+  capturedAt: string;
 };
 
 export type SelfEvaluationCommitteeMember = {
@@ -873,7 +928,7 @@ export type DomainSummary = {
   ratedCount: number;
   totalCount: number;
   averageLevel: number | null;
-  readinessPercent: number;
+  readinessPercent: null;
   gapCount: number;
 };
 
@@ -882,9 +937,10 @@ export type SelfEvaluationSummary = {
   totalIndicators: number;
   ratedIndicators: number;
   completionPercent: number;
+  ratedAverageLevel: number | null;
   overallAverageLevel: number | null;
-  overallReadinessPercent: number;
-  accreditationBandLabel: string | null;
+  overallReadinessPercent: null;
+  accreditationBandLabel: null;
   gapIndicatorKeys: string[];
   uncoveredGapIndicatorKeys: string[];
   domains: DomainSummary[];
@@ -892,10 +948,33 @@ export type SelfEvaluationSummary = {
     total: number;
     planned: number;
     in_progress: number;
+    executed_pending_measure: number;
+    closed: number;
+    extended: number;
     completed: number;
     linkedWorks: number;
   };
 };
+
+function isFiniteNullableNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function normalizeOptionalClosureApproval(value: unknown): ImprovementActionClosureApproval | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (!isPositiveSafeInt(record.approvedByUserId)) return null;
+  const approvedByName = typeof record.approvedByName === "string" ? record.approvedByName.trim().slice(0, 120) : "";
+  const approvedAt = typeof record.approvedAt === "string" && record.approvedAt.trim() ? record.approvedAt.trim() : "";
+  if (!approvedByName || !approvedAt) return null;
+  const note = typeof record.note === "string" && record.note.trim() ? record.note.trim().slice(0, 1000) : null;
+  return {
+    approvedByUserId: record.approvedByUserId,
+    approvedByName,
+    approvedAt,
+    note,
+  };
+}
 
 function isPositiveSafeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
@@ -903,14 +982,6 @@ function isPositiveSafeInt(value: unknown): value is number {
 
 function isValidLevel(value: unknown): value is SelfEvaluationLevel {
   return value === 1 || value === 2 || value === 3 || value === 4;
-}
-
-export function classifyAccreditationBand(readinessPercent: number | null): string | null {
-  if (readinessPercent === null) return null;
-  if (readinessPercent >= 90) return "التميز";
-  if (readinessPercent >= 75) return "التقدم";
-  if (readinessPercent >= 50) return "الانطلاق";
-  return "التهيئة";
 }
 
 /**
@@ -921,7 +992,7 @@ export function classifyAccreditationBand(readinessPercent: number | null): stri
  */
 export function normalizeSelfEvaluationDraft(
   raw: unknown,
-  options: { strictValidation?: boolean } = {},
+  options: { strictValidation?: boolean; allowMeasureOnlyClosure?: boolean } = {},
 ): SelfEvaluationDraftData {
   const strict = options.strictValidation ?? false;
   const record = raw && typeof raw === "object" && !Array.isArray(raw)
@@ -945,7 +1016,7 @@ export function normalizeSelfEvaluationDraft(
     const resolved = resolveIndicatorKey(rawKey);
     if (!resolved) {
       if (strict) {
-        throw new SelfEvaluationValidationError(`رمز المؤشر غير معروف في إطار الهيئة: ${rawKey}`);
+        throw new SelfEvaluationValidationError(`رمز المؤشر غير معروف في نموذج الدورة: ${rawKey}`);
       }
       continue;
     }
@@ -1020,7 +1091,7 @@ export function normalizeSelfEvaluationDraft(
     const rawKey = typeof item.indicatorKey === "string" ? item.indicatorKey : "";
     const indicatorKey = resolveIndicatorKey(rawKey);
     if (!indicatorKey) {
-      if (strict) throw new SelfEvaluationValidationError("إجراء التحسين مرتبط بمؤشر غير معروف في إطار الهيئة");
+      if (strict) throw new SelfEvaluationValidationError("إجراء التحسين مرتبط بمؤشر غير معروف في نموذج الدورة");
       continue;
     }
 
@@ -1041,12 +1112,47 @@ export function normalizeSelfEvaluationDraft(
     if (!strict && (!goal || !action)) continue;
 
     const ownerName = typeof item.ownerName === "string" ? item.ownerName.trim().slice(0, 120) : "";
+    const ownerUserId = isPositiveSafeInt(item.ownerUserId) ? item.ownerUserId : null;
+    const assignmentId = isPositiveSafeInt(item.assignmentId) ? item.assignmentId : null;
     const dueDateRaw = typeof item.dueDate === "string" ? item.dueDate.trim() : "";
     const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(dueDateRaw) ? dueDateRaw : "";
-    const status: ImprovementActionStatus =
-      typeof item.status === "string" && VALID_ACTION_STATUSES.has(item.status as ImprovementActionStatus)
-        ? (item.status as ImprovementActionStatus)
-        : "planned";
+    const unit = typeof item.unit === "string" ? item.unit.trim().slice(0, 64) : "";
+    const baseline = isFiniteNullableNumber(item.baseline) ? item.baseline : null;
+    const target = isFiniteNullableNumber(item.target) ? item.target : null;
+    const postMeasure = isFiniteNullableNumber(item.postMeasure) ? item.postMeasure : null;
+    const executionProofAssetId = isPositiveSafeInt(item.executionProofAssetId) ? item.executionProofAssetId : null;
+    const postMeasureEvidenceAssetId = isPositiveSafeInt(item.postMeasureEvidenceAssetId) ? item.postMeasureEvidenceAssetId : null;
+    const closureApproval = normalizeOptionalClosureApproval(item.closureApproval);
+
+    const hasFullClosureEvidence =
+      postMeasure !== null &&
+      executionProofAssetId !== null &&
+      postMeasureEvidenceAssetId !== null &&
+      closureApproval !== null;
+    const hasMeasureOnlyClosure =
+      Boolean(options.allowMeasureOnlyClosure) &&
+      postMeasure !== null &&
+      closureApproval !== null;
+
+    let status: ImprovementActionStatus;
+    if (item.status === "completed") {
+      // Safely migrate legacy `"completed"` records without fabricating post-measure closure.
+      status = hasFullClosureEvidence ? "closed" : "executed_pending_measure";
+    } else if (typeof item.status === "string" && VALID_ACTION_STATUSES.has(item.status as ImprovementActionStatus)) {
+      status = item.status as ImprovementActionStatus;
+    } else {
+      status = "planned";
+    }
+
+    if (strict && status === "closed" && !hasFullClosureEvidence && !hasMeasureOnlyClosure) {
+      throw new SelfEvaluationValidationError(
+        "لا يمكن إغلاق إجراء التحسين قبل توفر القياس البعدي ودليل التنفيذ ودليل القياس البعدي وموافقة المراجع",
+      );
+    }
+    if (!strict && status === "closed" && !hasFullClosureEvidence && !hasMeasureOnlyClosure) {
+      status = "executed_pending_measure";
+    }
+
     const linkedWorkItemId = isPositiveSafeInt(item.linkedWorkItemId) ? item.linkedWorkItemId : null;
 
     improvementActions.push({
@@ -1055,9 +1161,18 @@ export function normalizeSelfEvaluationDraft(
       goal,
       action,
       ownerName,
+      ownerUserId,
+      assignmentId,
       dueDate,
       status,
       linkedWorkItemId,
+      unit,
+      baseline,
+      target,
+      postMeasure,
+      executionProofAssetId,
+      postMeasureEvidenceAssetId,
+      closureApproval,
     });
   }
 
@@ -1119,19 +1234,22 @@ export function normalizeSelfEvaluationDraft(
 }
 
 /**
- * Computes domain-level and official ETEC domain-weighted (25% / 35% / 25% / 15%)
- * school self-evaluation readiness across applicable indicators.
+ * Compute coverage and the arithmetic mean of justified, applicable ratings.
+ * Neither a partial nor a complete set of internal ratings certifies the school.
  */
 export function computeSelfEvaluationSummary(
   draft: Omit<SelfEvaluationDraftData, "committeeMembers"> & { committeeMembers?: SelfEvaluationCommitteeMember[] },
 ): SelfEvaluationSummary {
   const applicableIndicators = getApplicableIndicators(draft.schoolCategory);
-  const actionIndicatorSet = new Set(draft.improvementActions.map(item => item.indicatorKey));
+  const actionIndicatorSet = new Set(draft.improvementActions.filter(action => {
+    if (!action.goal.trim() || !action.action.trim() || !action.ownerName.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(action.dueDate)) return false;
+    const due = new Date(`${action.dueDate}T00:00:00Z`);
+    return Number.isFinite(due.getTime()) && due.toISOString().slice(0, 10) === action.dueDate;
+  }).map(action => action.indicatorKey));
   const gapIndicatorKeys: string[] = [];
   const uncoveredGapIndicatorKeys: string[] = [];
 
-  let weightedLevelSum = 0;
-  let ratedDomainWeightSum = 0;
+  let ratedLevelSum = 0;
   let ratedIndicators = 0;
 
   const domains: DomainSummary[] = SELF_EVALUATION_DOMAINS.map(domain => {
@@ -1143,7 +1261,7 @@ export function computeSelfEvaluationSummary(
     for (const ind of domainIndicators) {
       const assessment = draft.assessments[ind.key];
       const level = assessment?.level ?? null;
-      if (level !== null) {
+      if (level !== null && assessment.rationale.trim().length >= 5) {
         domainRated += 1;
         ratedIndicators += 1;
         levelSum += level;
@@ -1158,11 +1276,7 @@ export function computeSelfEvaluationSummary(
     }
 
     const averageLevel = domainRated > 0 ? Math.round((levelSum / domainRated) * 100) / 100 : null;
-    const readinessPercent = averageLevel !== null ? Math.round((averageLevel / 4) * 100) : 0;
-    if (averageLevel !== null) {
-      weightedLevelSum += averageLevel * domain.weightPercent;
-      ratedDomainWeightSum += domain.weightPercent;
-    }
+    ratedLevelSum += levelSum;
 
     return {
       domainKey: domain.key,
@@ -1172,28 +1286,26 @@ export function computeSelfEvaluationSummary(
       ratedCount: domainRated,
       totalCount: domainIndicators.length,
       averageLevel,
-      readinessPercent,
+      readinessPercent: null,
       gapCount,
     };
   });
 
   const totalIndicators = applicableIndicators.length;
   const completionPercent = totalIndicators > 0 ? Math.round((ratedIndicators / totalIndicators) * 100) : 0;
-  const overallAverageLevel = ratedDomainWeightSum > 0
-    ? Math.round((weightedLevelSum / ratedDomainWeightSum) * 100) / 100
+  const ratedAverageLevel = ratedIndicators > 0
+    ? Math.round((ratedLevelSum / ratedIndicators) * 100) / 100
     : null;
-  const overallReadinessPercent = overallAverageLevel !== null
-    ? Math.round((overallAverageLevel / 4) * 100)
-    : 0;
 
   return {
     schoolCategory: draft.schoolCategory,
     totalIndicators,
     ratedIndicators,
     completionPercent,
-    overallAverageLevel,
-    overallReadinessPercent,
-    accreditationBandLabel: overallAverageLevel !== null ? classifyAccreditationBand(overallReadinessPercent) : null,
+    ratedAverageLevel,
+    overallAverageLevel: ratedIndicators === totalIndicators ? ratedAverageLevel : null,
+    overallReadinessPercent: null,
+    accreditationBandLabel: null,
     gapIndicatorKeys,
     uncoveredGapIndicatorKeys,
     domains,
@@ -1201,7 +1313,10 @@ export function computeSelfEvaluationSummary(
       total: draft.improvementActions.length,
       planned: draft.improvementActions.filter(a => a.status === "planned").length,
       in_progress: draft.improvementActions.filter(a => a.status === "in_progress").length,
-      completed: draft.improvementActions.filter(a => a.status === "completed").length,
+      executed_pending_measure: draft.improvementActions.filter(a => a.status === "executed_pending_measure").length,
+      closed: draft.improvementActions.filter(a => a.status === "closed").length,
+      extended: draft.improvementActions.filter(a => a.status === "extended").length,
+      completed: draft.improvementActions.filter(a => a.status === "closed").length,
       linkedWorks: draft.improvementActions.filter(a => a.linkedWorkItemId !== null).length,
     },
   };

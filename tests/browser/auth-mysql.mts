@@ -1,4 +1,5 @@
 import { assertDisposableMySQL } from "../fixtures/assert-disposable-mysql";
+import { launchLoopbackBrowser } from "./loopback-browser.mts";
 /** Production OAuth/session/context code against a synthetic loopback issuer.
  * This proves the application's protocol and persistence, not external Manus login. */
 import { decryptedRecords } from "./private-storage-helpers.mts";
@@ -68,7 +69,7 @@ test("production auth browser journey with synthetic issuer: login, account, wor
     }, value);
   };
   try {
-    browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+    browser = await launchLoopbackBrowser();
     const context = await browser.createBrowserContext(), page = await context.newPage(); page.setDefaultTimeout(20_000);
     observeDialogs(page, "report");
     const seen: Array<{ url: string; referer?: string }> = [];

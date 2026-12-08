@@ -1,0 +1,1 @@
+ALTER TABLE `outputs` MODIFY COLUMN `type` enum('pdf','link','qr','docx','xlsx','pptx') NOT NULL;

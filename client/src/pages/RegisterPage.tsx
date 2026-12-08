@@ -26,9 +26,9 @@ export default function RegisterPage() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-teal-50 via-white to-cyan-50 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950">
+      <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-teal-50 via-white to-cyan-50 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950">
         <div className="w-8 h-8 border-4 border-teal-200 dark:border-teal-800 border-t-teal-600 rounded-full animate-spin" />
-      </div>
+      </main>
     );
   }
   if (isAuthenticated) { navigate('/'); return null; }
@@ -97,7 +97,7 @@ export default function RegisterPage() {
       </div>
 
       {/* Right Form */}
-      <div className="flex-1 flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-gray-50 to-white dark:from-gray-950 dark:to-gray-900 overflow-y-auto">
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-gray-50 to-white dark:from-gray-950 dark:to-gray-900 overflow-y-auto">
         <div className="w-full max-w-[420px] my-4" style={{ animation: 'fadeInUp 0.5s ease-out' }}>
           <div className="lg:hidden text-center mb-6">
             <div className="w-14 h-14 bg-gradient-to-br from-teal-500 to-cyan-600 rounded-2xl flex items-center justify-center mx-auto mb-2 shadow-xl shadow-teal-500/25">
@@ -133,7 +133,7 @@ export default function RegisterPage() {
                 <div className="relative">
                   <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
                   <input type={showPassword ? 'text' : 'password'} value={form.password} onChange={(e) => updateField('password', e.target.value)} placeholder="6 أحرف على الأقل" className="w-full pr-10 pl-12 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="new-password" />
-                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
+                  <button type="button" aria-label="إظهار أو إخفاء كلمة المرور" onClick={() => setShowPassword(!showPassword)} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
@@ -190,7 +190,7 @@ export default function RegisterPage() {
             <ShieldCheck className="w-3 h-3" /><span>بياناتك آمنة ومشفّرة</span>
           </div>
         </div>
-      </div>
+      </main>
 
       <style>{`
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }

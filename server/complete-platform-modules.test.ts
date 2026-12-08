@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  classifyAccreditationBand,
   computeSelfEvaluationSummary,
   getApplicableIndicators,
   LEGACY_V1_INDICATOR_KEY_MAP,
@@ -17,15 +16,16 @@ import {
 } from "../shared/self-evaluation";
 import { OFFICIAL_SAUDI_STANDARD_SEEDS } from "../shared/saudi-standards-packs";
 import { normalizeReportDraft } from "../shared/report-projection";
+import { buildImprovementReportDraft } from "./self-evaluation-db";
 import { sanitizeCopiedDraftForPersonalScope, WorkCopyValidationError } from "./domain-db";
 import { evaluateReviewReassignEligibility } from "./review-output-db";
 import { buildSanitizedAccountExportBundle } from "./account-db";
 import { getCommerceProviderStatus, verifyWebhookHmacSha256 } from "./commerce-sandbox";
 
-describe("R09 / O009 (ACCEPTED): Official ETEC («تميز») School Self-Evaluation & Improvement Plan engine", () => {
-  it("defines the 4 official ETEC domains (25/35/25/15 = 100%), 10 standards, 48 gov indicators, and 51 private/international indicators", () => {
+describe("R09 / O009: school self-evaluation and improvement planning", () => {
+  it("preserves the stored framework and identifies its unverified reference", () => {
     expect(SELF_EVALUATION_FRAMEWORK_ID).toBe("etec-school-accreditation-2026-v2");
-    expect(SELF_EVALUATION_FRAMEWORK_META.status).toBe("etec_aligned");
+    expect(SELF_EVALUATION_FRAMEWORK_META.status).toBe("reference_unverified");
     expect(SELF_EVALUATION_FRAMEWORK_META.sourceNoteAr).toContain("منصة «تميز»");
 
     expect(SELF_EVALUATION_DOMAINS).toHaveLength(4);
@@ -42,8 +42,7 @@ describe("R09 / O009 (ACCEPTED): Official ETEC («تميز») School Self-Evalua
     const privateOnly = SELF_EVALUATION_INDICATORS.filter(i => i.applicableTo === "private_only");
     expect(privateOnly.map(i => i.code)).toEqual(["1-4-1-1", "1-4-1-2", "1-4-1-3"]);
 
-    // Official ETEC 10-standard pack also registered in SmartEvidence standards seeds
-    // without inventing unendorsed per-standard sub-weights (domain weights live on domainLabel)
+    // Existing school evidence links keep their pack and version.
     const etecStandardsPack = OFFICIAL_SAUDI_STANDARD_SEEDS.filter(
       s => s.packId === "etec-school-accreditation-10",
     );
@@ -90,7 +89,7 @@ describe("R09 / O009 (ACCEPTED): Official ETEC («تميز») School Self-Evalua
     expect(switchedToGov.assessments["1-4-1-1"]?.level).toBeNull();
   });
 
-  it("migrates legacy v1 guided keys losslessly and computes ETEC domain-weighted readiness & accreditation bands", () => {
+  it("preserves v1 ratings, actions and evidence when computing the mean of the entered ratings", () => {
     expect(Object.keys(LEGACY_V1_INDICATOR_KEY_MAP)).toHaveLength(12);
 
     const draft = normalizeSelfEvaluationDraft(
@@ -161,28 +160,83 @@ describe("R09 / O009 (ACCEPTED): Official ETEC («تميز») School Self-Evalua
     // 1-1-1-1 is covered by act-1; 3-1-1-1 has no action yet!
     expect(summary.uncoveredGapIndicatorKeys).toEqual(["3-1-1-1"]);
 
-    // Weighted calculation across the 3 rated domains:
-    // admin (weight 25): level 2 -> 50%
-    // teaching_learning (weight 35): level 4 -> 100%
-    // learning_outcomes (weight 25): level 1 -> 25%
-    // Weighted average across active rated weight (25+35+25=85):
-    // (50*25 + 100*35 + 25*25) / 85 = (1250 + 3500 + 625) / 85 = 5375 / 85 ≈ 63% -> الانطلاق
-    expect(summary.overallReadinessPercent).toBe(63);
-    expect(summary.accreditationBandLabel).toBe("الانطلاق");
-
-    expect(classifyAccreditationBand(null)).toBeNull();
-    expect(classifyAccreditationBand(49)).toBe("التهيئة");
-    expect(classifyAccreditationBand(50)).toBe("الانطلاق");
-    expect(classifyAccreditationBand(75)).toBe("التقدم");
-    expect(classifyAccreditationBand(90)).toBe("التميز");
+    expect(summary.ratedAverageLevel).toBe(2.33);
+    expect(summary.overallAverageLevel).toBeNull();
+    expect(summary.overallReadinessPercent).toBeNull();
+    expect(summary.accreditationBandLabel).toBeNull();
 
     expect(summary.actionCounts).toEqual({
       total: 1,
       planned: 0,
       in_progress: 1,
+      executed_pending_measure: 0,
+      closed: 0,
+      extended: 0,
       completed: 0,
       linkedWorks: 1,
     });
+  });
+
+  it("separates coverage, partial estimates, and missing judgements", () => {
+    const draft = normalizeSelfEvaluationDraft({});
+    expect(computeSelfEvaluationSummary(draft)).toMatchObject({
+      ratedAverageLevel: null, ratedIndicators: 0, totalIndicators: 48,
+      overallReadinessPercent: null, completionPercent: 0, accreditationBandLabel: null,
+    });
+    draft.assessments["1-1-1-1"]!.level = 4;
+    expect(computeSelfEvaluationSummary(draft).ratedIndicators).toBe(0);
+    draft.assessments["1-1-1-1"]!.rationale = "تقدير مبرر ضمن تجربة اصطناعية";
+    const partial = computeSelfEvaluationSummary(draft);
+    expect(partial).toMatchObject({
+      ratedAverageLevel: 4, ratedIndicators: 1, totalIndicators: 48,
+      overallAverageLevel: null, completionPercent: 2, accreditationBandLabel: null,
+    });
+    expect(partial.domains.find(domain => domain.domainKey === "school_environment")?.averageLevel).toBeNull();
+  });
+
+  it.each(["government", "private_international"] as const)("uses only the %s denominator, even at full coverage", schoolCategory => {
+    const draft = normalizeSelfEvaluationDraft({ schoolCategory });
+    for (const assessment of Object.values(draft.assessments)) {
+      assessment.level = 4;
+      assessment.rationale = "تقدير موثق ضمن تجربة اصطناعية";
+    }
+    const total = schoolCategory === "government" ? 48 : 51;
+    const complete = computeSelfEvaluationSummary(draft);
+    expect(complete).toMatchObject({
+      ratedAverageLevel: 4, overallAverageLevel: 4, ratedIndicators: total, totalIndicators: total,
+      completionPercent: 100, overallReadinessPercent: null, accreditationBandLabel: null,
+    });
+    expect(complete.domains.every(domain => domain.ratedCount === domain.totalCount)).toBe(true);
+  });
+
+  it("carries planning details into the linked report without recording invented execution", () => {
+    const report = buildImprovementReportDraft({
+      id: "action-01", indicatorKey: "1-1-1-1", goal: "مراجعة خطة التعلم",
+      action: "اجتماع لمراجعة نتائج القياس", ownerName: "عضو اللجنة",
+      dueDate: "2026-12-01", status: "planned", linkedWorkItemId: null,
+    });
+    expect(report.fields.recommendations).toContain("اجتماع لمراجعة نتائج القياس");
+    expect(report.fields.recommendations).toContain("موعد الاستحقاق: 2026-12-01");
+    expect(report.fields.recommendations).toContain("مسؤول الخطة: عضو اللجنة");
+    for (const field of ["executionDate", "executor", "implementation", "results", "impact"]) {
+      expect(report.fields[field]).toBeUndefined();
+    }
+    expect(report.evidenceAssetIds).toEqual([]);
+  });
+
+  it("keeps an identified gap open for follow-up until its action has an owner and a calendar date", () => {
+    const draft = normalizeSelfEvaluationDraft({
+      assessments: { "1-1-1-1": { level: 2, rationale: "تحتاج الخطة إلى متابعة شهرية" } },
+      improvementActions: [{ id: "a1", indicatorKey: "1-1-1-1", goal: "تحسين المتابعة", action: "مراجعة المحضر", dueDate: "2026-12-01" }],
+    });
+    expect(computeSelfEvaluationSummary(draft).uncoveredGapIndicatorKeys).toEqual(["1-1-1-1"]);
+    const action = draft.improvementActions[0]!;
+    action.ownerName = "منسق اللجنة";
+    action.dueDate = "2026-02-31";
+    expect(computeSelfEvaluationSummary(draft).uncoveredGapIndicatorKeys).toEqual(["1-1-1-1"]);
+    action.dueDate = "2026-12-01";
+    expect(computeSelfEvaluationSummary(draft).uncoveredGapIndicatorKeys).toEqual([]);
+    expect(computeSelfEvaluationSummary(draft).gapIndicatorKeys).toEqual(["1-1-1-1"]);
   });
 });
 
@@ -274,7 +328,7 @@ describe("O002: Pending Review Reassignment & Delegation policy", () => {
 });
 
 describe("O003: Educator Work Copy-to-Personal tenant isolation", () => {
-  it("preserves report structure and preparer while stripping school logo, school identity, and org evidence IDs", () => {
+  it("starts a blank personal report with catalogue fields and layout, leaving all school values in the source", () => {
     const validPngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const sourceV2 = normalizeReportDraft({
       schemaVersion: 1,
@@ -305,18 +359,37 @@ describe("O003: Educator Work Copy-to-Personal tenant isolation", () => {
     expect(sanitized?.blockType).toBe("report_document");
     expect(sanitized?.data.revision).toBe(1);
     expect(sanitized?.data.evidenceAssetIds).toEqual([]);
-    expect((sanitized?.data.fields as Record<string, unknown>).subject).toBe("برنامج الأسبوع التمهيدي");
-    expect(sanitized?.data.reportIdentity).toEqual({
-      version: "1",
-      reportPreparer: "أ. سارة القحطاني",
-    });
+    expect(sanitized?.data.fields).toEqual({});
+    expect(sanitized?.data.reportIdentity).toBeUndefined();
+    expect(sanitized?.data.themeId).toBe("formal");
+    expect(sanitized?.data.templateVersionId).toBe(sourceV2.templateVersionId);
+    expect(sanitized?.data.fieldDefinitions).toEqual(sourceV2.fieldDefinitions);
+    expect(sourceV2.fields.subject).toBe("برنامج الأسبوع التمهيدي");
     const roundTrip = normalizeReportDraft(sanitized?.data);
     expect(roundTrip.schemaVersion).toBe(2);
     expect(roundTrip.reportIdentity?.schoolName).toBeUndefined();
     expect(roundTrip.reportIdentity?.schoolLogoPng).toBeUndefined();
   });
 
-  it("preserves portfolio introduction while clearing organization-scoped entries", () => {
+  it("drops school-authored frozen labels, choices, title metadata and historical values from new personal reports", () => {
+    const privateMarker = "طالب تجريبي 17";
+    const prior = {
+      schemaVersion: 2, templateId: "retired-school", templateVersionId: privateMarker, themeId: "minimal", fontFamily: "Arial",
+      fieldDefinitions: [{ key: "customField", type: "select", label: privateMarker, options: [privateMarker] }],
+      fields: { customField: privateMarker }, evidenceAssetIds: [73], templateHistory: [privateMarker], revision: 9,
+    };
+    for (const templateId of ["retired-school", "program-report"]) {
+      const input = { ...prior, templateId };
+      const result = sanitizeCopiedDraftForPersonalScope("report", input)!.data;
+      expect(JSON.stringify(result)).not.toContain(privateMarker);
+      expect(result.templateId).toBe(templateId === "program-report" ? templateId : "custom");
+      expect(result).toMatchObject({ revision: 1, themeId: "minimal", fontFamily: "Arial", fields: {}, evidenceAssetIds: [] });
+      expect(normalizeReportDraft(result).fieldDefinitions.length).toBeGreaterThan(0);
+      expect(input.fields.customField).toBe(privateMarker);
+    }
+  });
+
+  it("starts the personal portfolio with an empty introduction and no school entries", () => {
     const sanitized = sanitizeCopiedDraftForPersonalScope("portfolio", {
       schemaVersion: 1,
       revision: 4,
@@ -325,7 +398,7 @@ describe("O003: Educator Work Copy-to-Personal tenant isolation", () => {
     });
     expect(sanitized?.blockType).toBe("portfolio_document");
     expect(sanitized?.data.revision).toBe(1);
-    expect(sanitized?.data.introduction).toBe("مقدمة ملف الإنجاز المهني");
+    expect(sanitized?.data.introduction).toBe("");
     expect(sanitized?.data.entries).toEqual([]);
 
     expect(() =>

@@ -8,6 +8,8 @@ import { useParams } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { safeExternalHttpUrl, safeImageSrc } from "@/lib/safe-url";
 import { STANDARDS } from "@/lib/standards-data";
+import { TEACHER_PERFORMANCE_MODEL, teacherPerformanceEstimate } from "@shared/teacher-performance-model";
+import { criterionEvidenceCoverage } from "@/lib/performance-evidence-coverage";
 import { getStandardsForJob } from "@/lib/all-jobs-standards";
 import {
   Lock, Eye, FileText, Image, Video, LinkIcon, Download,
@@ -51,14 +53,6 @@ const PRIORITY_CONFIG: Record<string, { label: string; color: string; icon: stri
   supplementary: { label: "إضافي", color: "#9333EA", icon: "○", bg: "#FAF5FF" },
   additional: { label: "إضافي", color: "#9333EA", icon: "○", bg: "#FAF5FF" },
 };
-
-function getGrade(pct: number) {
-  if (pct >= 90) return { label: "ممتاز", color: "#16A34A", bg: "#DCFCE7", emoji: "🏆" };
-  if (pct >= 80) return { label: "جيد جداً", color: "#2563EB", bg: "#DBEAFE", emoji: "⭐" };
-  if (pct >= 70) return { label: "جيد", color: "#CA8A04", bg: "#FEF9C3", emoji: "👍" };
-  if (pct >= 60) return { label: "مقبول", color: "#EA580C", bg: "#FED7AA", emoji: "📋" };
-  return { label: "ضعيف", color: "#DC2626", bg: "#FEE2E2", emoji: "📌" };
-}
 
 function getStandardTitle(criterionId: string, jobId: string): string {
   if (jobId === "teacher") {
@@ -159,15 +153,14 @@ function EvidenceCard({ ev }: { ev: any }) {
 
 function CriterionSection({ criterionId, data, index, jobId }: { criterionId: string; data: any; index: number; jobId: string }) {
   const [expanded, setExpanded] = useState(false);
-  const evCount = data?.evidences?.length || 0;
+  const { count: evCount, status } = criterionEvidenceCoverage(data?.evidences);
   const score = data?.score || 0;
-  const status = score >= 4 && evCount > 0 ? "complete" : evCount > 0 || score > 0 ? "partial" : "missing";
   const title = getStandardTitle(criterionId, jobId);
 
   const statusConfig = {
-    complete: { bg: "bg-teal-50", text: "text-teal-700", border: "border-teal-200", icon: <CheckCircle className="w-4 h-4 text-teal-500" />, label: "مكتمل" },
-    partial: { bg: "bg-amber-50", text: "text-amber-700", border: "border-amber-200", icon: <AlertTriangle className="w-4 h-4 text-amber-500" />, label: "جزئي" },
-    missing: { bg: "bg-red-50", text: "text-red-600", border: "border-red-200", icon: <XCircle className="w-4 h-4 text-red-400" />, label: "ناقص" },
+    complete: { bg: "bg-teal-50", text: "text-teal-700", border: "border-teal-200", icon: <CheckCircle className="w-4 h-4 text-teal-500" />, label: "مرتبط بشاهد" },
+    partial: { bg: "bg-amber-50", text: "text-amber-700", border: "border-amber-200", icon: <AlertTriangle className="w-4 h-4 text-amber-500" />, label: "مسودة شاهد" },
+    missing: { bg: "bg-red-50", text: "text-red-600", border: "border-red-200", icon: <XCircle className="w-4 h-4 text-red-400" />, label: "بلا شاهد" },
   };
   const sc = statusConfig[status];
 
@@ -197,7 +190,7 @@ function CriterionSection({ criterionId, data, index, jobId }: { criterionId: st
             ))}
           </div>
           <Badge variant={score >= 4 ? "default" : score >= 3 ? "secondary" : "outline"} className="text-xs">
-            {score}/5
+            تقدير ذاتي {score ? `${score}/5` : "—"}
           </Badge>
           {expanded ? <ChevronUp className="w-4 h-4 text-gray-400" /> : <ChevronDown className="w-4 h-4 text-gray-400" />}
         </div>
@@ -256,7 +249,7 @@ export default function SharedPortfolio() {
 
   if (isLoading && !timedOut) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-teal-50/30" dir="rtl">
+      <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-teal-50/30" dir="rtl">
         <div className="text-center">
           <div className="relative w-20 h-20 mx-auto mb-6">
             <div className="absolute inset-0 rounded-full border-4 border-teal-100" />
@@ -266,13 +259,13 @@ export default function SharedPortfolio() {
           <p className="text-sm text-gray-600 font-medium" style={{ fontFamily: "'Tajawal', sans-serif" }}>جاري تحميل ملف الإنجاز...</p>
           <p className="text-xs text-gray-400 mt-1">يرجى الانتظار</p>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (data?.requiresPassword && !submitted) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-teal-50/30 p-4" dir="rtl">
+      <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-teal-50/30 p-4" dir="rtl">
         <Card className="w-full max-w-md shadow-2xl border-0 overflow-hidden">
           <div className="bg-gradient-to-l from-teal-700 to-teal-800 p-6 text-center">
             <div className="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-sm flex items-center justify-center mx-auto mb-4">
@@ -298,14 +291,14 @@ export default function SharedPortfolio() {
             </div>
           </CardContent>
         </Card>
-      </div>
+      </main>
     );
   }
 
   if (timedOut || error || data?.error || !data?.portfolio) {
     const failureCopy = getSharedPortfolioFailureCopy(Boolean(timedOut), Boolean(error), Boolean(data?.error || !data?.portfolio));
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 p-4" dir="rtl">
+      <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 p-4" dir="rtl">
         <Card className="w-full max-w-md shadow-2xl border-0">
           <CardContent className="p-8 text-center">
             <div className="w-16 h-16 rounded-2xl bg-teal-50 flex items-center justify-center mx-auto mb-6">
@@ -316,7 +309,7 @@ export default function SharedPortfolio() {
             <Button onClick={() => { setTimedOut(false); void refetch(); }} variant="outline" className="mt-4 border-teal-200 text-teal-700 hover:bg-teal-50">إعادة المحاولة</Button>
           </CardContent>
         </Card>
-      </div>
+      </main>
     );
   }
 
@@ -328,22 +321,18 @@ export default function SharedPortfolio() {
   const jobTitle = JOB_TITLES[jobId] || portfolio.jobTitle;
 
   // حساب الإحصائيات
-  const criteriaEntries = Object.entries(criteriaData);
-  const totalScore = criteriaEntries.reduce((sum, [, d]) => sum + ((d as any)?.score || 0), 0);
-  const maxScore = criteriaEntries.length * 5;
-  const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
-  const grade = getGrade(percentage);
-  const totalEvidences = criteriaEntries.reduce((sum, [, d]) => sum + ((d as any)?.evidences?.length || 0), 0);
-  const completedCriteria = criteriaEntries.filter(([, d]) => ((d as any)?.score || 0) >= 4 && ((d as any)?.evidences?.length || 0) > 0).length;
-
-  // تصنيف البنود حسب الحالة
-  const completedItems = criteriaEntries.filter(([, d]) => ((d as any)?.score || 0) >= 4 && ((d as any)?.evidences?.length || 0) > 0);
-  const partialItems = criteriaEntries.filter(([, d]) => {
-    const s = (d as any)?.score || 0;
-    const e = (d as any)?.evidences?.length || 0;
-    return (e > 0 || s > 0) && !(s >= 4 && e > 0);
-  });
-  const missingItems = criteriaEntries.filter(([, d]) => ((d as any)?.score || 0) === 0 && ((d as any)?.evidences?.length || 0) === 0);
+  const baseCriteria = jobId === "teacher" ? STANDARDS : getStandardsForJob(jobId);
+  const customCriteria = Array.isArray(portfolio.customCriteria) ? portfolio.customCriteria : [];
+  const criterionIds = new Set([...baseCriteria.map(item => item.id), ...customCriteria.map(item => item.id), ...Object.keys(criteriaData)]);
+  const criteriaEntries = Array.from(criterionIds).map(id => [id, criteriaData[id]] as const);
+  const coverage = criteriaEntries.map(([, item]) => criterionEvidenceCoverage(item?.evidences));
+  const completedCriteria = coverage.filter(item => item.status === "complete").length;
+  const partialCriteria = coverage.filter(item => item.status === "partial").length;
+  const missingCriteria = criteriaEntries.length - completedCriteria - partialCriteria;
+  const totalEvidences = coverage.reduce((sum, item) => sum + item.count, 0);
+  const percentage = criteriaEntries.length ? Math.round((completedCriteria / criteriaEntries.length) * 100) : 0;
+  const teacherEstimate = jobId === "teacher" && personalInfo.performanceModelVersion === TEACHER_PERFORMANCE_MODEL.version
+    ? teacherPerformanceEstimate(criteriaData) : null;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-teal-50/20" dir="rtl" ref={contentRef}>
@@ -423,26 +412,21 @@ export default function SharedPortfolio() {
             {/* بطاقة التقييم */}
             <div className="bg-white/10 backdrop-blur-md rounded-2xl p-6 text-center border border-white/20 min-w-[180px]">
               <div className="text-4xl font-black text-white mb-1">{percentage}%</div>
-              <div className="text-sm font-bold text-teal-100 mb-2">{grade.label}</div>
-              <div className="flex justify-center gap-0.5 mb-3">
-                {[1, 2, 3, 4, 5].map(s => (
-                  <Star key={s} className={`w-4 h-4 ${s <= Math.round(percentage / 20) ? "text-amber-400 fill-amber-400" : "text-white/30"}`} />
-                ))}
-              </div>
-              <div className="text-[10px] text-teal-200/70">{totalScore} من {maxScore}</div>
+              <div className="text-sm font-bold text-teal-100 mb-2">تغطية البنود بالشواهد</div>
+              <div className="text-[10px] text-teal-200/70">{completedCriteria} من {criteriaEntries.length} بندًا</div>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-4 py-8">
+      <main className="max-w-5xl mx-auto px-4 py-8">
         {/* بطاقات المعلومات الشخصية */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 -mt-6 mb-8 relative z-10">
           {[
             { icon: Building2, label: "المدرسة", value: personalInfo.school },
             { icon: Calendar, label: "العام الدراسي", value: personalInfo.year },
-            { icon: Hash, label: "المجموع", value: `${totalScore}/${maxScore}` },
-            { icon: Award, label: "التقدير", value: grade.label },
+            { icon: Hash, label: "البنود التي لها شاهد", value: `${completedCriteria}/${criteriaEntries.length}` },
+            ...(teacherEstimate ? [{ icon: Award, label: "التقدير الذاتي الموزون", value: teacherEstimate.value === null ? `لم يكتمل (${teacherEstimate.rated}/${teacherEstimate.total})` : `${teacherEstimate.value.toFixed(2)} من 5` }] : []),
           ].map((item, i) => (
             <Card key={i} className="border-0 shadow-lg bg-white">
               <CardContent className="p-4 flex items-center gap-3">
@@ -484,7 +468,7 @@ export default function SharedPortfolio() {
               {[
                 { value: criteriaEntries.length, label: "بند تقييم", color: "#059669", icon: BookOpen },
                 { value: totalEvidences, label: "شاهد مرفق", color: "#2563EB", icon: FileText },
-                { value: completedCriteria, label: "بند مكتمل", color: "#7C3AED", icon: CheckCircle },
+                { value: completedCriteria, label: "بند له شاهد", color: "#7C3AED", icon: CheckCircle },
                 { value: files.length, label: "ملف مرفوع", color: "#EA580C", icon: Download },
               ].map((stat, i) => (
                 <Card key={i} className="border-0 shadow-sm hover:shadow-md transition-shadow">
@@ -503,18 +487,18 @@ export default function SharedPortfolio() {
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                     <TrendingUp className="w-4 h-4 text-teal-600" />
-                    نسبة الإنجاز الكلية
+                    تغطية البنود بالشواهد
                   </h3>
-                  <span className="text-sm font-bold" style={{ color: grade.color }}>{percentage}%</span>
+                  <span className="text-sm font-bold" style={{ color: "#0f766e" }}>{percentage}%</span>
                 </div>
                 <div className="w-full bg-gray-100 rounded-full h-3 overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-1000 ease-out"
-                    style={{ width: `${percentage}%`, backgroundColor: grade.color }}
+                    style={{ width: `${percentage}%`, backgroundColor: "#0f766e" }}
                   />
                 </div>
                 <div className="flex items-center justify-between mt-2 text-[10px] text-gray-500">
-                  <span>{completedCriteria} بند مكتمل من {criteriaEntries.length}</span>
+                  <span>{completedCriteria} بند له شاهد من {criteriaEntries.length}</span>
                   <span>{totalEvidences} شاهد إجمالي</span>
                 </div>
               </CardContent>
@@ -532,26 +516,26 @@ export default function SharedPortfolio() {
                 <div className="flex items-center gap-3 p-3 rounded-lg bg-teal-50 border border-teal-100">
                   <CheckCircle className="w-5 h-5 text-teal-600" />
                   <div className="flex-1">
-                    <span className="text-sm font-bold text-teal-800">مكتمل</span>
-                    <span className="text-xs text-teal-600 mr-2">({completedItems.length} بند)</span>
+                    <span className="text-sm font-bold text-teal-800">له شاهد</span>
+                    <span className="text-xs text-teal-600 mr-2">({completedCriteria} بند)</span>
                   </div>
-                  <span className="text-lg font-black text-teal-700">{criteriaEntries.length > 0 ? Math.round((completedItems.length / criteriaEntries.length) * 100) : 0}%</span>
+                  <span className="text-lg font-black text-teal-700">{criteriaEntries.length > 0 ? Math.round((completedCriteria / criteriaEntries.length) * 100) : 0}%</span>
                 </div>
                 <div className="flex items-center gap-3 p-3 rounded-lg bg-amber-50 border border-amber-100">
                   <AlertTriangle className="w-5 h-5 text-amber-600" />
                   <div className="flex-1">
-                    <span className="text-sm font-bold text-amber-800">جزئي</span>
-                    <span className="text-xs text-amber-600 mr-2">({partialItems.length} بند)</span>
+                    <span className="text-sm font-bold text-amber-800">مسودة شاهد</span>
+                    <span className="text-xs text-amber-600 mr-2">({partialCriteria} بند)</span>
                   </div>
-                  <span className="text-lg font-black text-amber-700">{criteriaEntries.length > 0 ? Math.round((partialItems.length / criteriaEntries.length) * 100) : 0}%</span>
+                  <span className="text-lg font-black text-amber-700">{criteriaEntries.length > 0 ? Math.round((partialCriteria / criteriaEntries.length) * 100) : 0}%</span>
                 </div>
                 <div className="flex items-center gap-3 p-3 rounded-lg bg-red-50 border border-red-100">
                   <XCircle className="w-5 h-5 text-red-500" />
                   <div className="flex-1">
                     <span className="text-sm font-bold text-red-800">ناقص</span>
-                    <span className="text-xs text-red-600 mr-2">({missingItems.length} بند)</span>
+                    <span className="text-xs text-red-600 mr-2">({missingCriteria} بند)</span>
                   </div>
-                  <span className="text-lg font-black text-red-700">{criteriaEntries.length > 0 ? Math.round((missingItems.length / criteriaEntries.length) * 100) : 0}%</span>
+                  <span className="text-lg font-black text-red-700">{criteriaEntries.length > 0 ? Math.round((missingCriteria / criteriaEntries.length) * 100) : 0}%</span>
                 </div>
               </CardContent>
             </Card>
@@ -694,11 +678,13 @@ export default function SharedPortfolio() {
           <p className="text-xs text-gray-500 font-medium">نظام SERS - السجلات التعليمية الذكية</p>
           <p className="text-[10px] text-gray-400 mt-1">تم إنشاء هذا الملف إلكترونياً • {personalInfo.name} • {jobTitle}</p>
         </div>
-      </div>
+      </main>
 
       {/* زر العودة للأعلى */}
       {showScrollTop && (
         <button
+          type="button"
+          aria-label="العودة لأعلى الصفحة"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           className="fixed bottom-6 left-6 w-10 h-10 rounded-full bg-teal-600 text-white shadow-lg hover:bg-teal-700 transition-all flex items-center justify-center z-30"
           data-no-print

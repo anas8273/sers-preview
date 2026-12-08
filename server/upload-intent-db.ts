@@ -3,6 +3,8 @@ import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { uploadEvents, uploadIntents, uploadQuotaBudgets } from "../drizzle/upload-intents";
 import { assets, memberships, notifications, organizations, workAssetLinks, workItems, workVersions } from "../drizzle/domain-core";
 import { auditLogs, users } from "../drizzle/schema";
+import { assertActiveAssignmentInTx } from "./assignment-db";
+import { hasActiveShareGrantForAsset } from "./share-grant-db";
 import { getDb } from "./db";
 import { MAX_EVIDENCE_BYTES } from "./upload-validation";
 import type { PrivateUploadResult } from "./private-upload-storage";
@@ -68,7 +70,12 @@ async function database() {
 
 /** Lock order: actor/organization -> membership -> work -> budget -> intent.
  * Scope and target fields never change after insert. Network I/O is forbidden here. */
-async function authorize(tx: Transaction, userId: number, scope: Scope) {
+async function authorize(
+  tx: Transaction,
+  userId: number,
+  scope: Scope,
+  options?: { requireActiveAssignment?: boolean },
+) {
   if (scope.ownerType === "personal") {
     if (scope.scopeKey !== `personal:${userId}` || scope.organizationId !== null) return false;
     const [actor] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1).for("update");
@@ -84,6 +91,17 @@ async function authorize(tx: Transaction, userId: number, scope: Scope) {
     const [work] = await tx.select().from(workItems).where(and(eq(workItems.id, scope.workId), isNull(workItems.deletedAt))).limit(1).for("update");
     if (!work || work.ownerType !== scope.ownerType) return false;
     if (scope.ownerType === "personal" ? work.ownerUserId !== userId : work.ownerOrganizationId !== scope.organizationId) return false;
+    if (options?.requireActiveAssignment && work.assignmentId != null) {
+      try {
+        await assertActiveAssignmentInTx(tx, userId, {
+          assignmentId: work.assignmentId,
+          organizationId: work.ownerOrganizationId,
+          ownerType: work.ownerType,
+        });
+      } catch {
+        return false;
+      }
+    }
   }
   return true;
 }
@@ -112,7 +130,7 @@ async function expireIfDue(tx: Transaction, row: Intent, budget: Budget | undefi
 export async function beginUploadIntentForUser(userId: number, input: BeginUploadIntentInput) {
   assertActor(userId); const value = validated(userId, input); const db = await database();
   return db.transaction(async tx => {
-    if (!await authorize(tx, userId, value)) throw new UploadIntentAccessError();
+    if (!await authorize(tx, userId, value, { requireActiveAssignment: true })) throw new UploadIntentAccessError();
     const budget = await lockBudget(tx, value.scopeKey);
     const [existing] = await tx.select().from(uploadIntents).where(and(eq(uploadIntents.actorUserId, userId), eq(uploadIntents.scopeKey, value.scopeKey), eq(uploadIntents.idempotencyKeyHash, value.idempotencyKeyHash))).limit(1).for("update");
     if (existing) {
@@ -363,7 +381,7 @@ export async function finishUploadValidation(lease: UploadValidationLease, resul
       metadata: { uploadIntentId: row.id, objectVersion: row.objectVersion, sha256: row.sha256, scanPolicyVersion: result.policyVersion },
     });
     const assetId = Number(created.insertId);
-    if (row.workId) await tx.insert(workAssetLinks).values({ workItemId: row.workId, assetId, role: "evidence" });
+    if (row.workId) await tx.insert(workAssetLinks).values({ workItemId: row.workId, assetId, role: "supporting_material" });
     await tx.insert(uploadEvents).values({ intentId: row.id, eventType: "asset.ready", payload: { assetId, actorUserId: lease.userId, scopeKey: row.scopeKey } });
     await tx.insert(auditLogs).values({ actorUserId: lease.userId, action: "evidence.asset_ready", resourceType: "asset", resourceId: String(assetId),
       metadata: { intentId: row.id, scopeKey: row.scopeKey, policyVersion: result.policyVersion, engineVersion: result.engineVersion, bytes: result.bytes, mimeType: result.mimeType } });
@@ -398,7 +416,10 @@ export async function getReadyUploadAssetForUser(userId: number, assetId: number
     const [membership] = await db.select({ id: memberships.id }).from(memberships)
       .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
       .where(and(eq(memberships.organizationId, row.asset.ownerOrganizationId), eq(memberships.userId, userId), eq(memberships.status, "active"), eq(organizations.status, "active"))).limit(1);
-    if (!membership) return undefined;
+    if (!membership) {
+      const shareGrant = await hasActiveShareGrantForAsset(db, userId, assetId, "personal_performance_reuse");
+      if (!shareGrant) return undefined;
+    }
   }
   return { id: row.asset.id, intentId: row.intent.id, key: row.intent.objectKey, version: row.intent.objectVersion,
     bytes: row.intent.expectedBytes, sha256: row.intent.sha256, mimeType: row.intent.detectedMimeType, fileName: row.intent.fileName };

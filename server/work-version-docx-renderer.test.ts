@@ -3,6 +3,7 @@ import JSZip from "jszip";
 import QRCode from "qrcode";
 import { renderReportWorkVersionDocx, ReportDocxValidationError } from "./work-version-docx-renderer";
 import { sanitizeInlinePng } from "./work-version-inline-image";
+import { validateDocxStructure } from "../scripts/output-acceptance-helpers";
 
 const snapshot = () => ({ kind: "report", academicContext: { yearLabel: "١٤٤٨ هـ", termLabel: "الفصل الدراسي الأول" }, capturedAt: "2026-10-28T05:00:00Z", work: { title: "تقرير تنمية مهارات القراءة" }, reportDraft: {
   fontFamily: "Arial", fields: { summary: "النص العربي ثابت وقابل للتحرير في Word.", objectives: "هدف أول\nهدف ثان" }, evidenceAssetIds: [1],
@@ -23,7 +24,8 @@ describe("editable immutable WorkVersion DOCX", () => {
     expect(document).toContain("<w:rtl/>");
     expect(document).toContain("<w:bidiVisual/>");
     expect(document).toContain("<w:tblHeader/>");
-    expect(document).toContain("<w:pageBreakBefore/>");
+    expect(document).toContain("<w:cantSplit/>");
+    expect(document).not.toContain("<w:pageBreakBefore/>");
     expect(document).toContain("شاهد مختار");
     expect(document).not.toContain("شاهد غير مختار");
     expect(document).not.toContain("private/secret-object");
@@ -177,5 +179,64 @@ describe("editable immutable WorkVersion DOCX", () => {
     const valid = await QRCode.toBuffer("CRC", { type: "png", width: 128 });
     valid[valid.length - 1] ^= 1;
     expect(() => sanitizeInlinePng(valid.toString("base64"))).toThrow(/checksum/);
+  });
+
+  it("validates per-row cantSplit across all native table rows and accepts Word 16 styles bidi defaults", async () => {
+    const base = snapshot();
+    const multiAssetSnapshot = {
+      ...base,
+      reportDraft: {
+        ...base.reportDraft,
+        evidenceAssetIds: [1, 2],
+        reportIdentity: { version: "1" as const, reportPreparer: "سارة" },
+      },
+      assets: [
+        { id: 1, title: "شاهد أول", caption: "وصف 1" },
+        { id: 2, title: "شاهد ثان", caption: "وصف 2" },
+      ],
+    };
+    const docx = await renderReportWorkVersionDocx(multiAssetSnapshot, 1);
+    const baseline = await validateDocxStructure(docx, { expectTableHeader: true, expectCantSplit: true });
+    expect(baseline.valid).toBe(true);
+    expect(baseline.rowsWithoutCantSplit).toBe(0);
+    expect(baseline.tableRowCount).toBe(4); // 1 header + 2 evidence + 1 signers row
+
+    // Mutate DOCX: strip <w:cantSplit/> from the evidence rows while keeping header & signers <w:cantSplit/>
+    const zip = await JSZip.loadAsync(docx);
+    const origDocXml = await zip.file("word/document.xml")!.async("string");
+    let removed = 0;
+    const strippedDocXml = origDocXml.replace(/<w:cantSplit\s*\/>/g, match => {
+      removed += 1;
+      return removed === 2 || removed === 3 ? "" : match;
+    });
+    expect(removed).toBe(4);
+    zip.file("word/document.xml", strippedDocXml);
+    const mutatedDocx = await zip.generateAsync({ type: "nodebuffer" });
+    const strippedResult = await validateDocxStructure(mutatedDocx, { expectTableHeader: true, expectCantSplit: true });
+    expect(strippedResult.valid).toBe(false);
+    expect(strippedResult.cantSplitRows).toBe(2);
+    expect(strippedResult.rowsWithoutCantSplit).toBe(2);
+    expect(strippedResult.errors.some(e => e.includes("2 row(s) missing <w:cantSplit/>"))).toBe(true);
+
+    // Mutate DOCX: move bidi defaults into word/styles.xml using Word 16 explicit values
+    const noInlineBidiDoc = origDocXml.replace(/<w:bidi(?:\s*\/>|\s+w:val="(?:1|true)")/g, "");
+    const origStylesXml = await zip.file("word/styles.xml")!.async("string");
+    for (const styleTag of ['<w:bidi w:val="1"/>', '<w:bidi w:val="true"/>', '<w:rtl w:val="1"/>', '<w:rtl w:val="true"/>']) {
+      const styleZip = await JSZip.loadAsync(docx);
+      styleZip.file("word/document.xml", noInlineBidiDoc);
+      styleZip.file("word/styles.xml", origStylesXml.replace("</w:styles>", `<w:docDefaults><w:pPrDefault><w:pPr>${styleTag}</w:pPr></w:pPrDefault></w:docDefaults></w:styles>`));
+      const styleBuf = await styleZip.generateAsync({ type: "nodebuffer" });
+      const styleCheck = await validateDocxStructure(styleBuf, { expectTableHeader: true, expectCantSplit: true });
+      expect(styleCheck.stylesHasBidiDefaults, `Expected ${styleTag} to satisfy stylesHasBidiDefaults`).toBe(true);
+      expect(styleCheck.valid).toBe(true);
+    }
+
+    // Disabled bidi (<w:bidi w:val="0"/>) must NOT be accepted
+    const disabledZip = await JSZip.loadAsync(docx);
+    disabledZip.file("word/document.xml", noInlineBidiDoc);
+    disabledZip.file("word/styles.xml", origStylesXml.replace(/<w:bidi[^/]*\/>/g, "").replace(/<w:rtl[^/]*\/>/g, "").replace("</w:styles>", '<w:docDefaults><w:pPrDefault><w:pPr><w:bidi w:val="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>'));
+    const disabledCheck = await validateDocxStructure(await disabledZip.generateAsync({ type: "nodebuffer" }));
+    expect(disabledCheck.stylesHasBidiDefaults).toBe(false);
+    expect(disabledCheck.valid).toBe(false);
   });
 });

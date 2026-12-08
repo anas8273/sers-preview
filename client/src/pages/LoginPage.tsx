@@ -41,12 +41,12 @@ export default function LoginPage() {
   // Redirect if already authenticated
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-teal-50 via-white to-cyan-50 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950">
+      <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-teal-50 via-white to-cyan-50 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950">
         <div className="text-center">
           <div className="w-10 h-10 border-4 border-teal-200 dark:border-teal-800 border-t-teal-600 rounded-full animate-spin mx-auto mb-3" />
           <p className="text-sm text-gray-500 dark:text-gray-400 animate-pulse" style={{ fontFamily: "'Tajawal', sans-serif" }}>جاري التحقق...</p>
         </div>
-      </div>
+      </main>
     );
   }
   if (isAuthenticated) { navigate('/'); return null; }
@@ -192,7 +192,7 @@ export default function LoginPage() {
       </div>
 
       {/* ═══ Right Form Panel ═══ */}
-      <div className="flex-1 flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-gray-50 to-white dark:from-gray-950 dark:to-gray-900 overflow-y-auto">
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-gray-50 to-white dark:from-gray-950 dark:to-gray-900 overflow-y-auto">
         <div className="w-full max-w-[420px] my-4" style={{ animation: 'fadeInUp 0.5s ease-out' }}>
           {/* Mobile Logo */}
           <div className="lg:hidden text-center mb-6">
@@ -410,7 +410,7 @@ export default function LoginPage() {
             <ShieldCheck className="w-3 h-3" /><span>اتصال آمن ومشفّر — بياناتك محمية</span>
           </div>
         </div>
-      </div>
+      </main>
 
       <style>{`
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, isNull, ne, notLike, sql } from "drizzle-orm";
 import {
   academicTerms,
@@ -16,8 +17,22 @@ import {
   workVersions,
   type AcademicContext,
 } from "../drizzle/domain-core";
+import { organizationInvitationTokens } from "../drizzle/school-modules";
 import { auditLogs, users } from "../drizzle/schema";
+import {
+  hasForbiddenMinistryClaim,
+  normalizeReportIdentity,
+  REPORT_IDENTITY_TEXT_LIMIT,
+  REPORT_IDENTITY_VERSION,
+  type ReportIdentity,
+} from "../shared/report-appearance";
+import {
+  sanitizeModuleReportIdentity,
+  stripForbiddenMinistryClaims,
+} from "../shared/school-modules-contracts";
+import { assertWithinScopeBoundary, isForbiddenInviteRole } from "../shared/scope-boundaries";
 import { getDb } from "./db";
+import { sanitizeReportSchoolLogo } from "./work-version-report-assets";
 
 type Database = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -43,10 +58,178 @@ export async function getAccountOverviewForUser(userId: number) {
   actor(userId); const db = await database();
   const [user] = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
   if (!user) throw new AccountAccessError();
-  const schools = await db.select({ id: organizations.id, name: organizations.name, role: memberships.role, status: memberships.status, membershipId: memberships.id }).from(memberships)
+  const rows = await db.select({
+    id: organizations.id,
+    name: organizations.name,
+    settings: organizations.settings,
+    role: memberships.role,
+    status: memberships.status,
+    membershipId: memberships.id,
+  }).from(memberships)
     .innerJoin(organizations, eq(memberships.organizationId, organizations.id))
     .where(and(eq(memberships.userId, userId), inArray(memberships.status, ["active", "invited"]), eq(organizations.status, "active"))).orderBy(organizations.name);
+  const schools = rows.map(row => {
+    if (row.status !== "active") {
+      return {
+        id: row.id,
+        name: row.name,
+        role: row.role,
+        status: row.status,
+        membershipId: row.membershipId,
+        reportIdentity: null as ReportIdentity | null,
+        educationOffice: null as string | null,
+      };
+    }
+    const settings =
+      row.settings && typeof row.settings === "object" && !Array.isArray(row.settings)
+        ? (row.settings as Record<string, unknown>)
+        : null;
+    const rawIdentity = settings?.reportIdentity;
+    const reportIdentity =
+      rawIdentity && typeof rawIdentity === "object" && !Array.isArray(rawIdentity)
+        ? (sanitizeModuleReportIdentity(rawIdentity, row.name).reportIdentity ?? null)
+        : null;
+    const rawOffice =
+      typeof settings?.educationOffice === "string"
+        ? stripForbiddenMinistryClaims(settings.educationOffice).trim().slice(0, REPORT_IDENTITY_TEXT_LIMIT)
+        : "";
+    return {
+      id: row.id,
+      name: row.name,
+      role: row.role,
+      status: row.status,
+      membershipId: row.membershipId,
+      reportIdentity,
+      educationOffice: rawOffice || null,
+    };
+  });
   return { user, schools };
+}
+
+export type SaveReportIdentityInput = {
+  organizationId?: number;
+  version?: "1";
+  schoolName?: string;
+  reportPreparer?: string;
+  schoolPrincipal?: string;
+  educationOffice?: string;
+  ministryLogo?: boolean;
+  schoolLogoPng?: string;
+};
+
+export async function saveReportIdentityForUser(userId: number, input: SaveReportIdentityInput) {
+  actor(userId);
+  if (input.organizationId !== undefined) actor(input.organizationId);
+
+  const cleanText = (value: unknown, fieldLabel: string): string | undefined => {
+    if (value === undefined || value === null || value === "") return undefined;
+    if (typeof value !== "string") throw new AccountValidationError(`الحقل ${fieldLabel} يجب أن يكون نصًا`);
+    const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, REPORT_IDENTITY_TEXT_LIMIT);
+    if (!cleaned) return undefined;
+    if (hasForbiddenMinistryClaim(cleaned)) {
+      throw new AccountValidationError(`لا يجوز إدراج ادعاء «معتمد من الوزارة» أو «معتمد من وزارة التعليم» في ${fieldLabel}`);
+    }
+    return cleaned;
+  };
+
+  const schoolName = cleanText(input.schoolName, "اسم المدرسة");
+  const reportPreparer = cleanText(input.reportPreparer, "معد التقرير");
+  const schoolPrincipal = cleanText(input.schoolPrincipal, "مدير المدرسة");
+  const educationOffice = cleanText(input.educationOffice, "مكتب التعليم");
+
+  let sanitizedLogo: string | undefined;
+  if (input.schoolLogoPng !== undefined && input.schoolLogoPng !== null && input.schoolLogoPng !== "") {
+    if (typeof input.schoolLogoPng !== "string") {
+      throw new AccountValidationError("شعار المدرسة غير صالح");
+    }
+    try {
+      sanitizedLogo = sanitizeReportSchoolLogo(input.schoolLogoPng).bytes.toString("base64");
+    } catch {
+      throw new AccountValidationError("تعذّر حفظ شعار المدرسة. اختر صورة PNG صالحة ضمن الحجم المسموح.");
+    }
+  }
+
+  let normalizedIdentity: ReportIdentity | undefined;
+  try {
+    normalizedIdentity = normalizeReportIdentity({
+      version: REPORT_IDENTITY_VERSION,
+      ...(schoolName ? { schoolName } : {}),
+      ...(reportPreparer ? { reportPreparer } : {}),
+      ...(schoolPrincipal ? { schoolPrincipal } : {}),
+      ...(input.ministryLogo ? { ministryLogo: true } : {}),
+      ...(sanitizedLogo ? { schoolLogoPng: sanitizedLogo } : {}),
+    });
+  } catch (error) {
+    throw new AccountValidationError(error instanceof Error ? error.message : "بيانات هوية التقرير غير صالحة");
+  }
+
+  if (input.organizationId === undefined) {
+    return {
+      organizationId: null,
+      schoolName: normalizedIdentity?.schoolName ?? "",
+      reportPreparer: normalizedIdentity?.reportPreparer ?? "",
+      schoolPrincipal: normalizedIdentity?.schoolPrincipal ?? "",
+      educationOffice: educationOffice ?? "",
+      ministryLogo: Boolean(normalizedIdentity?.ministryLogo),
+      reportIdentity: normalizedIdentity ?? null,
+    };
+  }
+
+  const db = await database();
+  return db.transaction(async tx => {
+    const member = await schoolMembership(tx, userId, input.organizationId!);
+    if (!["owner", "admin"].includes(member.role)) {
+      throw new AccountAccessError();
+    }
+    const [org] = await tx
+      .select({ id: organizations.id, name: organizations.name, settings: organizations.settings })
+      .from(organizations)
+      .where(eq(organizations.id, input.organizationId!))
+      .limit(1)
+      .for("update");
+    if (!org) throw new AccountAccessError();
+
+    const prevSettings =
+      org.settings && typeof org.settings === "object" && !Array.isArray(org.settings)
+        ? (org.settings as Record<string, unknown>)
+        : {};
+    const nextSettings: Record<string, unknown> = {
+      ...prevSettings,
+      reportIdentity: normalizedIdentity ?? null,
+      educationOffice: educationOffice ?? null,
+    };
+
+    await tx
+      .update(organizations)
+      .set({ settings: nextSettings })
+      .where(eq(organizations.id, org.id));
+
+    await tx.insert(auditLogs).values({
+      actorUserId: userId,
+      action: "organization.report_identity_updated",
+      resourceType: "organization",
+      resourceId: String(org.id),
+      metadata: {
+        organizationId: org.id,
+        hasSchoolName: Boolean(normalizedIdentity?.schoolName),
+        hasPrincipal: Boolean(normalizedIdentity?.schoolPrincipal),
+        hasPreparer: Boolean(normalizedIdentity?.reportPreparer),
+        hasEducationOffice: Boolean(educationOffice),
+        hasMinistryLogo: Boolean(normalizedIdentity?.ministryLogo),
+        hasSchoolLogo: Boolean(normalizedIdentity?.schoolLogoPng),
+      },
+    });
+
+    return {
+      organizationId: org.id,
+      schoolName: normalizedIdentity?.schoolName ?? org.name,
+      reportPreparer: normalizedIdentity?.reportPreparer ?? "",
+      schoolPrincipal: normalizedIdentity?.schoolPrincipal ?? "",
+      educationOffice: educationOffice ?? "",
+      ministryLogo: Boolean(normalizedIdentity?.ministryLogo),
+      reportIdentity: normalizedIdentity ?? null,
+    };
+  });
 }
 
 export async function createSchoolForUser(userId: number, name: string) {
@@ -71,26 +254,50 @@ export async function listSchoolMembersForUser(userId: number, organizationId: n
   });
 }
 
-export async function inviteSchoolMemberForUser(userId: number, input: { organizationId: number; targetUserId: number; role: SchoolRole }) {
-  actor(userId); actor(input.organizationId); actor(input.targetUserId);
+export async function inviteSchoolMemberForUser(userId: number, input: { organizationId: number; targetUserId?: number; email?: string; role: SchoolRole | string }) {
+  actor(userId); actor(input.organizationId);
+  if (isForbiddenInviteRole(String(input.role))) {
+    assertWithinScopeBoundary("ADJ-03", true, "لا يدعم النظام حسابات الطلاب أو أولياء الأمور أو دعوتهم");
+  }
   if (!["owner", "admin", "reviewer", "member"].includes(input.role)) throw new AccountValidationError("الدور غير صالح");
+  if (input.targetUserId !== undefined) actor(input.targetUserId);
+  else if (!input.email) throw new AccountValidationError("حدد معرّف الحساب أو البريد الإلكتروني للعضو المدعو");
+  const typedRole = input.role as SchoolRole;
   const db = await database();
   return db.transaction(async tx => {
     const requester = await schoolMembership(tx, userId, input.organizationId);
-    if (!["owner", "admin"].includes(requester.role) || (requester.role === "admin" && ["owner", "admin"].includes(input.role))) throw new AccountAccessError();
-    const [target] = await tx.select({ id: users.id }).from(users).where(eq(users.id, input.targetUserId)).limit(1);
+    if (!["owner", "admin"].includes(requester.role) || (requester.role === "admin" && ["owner", "admin"].includes(typedRole))) throw new AccountAccessError();
+    const [target] = input.targetUserId !== undefined
+      ? await tx.select({ id: users.id }).from(users).where(eq(users.id, input.targetUserId)).limit(1)
+      : await tx.select({ id: users.id }).from(users).where(eq(users.email, input.email!.trim())).limit(1);
     if (!target) throw new AccountAccessError();
-    const [existing] = await tx.select().from(memberships).where(and(eq(memberships.organizationId, input.organizationId), eq(memberships.userId, input.targetUserId))).limit(1).for("update");
+    const targetUserId = target.id;
+    const [existing] = await tx.select().from(memberships).where(and(eq(memberships.organizationId, input.organizationId), eq(memberships.userId, targetUserId))).limit(1).for("update");
+    const issueToken = async (membershipId: number) => {
+      const invitationToken = `invite-${randomBytes(16).toString("hex")}`;
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      await tx.insert(organizationInvitationTokens).values({
+        organizationId: input.organizationId,
+        membershipId,
+        targetUserId,
+        token: invitationToken,
+        expiresAt,
+      });
+      return { invitationToken, expiresAt: expiresAt.toISOString() };
+    };
     if (existing) {
       if (!existing.invitationAccepted && ["suspended", "left"].includes(existing.status)) {
         if (requester.role !== "owner" && ["owner", "admin"].includes(existing.role)) throw new AccountAccessError();
-        await tx.update(memberships).set({ role: input.role, status: "invited", leftAt: null }).where(eq(memberships.id, existing.id));
-        return { id: existing.id, status: "invited" as const };
+        await tx.update(memberships).set({ role: typedRole, status: "invited", leftAt: null }).where(eq(memberships.id, existing.id));
+        const issued = await issueToken(existing.id);
+        return { id: existing.id, status: "invited" as const, ...issued };
       }
       throw new AccountConflictError("هذا الحساب لديه عضوية أو دعوة مسجلة؛ استخدم إدارة العضوية");
     }
-    const [inserted] = await tx.insert(memberships).values({ organizationId: input.organizationId, userId: input.targetUserId, role: input.role, status: "invited", invitationAccepted: false });
-    return { id: Number(inserted.insertId), status: "invited" as const };
+    const [inserted] = await tx.insert(memberships).values({ organizationId: input.organizationId, userId: targetUserId, role: typedRole, status: "invited", invitationAccepted: false });
+    const membershipId = Number(inserted.insertId);
+    const issued = await issueToken(membershipId);
+    return { id: membershipId, status: "invited" as const, ...issued };
   });
 }
 
@@ -101,8 +308,66 @@ export async function acceptSchoolInvitationForUser(userId: number, organization
     if (!school || school.status !== "active") throw new AccountAccessError();
     const [invitation] = await tx.select().from(memberships).where(and(eq(memberships.organizationId, organizationId), eq(memberships.userId, userId))).limit(1).for("update");
     if (!invitation || !["active", "invited"].includes(invitation.status)) throw new AccountAccessError();
-    if (invitation.status === "invited") await tx.update(memberships).set({ status: "active", invitationAccepted: true, joinedAt: sql`CURRENT_TIMESTAMP`, leftAt: null }).where(eq(memberships.id, invitation.id));
+    if (invitation.status === "invited") {
+      await tx.update(memberships).set({ status: "active", invitationAccepted: true, joinedAt: sql`CURRENT_TIMESTAMP`, leftAt: null }).where(eq(memberships.id, invitation.id));
+      await tx.update(organizationInvitationTokens).set({ consumedAt: sql`CURRENT_TIMESTAMP` }).where(and(eq(organizationInvitationTokens.membershipId, invitation.id), isNull(organizationInvitationTokens.consumedAt)));
+    }
     return { id: invitation.id, status: "active" as const };
+  });
+}
+
+export async function acceptInvitationTokenForUser(userId: number, input: { organizationId?: number; token: string }) {
+  actor(userId);
+  if (input.organizationId !== undefined) actor(input.organizationId);
+  const cleanToken = input.token.trim();
+  if (!cleanToken) {
+    throw new AccountValidationError("رمز الدعوة غير صالح أو منتهي الصلاحية");
+  }
+  const db = await database();
+  return db.transaction(async tx => {
+    const [tokenRow] = await tx
+      .select()
+      .from(organizationInvitationTokens)
+      .where(eq(organizationInvitationTokens.token, cleanToken))
+      .limit(1)
+      .for("update");
+    if (!tokenRow) throw new AccountValidationError("رمز الدعوة غير صالح أو منتهي الصلاحية");
+    if (tokenRow.targetUserId !== userId) throw new AccountAccessError();
+    if (input.organizationId !== undefined && tokenRow.organizationId !== input.organizationId) {
+      throw new AccountAccessError();
+    }
+    if (tokenRow.consumedAt) {
+      throw new AccountConflictError("تم قبول هذه الدعوة مسبقًا");
+    }
+    if (tokenRow.expiresAt.getTime() <= Date.now()) {
+      throw new AccountValidationError("انتهت صلاحية رمز الدعوة");
+    }
+
+    const [school] = await tx.select().from(organizations).where(eq(organizations.id, tokenRow.organizationId)).limit(1).for("update");
+    if (!school || school.status !== "active") throw new AccountAccessError();
+
+    const [invitation] = await tx
+      .select()
+      .from(memberships)
+      .where(and(eq(memberships.id, tokenRow.membershipId), eq(memberships.organizationId, tokenRow.organizationId), eq(memberships.userId, userId)))
+      .limit(1)
+      .for("update");
+    if (!invitation || !["active", "invited"].includes(invitation.status)) throw new AccountAccessError();
+    if (invitation.status === "active" && invitation.invitationAccepted) {
+      await tx.update(organizationInvitationTokens).set({ consumedAt: sql`CURRENT_TIMESTAMP` }).where(eq(organizationInvitationTokens.id, tokenRow.id));
+      throw new AccountConflictError("العضوية نشطة مسبقًا");
+    }
+
+    await tx
+      .update(memberships)
+      .set({ status: "active", invitationAccepted: true, joinedAt: sql`CURRENT_TIMESTAMP`, leftAt: null })
+      .where(eq(memberships.id, invitation.id));
+    await tx
+      .update(organizationInvitationTokens)
+      .set({ consumedAt: sql`CURRENT_TIMESTAMP` })
+      .where(eq(organizationInvitationTokens.id, tokenRow.id));
+
+    return { id: invitation.id, organizationId: tokenRow.organizationId, status: "active" as const };
   });
 }
 

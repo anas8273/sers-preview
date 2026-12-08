@@ -4,7 +4,17 @@ import ministryLogoUrl from "@shared/report-assets/ministry-logo.png";
 import { REPORT_MINISTRY_LOGO_ALT } from "@shared/report-appearance";
 import { projectReportDocument, REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
 
-type DemoTemplateKey = "program-report" | "initiative-report" | "visit-report";
+export type DemoTemplateKey = "program-report" | "initiative-report" | "visit-report";
+
+export type InstantReportLabDraft = {
+  title: string;
+  schoolName: string;
+  preparer: string;
+  summary: string;
+  objectives: string;
+  templateId: DemoTemplateKey;
+  showMinistryLogo: boolean;
+};
 
 const demoPresets: Record<DemoTemplateKey, {
   label: string;
@@ -35,7 +45,7 @@ const demoPresets: Record<DemoTemplateKey, {
 export default function InstantReportLab({
   onStartRealWork,
 }: {
-  onStartRealWork: (draft?: { title: string }) => void;
+  onStartRealWork: (draft?: InstantReportLabDraft) => void;
 }) {
   const [templateId, setTemplateId] = useState<DemoTemplateKey>("program-report");
   const [title, setTitle] = useState(demoPresets["program-report"].title);
@@ -96,14 +106,14 @@ export default function InstantReportLab({
             هذه معاينة فورية في ذاكرة المتصفح فقط (لا تُرسل أي حرف إلى الخادم ولا تحفظ شيئًا على جهازك). عدّل النصوص وشاهد النتيجة الحقيقية فورًا.
           </p>
         </div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="نماذج معاينة سريعة">
+        <div className="flex flex-wrap gap-1.5 sm:flex-nowrap sm:shrink-0" role="group" aria-label="نماذج معاينة سريعة">
           {(Object.keys(demoPresets) as DemoTemplateKey[]).map(key => (
             <button
               key={key}
               type="button"
               aria-pressed={templateId === key}
               onClick={() => selectPreset(key)}
-              className={`min-h-10 rounded-xl px-3 py-1.5 text-xs font-bold transition ${templateId === key ? "bg-teal-700 text-white shadow-sm" : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"}`}
+              className={`min-h-10 shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition ${templateId === key ? "bg-teal-700 text-white shadow-sm" : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"}`}
             >
               {demoPresets[key].label}
             </button>
@@ -114,14 +124,14 @@ export default function InstantReportLab({
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1.05fr]">
         <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-xs font-bold text-slate-700">
+            <label className="text-xs font-bold text-slate-700 sm:col-span-2">
               عنوان التقرير
               <input
                 type="text"
                 value={title}
                 maxLength={160}
                 onChange={event => setTitle(event.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-teal-500"
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
               />
             </label>
             <label className="text-xs font-bold text-slate-700">
@@ -131,7 +141,7 @@ export default function InstantReportLab({
                 value={schoolName}
                 maxLength={120}
                 onChange={event => setSchoolName(event.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-teal-500"
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
               />
             </label>
           </div>
@@ -144,7 +154,7 @@ export default function InstantReportLab({
                 value={preparer}
                 maxLength={120}
                 onChange={event => setPreparer(event.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-teal-500"
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
               />
             </label>
             <label className="mt-5 inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800">
@@ -165,7 +175,7 @@ export default function InstantReportLab({
               maxLength={1000}
               value={summary}
               onChange={event => setSummary(event.target.value)}
-              className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal leading-6 outline-none focus:border-teal-500"
+              className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal leading-6 outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
             />
           </label>
 
@@ -176,7 +186,7 @@ export default function InstantReportLab({
               maxLength={1000}
               value={objectives}
               onChange={event => setObjectives(event.target.value)}
-              className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal leading-6 outline-none focus:border-teal-500"
+              className="mt-1.5 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal leading-6 outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
             />
           </label>
 
@@ -186,7 +196,17 @@ export default function InstantReportLab({
             </span>
             <button
               type="button"
-              onClick={() => onStartRealWork({ title: title.trim() })}
+              onClick={() =>
+                onStartRealWork({
+                  title: title.trim(),
+                  schoolName: schoolName.trim(),
+                  preparer: preparer.trim(),
+                  summary: summary.trim(),
+                  objectives: objectives.trim(),
+                  templateId,
+                  showMinistryLogo,
+                })
+              }
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-teal-800"
             >
               ابدأ تقريرك الحقيقي وحفظ الشواهد

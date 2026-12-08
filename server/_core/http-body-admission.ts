@@ -5,6 +5,8 @@ export const GLOBAL_FORM_BODY_MAX_BYTES = 64_000;
 export const PDF_BODY_MAX_BYTES = 3_000_000;
 export const DOCX_BODY_MAX_BYTES = 16_000_000;
 export const AI_TRPC_BODY_MAX_BYTES = 9_000_000;
+export const PDF_IMPORT_TRPC_BODY_MAX_BYTES = 24_000_000;
+export const EXPORT_PPTX_TRPC_BODY_MAX_BYTES = 12_000_000;
 
 /** Express routes are case-insensitive and accept a trailing slash by default. */
 export function isRouteSpecificBodyPath(pathname: string): boolean {

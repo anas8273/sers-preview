@@ -3,11 +3,21 @@
  * الهوية البصرية: ترويسة رسمية + مربع عنوان + جداول بترويسة متدرجة + فوتر منحني
  * تنسيق مختلف: حقول ملونة حسب نوع الخطة + بطاقات طلاب + جدول تفصيلي
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Download, Printer, Plus, Trash2, Eye } from "lucide-react";
 import { useLocation } from "wouter";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { OfficialHeader } from "@/components/OfficialHeader";
+import { ToolPersistenceBanner } from "@/components/ToolPersistenceBanner";
+import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
+import { clearToolDraft, loadToolDraft, mergeUpdatedReportIdentity, saveToolDraftDurably, saveToolDraftSync, toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
+import { trpc } from "@/lib/trpc";
+import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
+import { toast } from "sonner";
+
+const TREATMENT_PLAN_DRAFT_KEY = "sers:tool-draft:treatment-plans:v1";
 
 const PLAN_TYPES = [
   { id: "remedial_individual", title: "خطة علاجية فردية", color: "#DC2626", icon: "🔴" },
@@ -41,6 +51,15 @@ export default function TreatmentPlan() {
   const [selectedType, setSelectedType] = useState(PLAN_TYPES[0]);
   const [showPreview, setShowPreview] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [cloudWorkId, setCloudWorkId] = useState<number | null>(null);
+  const [cloudRevision, setCloudRevision] = useState<number | null>(null);
+  const [cloudConflictMessage, setCloudConflictMessage] = useState<string | null>(null);
+  const [copiedLocalConflict, setCopiedLocalConflict] = useState(false);
+  const [copyLocalConflictError, setCopyLocalConflictError] = useState(false);
+  const [isReloadingConflict, setIsReloadingConflict] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [isSavingCloud, setIsSavingCloud] = useState(false);
+  const hydratedRef = useRef(false);
 
   const [info, setInfo] = useState({
     subject: "",
@@ -59,6 +78,286 @@ export default function TreatmentPlan() {
   const [students, setStudents] = useState<PlanStudent[]>([
     { id: "1", name: "", weakness: "", activities: "", evaluation: "", notes: "" },
   ]);
+
+  const utils = trpc.useUtils();
+  const { isAuthenticated } = useAuth();
+  const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { enabled: isAuthenticated, retry: false });
+  const didAutoFillRef = useRef(false);
+  const activeOrgId = orgsQuery.data?.[0]?.id;
+  const createWorkMutation = trpc.domain.work.create.useMutation();
+  const saveReportDraftMutation = trpc.domain.reportDraft.save.useMutation();
+  const createDiagPlanMutation = trpc.domain.schoolModules.diagPlan.create.useMutation();
+  const [diagPlanScaleMax, setDiagPlanScaleMax] = useState(20);
+  const [diagPlanScoresInput, setDiagPlanScoresInput] = useState("S1:6, S2:8, S3:20");
+  const [diagPlanResult, setDiagPlanResult] = useState<any>(null);
+
+  const handleGenerateServerDiagPlan = async () => {
+    if (!activeOrgId) {
+      toast.error("تحتاج إلى عضوية مدرسة لإنشاء خطة تشخيصية خادمية");
+      return;
+    }
+    const parsedStudents = diagPlanScoresInput
+      .split(/[،,\n]/)
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(entry => {
+        const [studentCode, rawScore] = entry.split(":");
+        return {
+          studentCode: (studentCode || "S1").trim(),
+          score: Number((rawScore || "0").trim()),
+        };
+      });
+    try {
+      const res = await createDiagPlanMutation.mutateAsync({
+        organizationId: activeOrgId,
+        title: `${selectedType.title}${info.subject ? ` — ${info.subject}` : ""}`,
+        scaleMax: diagPlanScaleMax,
+        students: parsedStudents,
+        plannedSessions: 2,
+      });
+      setDiagPlanResult(res);
+      toast.success(`تم حفظ خطة DIAG-PLAN (#${res.id})`);
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر إنشاء الخطة التشخيصية");
+    }
+  };
+
+  const currentDraftPayload = useMemo(() => ({
+    selectedTypeId: selectedType.id,
+    info,
+    students,
+    cloudWorkId,
+    cloudRevision,
+  }), [selectedType.id, info, students, cloudWorkId, cloudRevision]);
+
+  useEffect(() => {
+    const stored = loadToolDraft<typeof currentDraftPayload>(TREATMENT_PLAN_DRAFT_KEY);
+    if (stored?.draft) {
+      const planType = PLAN_TYPES.find(item => item.id === stored.draft.selectedTypeId);
+      if (planType) setSelectedType(planType);
+      if (stored.draft.info) setInfo(prev => ({ ...prev, ...stored.draft.info }));
+      if (Array.isArray(stored.draft.students) && stored.draft.students.length > 0) {
+        setStudents(stored.draft.students);
+      }
+      if (typeof stored.draft.cloudWorkId === "number") {
+        setCloudWorkId(stored.draft.cloudWorkId);
+      }
+      if (typeof stored.draft.cloudRevision === "number") {
+        setCloudRevision(stored.draft.cloudRevision);
+      }
+      setLastSavedAt(stored.updatedAt);
+    }
+    hydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current || didAutoFillRef.current) return;
+    if (isAuthenticated && orgsQuery.isLoading) return;
+    didAutoFillRef.current = true;
+    const primaryOrg = Array.isArray(orgsQuery.data) ? orgsQuery.data[0] : undefined;
+    const patch = resolveAutoFillIdentity({
+      org: primaryOrg ?? null,
+      current: {
+        schoolName: info.school,
+        reportPreparer: info.teacher,
+      },
+    });
+    if (!patch.schoolName && !patch.reportPreparer) return;
+    setInfo(prev => ({
+      ...prev,
+      ...(prev.school.trim() ? {} : patch.schoolName ? { school: patch.schoolName } : {}),
+      ...(prev.teacher.trim() ? {} : patch.reportPreparer ? { teacher: patch.reportPreparer } : {}),
+    }));
+  }, [isAuthenticated, orgsQuery.data, orgsQuery.isLoading, info.school, info.teacher]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const saved = saveToolDraftSync(TREATMENT_PLAN_DRAFT_KEY, currentDraftPayload);
+    if (saved) setLastSavedAt(saved.updatedAt);
+  }, [currentDraftPayload]);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (!hydratedRef.current) return;
+      void saveToolDraftDurably(TREATMENT_PLAN_DRAFT_KEY, currentDraftPayload);
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [currentDraftPayload]);
+
+  const handleSaveLocal = async () => {
+    const saved = await saveToolDraftDurably(TREATMENT_PLAN_DRAFT_KEY, currentDraftPayload);
+    if (saved) {
+      setLastSavedAt(saved.updatedAt);
+      toast.success("تم حفظ مسودة الخطة محليًا (مشفر)");
+    } else {
+      toast.error("تعذر الحفظ المحلي الآن");
+    }
+  };
+
+  const handleSaveCloud = async () => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      const saved = await saveToolDraftDurably(TREATMENT_PLAN_DRAFT_KEY, currentDraftPayload);
+      if (saved) setLastSavedAt(saved.updatedAt);
+      toast.info("غير متصل — تم حفظ المسودة محليًا بانتظار المزامنة السحابية");
+      return;
+    }
+    setIsSavingCloud(true);
+    setCloudConflictMessage(null);
+    try {
+      const customTemplate = REPORT_TEMPLATE_DEFINITIONS.custom;
+      const workTitle = `${selectedType.title}${info.subject.trim() ? ` — ${info.subject.trim()}` : ""}`.slice(0, 255);
+      let targetWorkId = cloudWorkId;
+      if (!targetWorkId) {
+        const created = await createWorkMutation.mutateAsync({
+          title: workTitle,
+          type: "report",
+          ownerType: "personal",
+        });
+        targetWorkId = created?.id ?? null;
+      }
+      if (!targetWorkId) {
+        toast.error("تعذر إنشاء سجل الخطة في أعمالي");
+        return;
+      }
+      const studentCount = students.filter(s => s.name.trim()).length;
+      const summaryLines = [
+        `نوع الخطة: ${selectedType.title}`,
+        info.subject ? `المادة: ${info.subject}` : "",
+        info.grade ? `الصف: ${info.grade}` : "",
+        info.skill ? `المهارة المستهدفة: ${info.skill}` : "",
+        info.duration ? `المدة: ${info.duration}` : "",
+        info.tools ? `الوسائل والأدوات: ${info.tools}` : "",
+        `عدد الطلاب المشمولين: ${studentCount} (تبقى الأسماء الفردية محفوظة محليًا لحماية الخصوصية)`,
+      ].filter(Boolean).join("\n");
+      const existingDraft = cloudWorkId
+        ? await utils.domain.reportDraft.get.fetch({ workItemId: targetWorkId }).catch(() => null)
+        : null;
+      const activeTemplateId = existingDraft?.draft.templateId ?? "custom";
+      const activeTemplateVersionId = existingDraft?.draft.templateVersionId ?? `${customTemplate.id}@${customTemplate.version}`;
+      const activeFieldDefs = toMutableFieldDefinitions(
+        existingDraft?.draft.fieldDefinitions?.length
+          ? existingDraft.draft.fieldDefinitions
+          : customTemplate.fields,
+      );
+      const savePayload = {
+        workItemId: targetWorkId,
+        expectedRevision: existingDraft?.draft.revision ?? 0,
+        schemaVersion: 2 as const,
+        templateId: activeTemplateId,
+        templateVersionId: activeTemplateVersionId,
+        themeId: existingDraft?.draft.themeId ?? "formal",
+        fontFamily: existingDraft?.draft.fontFamily ?? "Cairo",
+        fieldDefinitions: activeFieldDefs,
+        fields: {
+          ...(existingDraft?.draft.fields ?? {}),
+          summary: summaryLines,
+          ...(info.objective.trim() ? { objectives: info.objective.trim() } : {}),
+        },
+        reportIdentity: mergeUpdatedReportIdentity(existingDraft?.draft.reportIdentity, {
+          schoolName: info.school,
+          reportPreparer: info.teacher,
+        }),
+        evidenceAssetIds: existingDraft?.draft.evidenceAssetIds ?? [],
+      };
+      if (cloudRevision !== null) {
+        savePayload.expectedRevision = cloudRevision;
+      }
+      const savedCloud = await saveReportDraftMutation.mutateAsync(savePayload);
+      const nextRevision = typeof savedCloud?.revision === "number" ? savedCloud.revision : savePayload.expectedRevision + 1;
+      setCloudWorkId(targetWorkId);
+      setCloudRevision(nextRevision);
+      setCloudConflictMessage(null);
+      const saved = await saveToolDraftDurably(TREATMENT_PLAN_DRAFT_KEY, {
+        ...currentDraftPayload,
+        cloudWorkId: targetWorkId,
+        cloudRevision: nextRevision,
+      });
+      if (saved) setLastSavedAt(saved.updatedAt);
+      toast.success(`تم حفظ ملخص الخطة في أعمالي (#${targetWorkId})`);
+    } catch (error) {
+      if (isTrpcConflictError(error)) {
+        setCloudConflictMessage(
+          extractConflictMessage(
+            error,
+            "تختلف مراجعة الخادم عن مسودتك المحلية في أعمالي السحابية. انسخ تعديلاتك المحلية أو حدّث مراجعة الخادم قبل إعادة الحفظ.",
+          ),
+        );
+        toast.error("تعارض في المراجعة (409) — تم الاحتفاظ بتعديلاتك المحلية");
+      } else {
+        toast.error("تعذر الحفظ في أعمالي السحابية");
+      }
+    } finally {
+      setIsSavingCloud(false);
+    }
+  };
+
+  const handleCopyLocalConflict = async () => {
+    setCopyLocalConflictError(false);
+    const payload = [
+      `نوع الخطة: ${selectedType.title}`,
+      info.subject ? `المادة: ${info.subject}` : "",
+      info.grade ? `الصف: ${info.grade}` : "",
+      info.skill ? `المهارة المستهدفة: ${info.skill}` : "",
+      info.objective ? `الهدف: ${info.objective}` : "",
+      info.school ? `المدرسة: ${info.school}` : "",
+      info.teacher ? `المعلم: ${info.teacher}` : "",
+    ].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(payload || JSON.stringify(currentDraftPayload, null, 2));
+      setCopiedLocalConflict(true);
+      window.setTimeout(() => setCopiedLocalConflict(false), 2500);
+    } catch {
+      setCopyLocalConflictError(true);
+    }
+  };
+
+  const handleReloadServerRevision = async () => {
+    if (!cloudWorkId) return;
+    setIsReloadingConflict(true);
+    try {
+      const fresh = await utils.domain.reportDraft.get.fetch({ workItemId: cloudWorkId });
+      const freshRev = fresh?.draft?.revision;
+      if (typeof freshRev === "number") {
+        setCloudRevision(freshRev);
+        const saved = await saveToolDraftDurably(TREATMENT_PLAN_DRAFT_KEY, {
+          ...currentDraftPayload,
+          cloudRevision: freshRev,
+        });
+        if (saved) setLastSavedAt(saved.updatedAt);
+      }
+      setCloudConflictMessage(null);
+      toast.success("تم تحديث مراجعة الخادم مع الاحتفاظ بتعديلاتك المحلية — يمكنك إعادة الحفظ الآن.");
+    } catch {
+      toast.error("تعذر تحديث المراجعة من الخادم");
+    } finally {
+      setIsReloadingConflict(false);
+    }
+  };
+
+  const handleResetDraft = () => {
+    clearToolDraft(TREATMENT_PLAN_DRAFT_KEY);
+    setSelectedType(PLAN_TYPES[0]);
+    setCloudWorkId(null);
+    setCloudRevision(null);
+    setCloudConflictMessage(null);
+    setLastSavedAt(null);
+    setInfo({
+      subject: "",
+      teacher: "",
+      grade: "",
+      school: "",
+      department: "",
+      year: "1446-1447",
+      semester: "الأول",
+      skill: "",
+      objective: "",
+      duration: "",
+      tools: "",
+    });
+    setStudents([{ id: "1", name: "", weakness: "", activities: "", evaluation: "", notes: "" }]);
+    toast.info("تم مسح مسودة الخطة");
+  };
 
   const addStudent = () => {
     setStudents((prev) => [...prev, { id: `${Date.now()}`, name: "", weakness: "", activities: "", evaluation: "", notes: "" }]);
@@ -94,7 +393,7 @@ export default function TreatmentPlan() {
   if (showPreview) {
     return (
       <div className="min-h-screen pb-20 lg:pb-0 bg-gray-100 p-4 md:p-6" dir="rtl">
-        <div className="max-w-4xl mx-auto">
+        <main className="max-w-4xl mx-auto">
           <div className="flex gap-3 mb-4 flex-wrap">
             <button type="button" onClick={() => setShowPreview(false)} className="flex items-center gap-2 bg-white text-gray-700 px-4 py-2 rounded-lg text-sm border border-gray-200 shadow-sm">
               <ArrowLeft className="w-4 h-4" />
@@ -325,14 +624,14 @@ export default function TreatmentPlan() {
               </div>
             </div>
           </div>
-        </div>
+        </main>
       </div>
     );
   }
 
   return (
     <div className="min-h-screen pb-20 lg:pb-0 bg-[#F8FAFC] p-4 md:p-6" dir="rtl">
-      <div className="max-w-5xl mx-auto">
+      <main className="max-w-5xl mx-auto">
         <button type="button" onClick={() => navigate("/")} className="flex items-center gap-2 text-gray-500 hover:text-gray-700 mb-6">
           <ArrowLeft className="w-4 h-4" />
           <span className="text-sm">العودة للرئيسية</span>
@@ -348,6 +647,84 @@ export default function TreatmentPlan() {
             معاينة وتصدير
           </button>
         </div>
+
+        <div className="mb-5">
+          <ToolPersistenceBanner
+            lastSavedAt={lastSavedAt}
+            cloudWorkId={cloudWorkId}
+            isSavingCloud={isSavingCloud}
+            onSaveLocal={() => void handleSaveLocal()}
+            onSaveCloud={() => void handleSaveCloud()}
+            onResetDraft={handleResetDraft}
+            cloudLabel="حفظ الملخص في أعمالي"
+            cloudConflict={cloudConflictMessage ? {
+              message: cloudConflictMessage,
+              copiedLocal: copiedLocalConflict,
+              copyError: copyLocalConflictError,
+              isReloading: isReloadingConflict,
+              onCopyLocal: () => void handleCopyLocalConflict(),
+              onReloadServerRevision: () => void handleReloadServerRevision(),
+            } : null}
+          />
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
+          <span>
+            تنبيه العزل: هذا المسار مخصص للخطط العلاجية والإثرائية التشخيصية (DIAG-PLAN)؛ ويُحفظ البرنامج التربوي الفردي للتربية الخاصة (SPED-IEP) وخطط التطوير الفردية للموظفين (DEV-IND) في مسارات وسجلات منفصلة تمامًا.
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate("/modules/specialist?tab=sped-iep")}
+            className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-950 hover:bg-amber-100"
+          >
+            فتح وحدة التربية الخاصة (SPED-IEP)
+          </button>
+        </div>
+
+        <section className="mb-6 rounded-xl border border-teal-200 bg-white p-4 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-black text-teal-900">توليد مسارات العلاج (&lt;50%) والإثراء (100%) عبر النواة</h2>
+              <p className="text-xs text-slate-600">تبقى الخطة مفتوحة حتى توثيق الجلسات والقياس البعدي (postMeasureRecorded).</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleGenerateServerDiagPlan()}
+              disabled={createDiagPlanMutation.isPending}
+              className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+            >
+              إنشاء خطة DIAG-PLAN خادمية
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-xs font-bold text-slate-700">
+              الدرجة العظمى
+              <input
+                type="number"
+                min={1}
+                value={diagPlanScaleMax}
+                onChange={e => setDiagPlanScaleMax(Number(e.target.value) || 20)}
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+              />
+            </label>
+            <label className="text-xs font-bold text-slate-700 sm:col-span-2">
+              درجات الطلاب (مثال: S1:6, S2:8, S3:20)
+              <input
+                value={diagPlanScoresInput}
+                onChange={e => setDiagPlanScoresInput(e.target.value)}
+                dir="ltr"
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+              />
+            </label>
+          </div>
+          {diagPlanResult && (
+            <div className="rounded-lg bg-slate-50 p-3 text-xs">
+              <p className="font-bold text-slate-800">
+                الحالة: {diagPlanResult.status} · علاجي: {diagPlanResult.remedialStudents.join("، ") || "لا يوجد"} · إثرائي: {diagPlanResult.enrichmentActivities.length}
+              </p>
+            </div>
+          )}
+        </section>
 
         <section className="mb-6 rounded-xl border border-teal-100 bg-gradient-to-l from-teal-50 to-white p-4 shadow-sm" aria-label="مؤشر جاهزية الخطة">
           <div className="flex items-center justify-between gap-3">
@@ -438,7 +815,7 @@ export default function TreatmentPlan() {
                     الطالب {index + 1}
                   </span>
                   {students.length > 1 && (
-                    <button type="button" onClick={() => removeStudent(student.id)} className="text-red-400 hover:text-red-600">
+                    <button type="button" aria-label="حذف الطالب" onClick={() => removeStudent(student.id)} className="text-red-400 hover:text-red-600">
                       <Trash2 className="w-4 h-4" />
                     </button>
                   )}
@@ -467,7 +844,7 @@ export default function TreatmentPlan() {
             ))}
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

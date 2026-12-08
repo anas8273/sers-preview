@@ -61,7 +61,7 @@ try {
     assert.ok(archive.file("word/fonts/report-regular.odttf"));
     assert.ok(archive.file("word/fonts/report-bold.odttf"));
     const html = renderReportWorkVersionHtml(snapshot, 7);
-    const pdf = await renderHtmlToPdf(html);
+    const pdf = await renderHtmlToPdf(html, { embedOnlyFonts: true });
     const pdfPath = resolve(directory, `${name}.pdf`);
     await writeFile(pdfPath, pdf);
     await writeFile(resolve(directory, `${name}.docx`), docx);
