@@ -79,10 +79,10 @@ function AuthenticatedWorkspace({ children, required }: { children: ReactNode; r
         <p className="text-sm leading-7 text-slate-600">
           سجّل الدخول للوصول إلى تقاريرك وشواهدك وأدواتك المحفوظة بأمان.
         </p>
-        <div className="mt-2 flex w-full flex-col gap-2.5 sm:flex-row sm:justify-center">
+        <div className="mt-2 flex w-full flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:justify-center">
           <a
             href="/login"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-teal-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800"
           >
             تسجيل الدخول
           </a>
@@ -93,8 +93,14 @@ function AuthenticatedWorkspace({ children, required }: { children: ReactNode; r
             إنشاء حساب مجاني
           </a>
           <a
+            href={getLoginUrl()}
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+          >
+            الدخول الموحّد (OAuth)
+          </a>
+          <a
             href="/"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-5 py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
           >
             العودة للرئيسية
           </a>
