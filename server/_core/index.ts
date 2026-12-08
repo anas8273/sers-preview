@@ -264,6 +264,8 @@ export async function startServer() {
   const trpcBodyParser = boundedJsonBodyParser(GLOBAL_JSON_BODY_MAX_BYTES);
   app.use("/api/trpc/genAI.extractGradesFromImage", aiTrpcBodyParser);
   app.use("/api/trpc/studio.generateLessonPlan", aiTrpcBodyParser);
+  app.use("/api/trpc/studio.generateWorksheet", aiTrpcBodyParser);
+  app.use("/api/trpc/studio.generateSlides", aiTrpcBodyParser);
   app.use("/api/trpc/studio.generateNafsDrill", aiTrpcBodyParser);
   app.use("/api/trpc/studio.voiceToEvidence", aiTrpcBodyParser);
   app.use("/api/trpc/etecPlan.extractFromReport", aiTrpcBodyParser);

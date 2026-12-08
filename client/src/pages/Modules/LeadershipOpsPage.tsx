@@ -18,12 +18,12 @@ import { ConflictRecoveryAlert } from "@/components/ConflictRecoveryAlert";
 import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
 import { trpc } from "@/lib/trpc";
 
-type TabId = "hub" | "operate" | "minutes" | "calendar" | "wait-duty";
+type TabId = "hub" | "operate" | "minutes" | "calendar" | "wait-duty" | "supervision";
 
 function readInitialTab(): TabId {
   if (typeof window === "undefined") return "hub";
   const tab = new URLSearchParams(window.location.search).get("tab");
-  if (tab === "operate" || tab === "minutes" || tab === "calendar" || tab === "wait-duty") {
+  if (tab === "operate" || tab === "minutes" || tab === "calendar" || tab === "wait-duty" || tab === "supervision") {
     return tab;
   }
   return "hub";
@@ -55,8 +55,9 @@ function openLeadershipA4Export(opts: {
   notes?: string[];
 }) {
   if (typeof window === "undefined") return;
-  const printWin = window.open("", "_blank", "noopener,noreferrer");
+  const printWin = window.open("", "_blank");
   if (!printWin) return;
+  printWin.opener = null;
   const nowStr = new Date().toLocaleString("ar-SA");
   const rowsHtml = opts.fields
     .map(f => `<tr><th>${escapeHtml(f.label)}</th><td>${escapeHtml(f.value || "—")}</td></tr>`)
@@ -162,6 +163,29 @@ export default function LeadershipOpsPage() {
   const [waitManualMode, setWaitManualMode] = useState(false);
   const [waitExecTitle, setWaitExecTitle] = useState("نشاط قرائي موجّه");
   const [waitMessage, setWaitMessage] = useState<string | null>(null);
+
+  // P1-5: المناوبة والإشراف اليومي + بطاقة التأخر/الاستئذان + منشئ رسائل أولياء الأمور (ADJ-03/ADJ-04)
+  const [rosterEntries, setRosterEntries] = useState<
+    Array<{ id: string; day: string; shift: string; zone: string; supervisor: string; notes: string }>
+  >([
+    { id: "DUTY-1", day: "الأحد", shift: "الاصطفاف والفسحة", zone: "الساحة الرئيسية والبوابة الشرقية", supervisor: "أ. عبدالله الشهري", notes: "متابعة الانضباط الصباحي" },
+    { id: "DUTY-2", day: "الاثنين", shift: "المناوبة والانصراف", zone: "البوابة الرئيسية والممرات", supervisor: "أ. خالد الدوسري", notes: "تنظيم انصراف الطلاب" },
+  ]);
+  const [rosterDay, setRosterDay] = useState("الثلاثاء");
+  const [rosterShift, setRosterShift] = useState("الفسحة الأولى");
+  const [rosterZone, setRosterZone] = useState("الفناء الداخلي");
+  const [rosterSupervisor, setRosterSupervisor] = useState("");
+
+  const [slipType, setSlipType] = useState<"بطاقة تأخر صباحي" | "بطاقة استئذان وخروج مبكر">("بطاقة تأخر صباحي");
+  const [slipStudentCode, setSlipStudentCode] = useState("STU-01");
+  const [slipGrade, setSlipGrade] = useState("السادس الابتدائي");
+  const [slipTime, setSlipTime] = useState("07:25 صباحاً");
+  const [slipReason, setSlipReason] = useState("تأخر عن الطابور الصباحي — تم التوجيه");
+
+  const [msgTemplate, setMsgTemplate] = useState<"tardy" | "absence" | "excellence" | "meeting">("excellence");
+  const [msgStudentRef, setMsgStudentRef] = useState("ابنكم/ابنتكم");
+  const [msgExtraDetail, setMsgExtraDetail] = useState("تقديراً لانضباطه وتميزه الدراسي خلال هذا الأسبوع");
+  const [msgCopied, setMsgCopied] = useState(false);
   const [conflictState, setConflictState] = useState<{
     message: string;
     reload: () => Promise<void>;
@@ -172,6 +196,20 @@ export default function LeadershipOpsPage() {
   const orgs = orgsQuery.data ?? [];
   const activeOrgId = selectedOrgId ?? orgs[0]?.id;
   const activeOrgName = orgs.find(o => o.id === activeOrgId)?.name ?? "المدرسة";
+
+  const builtParentMessage = useMemo(() => {
+    const school = activeOrgName || "إدارة المدرسة";
+    if (msgTemplate === "tardy") {
+      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، نفيدكم بتأخر ${msgStudentRef} عن الاصطفاف الصباحي اليوم. نأمل تعاونكم في الحضور المبكر حفاظاً على التحصيل الدراسي.\nمع تحيات ${school} — وزارة التعليم.`;
+    }
+    if (msgTemplate === "absence") {
+      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، نحيطكم علماً بتغيّب ${msgStudentRef} عن الدراسة اليوم. نرجو تزويد المدرسة بالعذر الرسمي عبر القنوات المعتمدة.\nمع تحيات ${school} — وزارة التعليم.`;
+    }
+    if (msgTemplate === "meeting") {
+      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، يسر ${school} دعوتكم لحضور لقاء أولياء الأمور (${msgExtraDetail || "وفق الموعد المعلن"}) لتعزيز الشراكة الأسرية ومتابعة تقدم ${msgStudentRef}.\nمع خالص التقدير.`;
+    }
+    return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، تتقدم ${school} بخالص الشكر والتقدير لـ ${msgStudentRef} ${msgExtraDetail ? `(${msgExtraDetail})` : ""}. نفخر بتميزه ونتمنى له دوام التوفيق.\nإدارة المدرسة — وزارة التعليم.`;
+  }, [msgTemplate, msgStudentRef, msgExtraDetail, activeOrgName]);
 
   const orgMembersQuery = trpc.account.members.useQuery(
     { organizationId: activeOrgId ?? 0 },
@@ -240,6 +278,7 @@ export default function LeadershipOpsPage() {
       { id: "minutes" as const, label: "اللجان والمحاضر", icon: Users },
       { id: "calendar" as const, label: "التقويم والمناهج", icon: CalendarDays },
       { id: "wait-duty" as const, label: "سجل الانتظار", icon: Clock3 },
+      { id: "supervision" as const, label: "المناوبة والتأخر والتواصل", icon: Printer },
     ],
     [],
   );
@@ -1159,6 +1198,200 @@ export default function LeadershipOpsPage() {
                 </p>
               )}
             </section>
+          )}
+
+          {activeTab === "supervision" && (
+            <div className="space-y-5">
+              {/* 1. Daily Supervision Roster */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">جدول المناوبة والإشراف اليومي</h2>
+                    <p className="text-xs text-slate-500">توزيع المشرفين على الفترات والساحات مع طباعة جدول رسمي A4.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openLeadershipA4Export({
+                        mode: "print",
+                        moduleCode: "SCH-OPERATE",
+                        title: "جدول المناوبة والإشراف اليومي",
+                        schoolName: activeOrgName,
+                        frozenBadge: `${rosterEntries.length} فترات مناوبة`,
+                        fields: rosterEntries.map(r => ({
+                          label: `${r.day} — ${r.shift}`,
+                          value: `${r.supervisor} · الموقع: ${r.zone}${r.notes ? ` (${r.notes})` : ""}`,
+                        })),
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-white px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    طباعة جدول المناوبة A4
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <select value={rosterDay} onChange={e => setRosterDay(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                    {["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس"].map(d => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                  <input value={rosterShift} onChange={e => setRosterShift(e.target.value)} placeholder="الفترة (اصطفاف / فسحة / انصراف)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  <input value={rosterZone} onChange={e => setRosterZone(e.target.value)} placeholder="الموقع (ساحة / بوابة / دور)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  <div className="flex gap-1.5">
+                    <input value={rosterSupervisor} onChange={e => setRosterSupervisor(e.target.value)} placeholder="اسم المعلم المناوب" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!rosterSupervisor.trim()) return;
+                        setRosterEntries(prev => [
+                          ...prev,
+                          { id: `DUTY-${prev.length + 1}`, day: rosterDay, shift: rosterShift.trim() || "المناوبة", zone: rosterZone.trim() || "الساحة", supervisor: rosterSupervisor.trim(), notes: "" },
+                        ]);
+                        setRosterSupervisor("");
+                      }}
+                      className="shrink-0 rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                    >
+                      إضافة
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full border-collapse text-right text-xs">
+                    <thead className="bg-slate-50 text-slate-700">
+                      <tr>
+                        <th className="border-b px-3 py-2 font-bold">اليوم</th>
+                        <th className="border-b px-3 py-2 font-bold">الفترة</th>
+                        <th className="border-b px-3 py-2 font-bold">الموقع</th>
+                        <th className="border-b px-3 py-2 font-bold">المشرف المناوب</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {rosterEntries.map(entry => (
+                        <tr key={entry.id}>
+                          <td className="px-3 py-2 font-bold">{entry.day}</td>
+                          <td className="px-3 py-2">{entry.shift}</td>
+                          <td className="px-3 py-2">{entry.zone}</td>
+                          <td className="px-3 py-2 font-semibold text-teal-800">{entry.supervisor}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* 2. Printable Morning Tardiness / Early-Exit Slip */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                <h2 className="text-base font-black text-slate-900">بطاقة تأخر صباحي / استئذان خروج مبكر (قابلة للطباعة)</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <label className="text-xs font-bold text-slate-700">
+                    نوع البطاقة
+                    <select value={slipType} onChange={e => setSlipType(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="بطاقة تأخر صباحي">بطاقة تأخر صباحي</option>
+                      <option value="بطاقة استئذان وخروج مبكر">بطاقة استئذان وخروج مبكر</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الرمز الطلابي / الاسم
+                    <input value={slipStudentCode} onChange={e => setSlipStudentCode(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الصف / الفصل
+                    <input value={slipGrade} onChange={e => setSlipGrade(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الوقت
+                    <input value={slipTime} onChange={e => setSlipTime(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <label className="block text-xs font-bold text-slate-700">
+                  السبب / التوجيه
+                  <input value={slipReason} onChange={e => setSlipReason(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openLeadershipA4Export({
+                      mode: "print",
+                      moduleCode: "SCH-OPERATE",
+                      title: slipType,
+                      schoolName: activeOrgName,
+                      frozenBadge: new Date().toLocaleDateString("ar-SA"),
+                      fields: [
+                        { label: "نوع الإجراء", value: slipType },
+                        { label: "الرمز الطلابي / الطالب", value: slipStudentCode },
+                        { label: "الصف / الفصل", value: slipGrade },
+                        { label: "الوقت المسجل", value: slipTime },
+                        { label: "السبب والتوجيه", value: slipReason },
+                        { label: "توقيع الوكيل / المناوب", value: "________________________" },
+                      ],
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  طباعة البطاقة الرسمية A4
+                </button>
+              </section>
+
+              {/* 3. Formal MoE Parent Message Builder (ADJ-03 / ADJ-04 compliant) */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">منشئ رسائل أولياء الأمور الرسمية (وزارة التعليم)</h2>
+                    <p className="text-xs text-slate-500">
+                      متوافق مع ADJ-03 و ADJ-04: يصيغ رسالة رسمية جاهزة للنسخ أو الإرسال عبر واتساب دون تخزين أي أرقام جوالات أو حسابات لأولياء الأمور.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                    لا يحفظ أرقام أو حسابات
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="text-xs font-bold text-slate-700">
+                    نوع الرسالة الرسمية
+                    <select value={msgTemplate} onChange={e => setMsgTemplate(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="excellence">شكر وتهنئة بالتميز</option>
+                      <option value="tardy">إشعار تأخر صباحي</option>
+                      <option value="absence">إشعار غياب يومي</option>
+                      <option value="meeting">دعوة لقاء أولياء الأمور</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    صفة الطالب في الرسالة
+                    <input value={msgStudentRef} onChange={e => setMsgStudentRef(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    تفصيل مختصر (اختياري)
+                    <input value={msgExtraDetail} onChange={e => setMsgExtraDetail(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <textarea readOnly rows={4} value={builtParentMessage} className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-800" />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(builtParentMessage);
+                      setMsgCopied(true);
+                      setTimeout(() => setMsgCopied(false), 2000);
+                    }}
+                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                  >
+                    {msgCopied ? "تم نسخ نص الرسالة ✓" : "نسخ نص الرسالة الرسمية"}
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(builtParentMessage)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center rounded-lg border border-emerald-700 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    فتح في واتساب (wa.me) دون حفظ الرقم
+                  </a>
+                </div>
+              </section>
+            </div>
           )}
         </div>
       </main>

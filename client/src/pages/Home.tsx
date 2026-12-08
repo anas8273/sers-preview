@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import AcademicWeekWidget from "@/components/AcademicWeekWidget";
 import FreePerformanceCalculator from "@/components/FreePerformanceCalculator";
+import FreeGradeAnalyzerWidget from "@/components/FreeGradeAnalyzerWidget";
 import {
   Accessibility,
   ArrowLeft,
@@ -305,8 +306,9 @@ export default function Home() {
           </div>
 
           {!isSearching && (
-            <div className="mt-6">
+            <div className="mt-6 space-y-6">
               <FreePerformanceCalculator onSaveCta={() => navigate(isAuthenticated ? "/performance-evidence" : "/register")} />
+              <FreeGradeAnalyzerWidget onSaveCta={() => navigate(isAuthenticated ? "/modules/diagnostics?tab=exam-grade" : "/register")} />
             </div>
           )}
 

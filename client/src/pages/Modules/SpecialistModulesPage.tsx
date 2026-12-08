@@ -24,7 +24,7 @@ import {
   type SpedTrack,
 } from "@shared/m7b-specialist-contracts";
 
-type TabId = "beh-case" | "obs-child" | "sped-iep" | "gift-nom";
+type TabId = "beh-case" | "obs-child" | "sped-iep" | "gift-nom" | "health" | "activity";
 
 function readInitialTab(): TabId {
   if (typeof window === "undefined") return "beh-case";
@@ -33,6 +33,8 @@ function readInitialTab(): TabId {
   if (tab === "obs-child" || tab === "kg") return "obs-child";
   if (tab === "sped-iep" || tab === "sped") return "sped-iep";
   if (tab === "gift-nom" || tab === "gifted") return "gift-nom";
+  if (tab === "health" || tab === "health-counselor") return "health";
+  if (tab === "activity" || tab === "student-activity") return "activity";
   return "beh-case";
 }
 
@@ -76,8 +78,9 @@ function openSpecialistA4PrintCard(opts: {
   fields: PrintableField[];
 }) {
   if (typeof window === "undefined") return;
-  const printWin = window.open("", "_blank", "noopener,noreferrer");
+  const printWin = window.open("", "_blank");
   if (!printWin) return;
+  printWin.opener = null;
   const nowStr = new Date().toLocaleString("ar-SA");
   const rowsHtml = opts.fields
     .map(
@@ -333,6 +336,31 @@ export default function SpecialistModulesPage() {
   const [giftWinnersRaw, setGiftWinnersRaw] = useState("STU-01");
   const [giftResult, setGiftResult] = useState<any>(null);
   const [giftMessage, setGiftMessage] = useState<string | null>(null);
+
+  // P1-3: الموجه الصحي (PDPL-coded)
+  const [hcStudentCode, setHcStudentCode] = useState("STU-104");
+  const [hcCategory, setHcCategory] = useState<"حالة مزمنة" | "زيارة عيادة / إسعاف أولي" | "تنبيه صحي" | "حملة توعية">("حالة مزمنة");
+  const [hcSummary, setHcSummary] = useState("");
+  const [hcActionTaken, setHcActionTaken] = useState("متابعة وإبلاغ ولي الأمر وفق بروتوكول الموجه الصحي");
+  const [hcRecords, setHcRecords] = useState<
+    Array<{ id: string; studentCode: string; category: string; date: string; summary: string; actionTaken: string; status: "نشط / متابعة" | "تم الإجراء" }>
+  >([
+    { id: "HC-1", studentCode: "STU-101", category: "حالة مزمنة", date: "2026-10-08", summary: "حساسية صدرية (ربو خفيف) — بخاخ طوارئ محفوظ بالعيادة", actionTaken: "توعية المعلمين بخطة الاستجابة الفورية", status: "نشط / متابعة" },
+    { id: "HC-2", studentCode: "ALL-SCH", category: "حملة توعية", date: "2026-10-12", summary: "حملة الإفطار الصحي وصحة الفم والأسنان", actionTaken: "تنفيذ إذاعة وركن توعوي بمشاركة 340 طالباً", status: "تم الإجراء" },
+  ]);
+
+  // P1-4: رائد النشاط
+  const [actTitle, setActTitle] = useState("");
+  const [actType, setActType] = useState<"نادي / جماعة طلابية" | "خطة النشاط الفصلية" | "مسابقة / مناسبة وطنية">("نادي / جماعة طلابية");
+  const [actSupervisor, setActSupervisor] = useState("رائد النشاط");
+  const [actMembersCount, setActMembersCount] = useState("25");
+  const [actDate, setActDate] = useState("2026-10-20");
+  const [actRecords, setActRecords] = useState<
+    Array<{ id: string; title: string; type: string; supervisor: string; membersCount: number; date: string; status: "منفذ" | "قيد التنفيذ" }>
+  >([
+    { id: "ACT-1", title: "النادي العلمي والروبوت", type: "نادي / جماعة طلابية", supervisor: "أ. ماجد القحطاني", membersCount: 28, date: "2026-10-05", status: "قيد التنفيذ" },
+    { id: "ACT-2", title: "فعاليات اليوم الوطني السعودي والاحتفاء بالهوية", type: "مسابقة / مناسبة وطنية", supervisor: "رائد النشاط", membersCount: 410, date: "2026-09-23", status: "منفذ" },
+  ]);
   const [conflictState, setConflictState] = useState<{
     message: string;
     reload: () => Promise<void>;
@@ -602,10 +630,12 @@ export default function SpecialistModulesPage() {
   };
 
   const tabs: Array<{ id: TabId; label: string; icon: any }> = [
-    { id: "beh-case", label: "التوجيه السلوكي والصحة", icon: ShieldAlert },
+    { id: "beh-case", label: "التوجيه السلوكي", icon: ShieldAlert },
     { id: "obs-child", label: "ملاحظة رياض الأطفال", icon: Baby },
     { id: "sped-iep", label: "التربية الخاصة (SPED-IEP)", icon: UserCheck },
     { id: "gift-nom", label: "رعاية الموهوبين (GIFT-NOM)", icon: Award },
+    { id: "health", label: "الموجه الصحي (PDPL)", icon: HeartPulse },
+    { id: "activity", label: "رائد النشاط", icon: Sparkles },
   ];
 
   return (
@@ -1493,6 +1523,217 @@ export default function SpecialistModulesPage() {
                 })
               }
             />
+            </div>
+          )}
+
+          {activeTab === "health" && (
+            <div className="space-y-4">
+              <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">بوابة الموجه الصحي المدرسي (مُرمّز وفق PDPL)</h2>
+                    <p className="text-xs text-slate-600">
+                      سجل الحالات المزمنة برمز طلابي فقط (دون أسماء أو أرقام هوية)، زيارات العيادة والإسعاف الأولي، التنبيهات الصحية، وحملات التوعية.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                    متوافق مع PDPL
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <label className="text-xs font-bold text-slate-700">
+                    الرمز الطلابي (مثال: STU-104)
+                    <input value={hcStudentCode} onChange={e => setHcStudentCode(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    تصنيف السجل الصحي
+                    <select value={hcCategory} onChange={e => setHcCategory(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="حالة مزمنة">حالة مزمنة (مُرمّز)</option>
+                      <option value="زيارة عيادة / إسعاف أولي">زيارة عيادة / إسعاف أولي</option>
+                      <option value="تنبيه صحي">تنبيه صحي عاجل</option>
+                      <option value="حملة توعية">حملة توعية صحية</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    وصف الحالة / الحملة
+                    <input value={hcSummary} onChange={e => setHcSummary(e.target.value)} placeholder="مثال: متابعة سكري، إسعاف أولي، حملة توعية..." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الإجراء المتخذ
+                    <input value={hcActionTaken} onChange={e => setHcActionTaken(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!hcSummary.trim()) return;
+                    setHcRecords(prev => [
+                      {
+                        id: `HC-${prev.length + 1}`,
+                        studentCode: hcStudentCode.trim() || "STU-000",
+                        category: hcCategory,
+                        date: new Date().toISOString().slice(0, 10),
+                        summary: hcSummary.trim(),
+                        actionTaken: hcActionTaken.trim() || "تم التوثيق والمتابعة",
+                        status: hcCategory === "حالة مزمنة" || hcCategory === "تنبيه صحي" ? "نشط / متابعة" : "تم الإجراء",
+                      },
+                      ...prev,
+                    ]);
+                    setHcSummary("");
+                  }}
+                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                >
+                  حفظ في سجل الموجه الصحي
+                </button>
+              </section>
+
+              <SpecialistRecordTable
+                title="سجل الموجه الصحي والعيادة المدرسية"
+                moduleCode="HEALTH-CNSL"
+                rows={hcRecords}
+                emptyText="لا توجد سجلات صحية مسجلة بعد."
+                columns={[
+                  { key: "code", header: "الرمز الطلابي", render: row => <span className="font-mono font-bold text-teal-800">{row.studentCode}</span> },
+                  { key: "cat", header: "التصنيف", render: row => row.category },
+                  { key: "summary", header: "الوصف", render: row => <span className="font-semibold">{row.summary}</span> },
+                  { key: "date", header: "التاريخ", render: row => row.date },
+                ]}
+                getSearchText={row => `${row.studentCode} ${row.category} ${row.summary} ${row.actionTaken}`}
+                getStatus={row => (row.status === "نشط / متابعة" ? { label: row.status, tone: "amber" } : { label: row.status, tone: "emerald" })}
+                onPrintRow={row =>
+                  openSpecialistA4PrintCard({
+                    moduleCode: "HEALTH-CNSL",
+                    title: `بطاقة متابعة صحية — ${row.studentCode}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.status,
+                    fields: [
+                      { label: "الرمز الطلابي (PDPL)", value: row.studentCode },
+                      { label: "تصنيف السجل", value: row.category },
+                      { label: "التاريخ", value: row.date },
+                      { label: "الوصف الصحي / التوعوي", value: row.summary },
+                      { label: "الإجراء المتخذ", value: row.actionTaken },
+                      { label: "الحالة", value: row.status },
+                    ],
+                  })
+                }
+              />
+            </div>
+          )}
+
+          {activeTab === "activity" && (
+            <div className="space-y-4">
+              <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">بوابة رائد النشاط الطلابي</h2>
+                    <p className="text-xs text-slate-600">
+                      إدارة الجماعات والأندية الطلابية، خطة النشاط الفصلية، المسابقات والمناسبات الوطنية، وطباعة التقرير الختامي A4.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSpecialistA4PrintCard({
+                        moduleCode: "ACT-FINAL",
+                        title: "التقرير الختامي للنشاط الطلابي والأندية المدرسية",
+                        schoolName: activeOrgName,
+                        statusLabel: `${actRecords.length} برامج وأندية`,
+                        fields: [
+                          { label: "إجمالي الأندية والبرامج", value: String(actRecords.length) },
+                          { label: "إجمالي المشاركين والمستفيدين", value: String(actRecords.reduce((s, r) => s + r.membersCount, 0)) },
+                          { label: "البرامج المنفذة", value: String(actRecords.filter(r => r.status === "منفذ").length) },
+                          { label: "ملخص الأنشطة", value: actRecords.map(r => `${r.title} (${r.type} — ${r.membersCount} مشارك)`).join(" | ") },
+                        ],
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-white px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    طباعة التقرير الختامي A4
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <label className="text-xs font-bold text-slate-700 lg:col-span-2">
+                    عنوان النادي / البرنامج / المسابقة
+                    <input value={actTitle} onChange={e => setActTitle(e.target.value)} placeholder="مثال: جماعة الإذاعة المدرسية، مسابقة تحدي القراءة..." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    المجال
+                    <select value={actType} onChange={e => setActType(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="نادي / جماعة طلابية">نادي / جماعة طلابية</option>
+                      <option value="خطة النشاط الفصلية">خطة النشاط الفصلية</option>
+                      <option value="مسابقة / مناسبة وطنية">مسابقة / مناسبة وطنية</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    المشرف / المنفذ
+                    <input value={actSupervisor} onChange={e => setActSupervisor(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    عدد المشاركين
+                    <input type="number" min={1} max={5000} value={actMembersCount} onChange={e => setActMembersCount(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <input type="date" value={actDate} onChange={e => setActDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!actTitle.trim()) return;
+                      setActRecords(prev => [
+                        {
+                          id: `ACT-${prev.length + 1}`,
+                          title: actTitle.trim(),
+                          type: actType,
+                          supervisor: actSupervisor.trim() || "رائد النشاط",
+                          membersCount: Math.max(1, Number(actMembersCount) || 20),
+                          date: actDate,
+                          status: "قيد التنفيذ",
+                        },
+                        ...prev,
+                      ]);
+                      setActTitle("");
+                    }}
+                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                  >
+                    إضافة إلى سجل النشاط الطلابي
+                  </button>
+                </div>
+              </section>
+
+              <SpecialistRecordTable
+                title="سجل الجماعات والأندية وخطة النشاط الفصلية"
+                moduleCode="ACT-PLAN"
+                rows={actRecords}
+                emptyText="لا توجد أندية أو برامج نشاط مسجلة بعد."
+                columns={[
+                  { key: "title", header: "النادي / البرنامج", render: row => <span className="font-bold">{row.title}</span> },
+                  { key: "type", header: "المجال", render: row => row.type },
+                  { key: "supervisor", header: "المشرف", render: row => row.supervisor },
+                  { key: "members", header: "المشاركون", render: row => <span className="font-bold text-teal-800">{row.membersCount}</span> },
+                  { key: "date", header: "التاريخ", render: row => row.date },
+                ]}
+                getSearchText={row => `${row.title} ${row.type} ${row.supervisor}`}
+                getStatus={row => (row.status === "منفذ" ? { label: "منفذ وموثق", tone: "emerald" } : { label: "قيد التنفيذ", tone: "teal" })}
+                onPrintRow={row =>
+                  openSpecialistA4PrintCard({
+                    moduleCode: "ACT-PLAN",
+                    title: `بطاقة نشاط / نادي طلابي — ${row.title}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.status,
+                    fields: [
+                      { label: "اسم النادي / البرنامج", value: row.title },
+                      { label: "المجال", value: row.type },
+                      { label: "المشرف / المنفذ", value: row.supervisor },
+                      { label: "عدد المشاركين", value: String(row.membersCount) },
+                      { label: "تاريخ التنفيذ", value: row.date },
+                      { label: "حالة التنفيذ", value: row.status },
+                    ],
+                  })
+                }
+              />
             </div>
           )}
         </div>

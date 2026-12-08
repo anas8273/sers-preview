@@ -78,8 +78,9 @@ function openSupportA4PrintCard(opts: {
   fields: Array<{ label: string; value: string }>;
 }) {
   if (typeof window === "undefined") return;
-  const printWin = window.open("", "_blank", "noopener,noreferrer");
+  const printWin = window.open("", "_blank");
   if (!printWin) return;
+  printWin.opener = null;
   const nowStr = new Date().toLocaleString("ar-SA");
   const rowsHtml = opts.fields
     .map(f => `<tr><th>${escapeHtml(f.label)}</th><td>${escapeHtml(f.value || "—")}</td></tr>`)
@@ -334,6 +335,52 @@ export default function SupportModulesPage() {
   const [kitCreated, setKitCreated] = useState<any>(null);
   const [kitExportInfo, setKitExportInfo] = useState<any>(null);
   const [kitMessage, setKitMessage] = useState<string | null>(null);
+
+  // P1-2 / P1-7 / P2-2 local operational registries (persisted in session state + A4 printable)
+  const [labExperiments, setLabExperiments] = useState<
+    Array<{ id: string; title: string; grade: string; date: string; teacher: string; status: "مجدولة" | "منفذة" }>
+  >([
+    { id: "EXP-1", title: "التفاعل الكيميائي بين الأحماض والقواعد", grade: "الثالث المتوسط", date: "2026-10-14", teacher: "أ. عبدالله السبيعي", status: "منفذة" },
+    { id: "EXP-2", title: "فحص الخلايا النباتية بالمجهر الضوئي", grade: "الأول المتوسط", date: "2026-10-20", teacher: "أ. فيصل الحربي", status: "مجدولة" },
+  ]);
+  const [newExpTitle, setNewExpTitle] = useState("");
+  const [newExpGrade, setNewExpGrade] = useState("الثاني المتوسط");
+  const [newExpDate, setNewExpDate] = useState("2026-10-25");
+  const [newExpTeacher, setNewExpTeacher] = useState("");
+
+  const [lrcBookings, setLrcBookings] = useState<
+    Array<{ id: string; activity: string; classRoom: string; date: string; period: string; status: "مؤكد" | "منفذ" }>
+  >([
+    { id: "LRC-1", activity: "مبادرة أقرأ لترتقي — قراءة موجهة", classRoom: "5/أ", date: "2026-10-15", period: "الحصة 3", status: "منفذ" },
+    { id: "LRC-2", activity: "درس تطبيقي بالسبورة التفاعلية", classRoom: "6/ب", date: "2026-10-22", period: "الحصة 2", status: "مؤكد" },
+  ]);
+  const [newLrcActivity, setNewLrcActivity] = useState("");
+  const [newLrcClass, setNewLrcClass] = useState("6/أ");
+  const [newLrcDate, setNewLrcDate] = useState("2026-10-26");
+  const [newLrcPeriod, setNewLrcPeriod] = useState("الحصة 4");
+
+  const [evacDrills, setEvacDrills] = useState<
+    Array<{ id: string; date: string; durationSeconds: number; assemblyPoint: string; participantsCount: number; notes: string; status: "ناجح (≤120ث)" | "يحتاج تحسين" }>
+  >([
+    { id: "DRILL-1", date: "2026-10-10", durationSeconds: 95, assemblyPoint: "الساحة الشمالية (نقطة أ)", participantsCount: 420, notes: "إخلاء منظم مع التزام كامل بمسارات الطوارئ", status: "ناجح (≤120ث)" },
+  ]);
+  const [drillDuration, setDrillDuration] = useState("105");
+  const [drillAssembly, setDrillAssembly] = useState("الساحة الشمالية (نقطة أ)");
+  const [drillParticipants, setDrillParticipants] = useState("410");
+  const [drillNotes, setDrillNotes] = useState("");
+  const [safetyChecklist, setSafetyChecklist] = useState<Array<{ id: string; label: string; checked: boolean }>>([
+    { id: "chk-1", label: "فحص صلاحية وضغط طفايات الحريق في جميع الأدوار والمختبرات", checked: true },
+    { id: "chk-2", label: "خلو مخارج الطوارئ والسلالم من أي عوائق مع إضاءة لوحات الخروج", checked: true },
+    { id: "chk-3", label: "جاهزية جرس الإنذار ولوحة التحكم وصناديق الإسعاف الأولي", checked: false },
+    { id: "chk-4", label: "تحديث مخطط نقاط التجمع وخطة الإخلاء في الفصول والممرات", checked: true },
+  ]);
+
+  const [surveyHistory] = useState<
+    Array<{ id: string; title: string; invitedCount: number; validResponses: number; responseRate: string; anonymous: boolean; status: "مفتوحة" | "مغلقة" }>
+  >([]);
+  const [kitHistory] = useState<
+    Array<{ id: string; title: string; sessions: number; activities: number; lastExport: string; status: "جاهزة للتصدير" | "تم التصدير" }>
+  >([]);
   const [conflictState, setConflictState] = useState<{
     message: string;
     reload: () => Promise<void>;
@@ -957,6 +1004,61 @@ export default function SupportModulesPage() {
                   })
                 }
               />
+
+              <div className="space-y-3 border-t border-slate-100 pt-4">
+                <h3 className="text-sm font-black text-slate-900">جدول التجارب العملية بالمختبر</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                  <input value={newExpTitle} onChange={e => setNewExpTitle(e.target.value)} placeholder="عنوان التجربة العملية" className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs lg:col-span-2" />
+                  <input value={newExpGrade} onChange={e => setNewExpGrade(e.target.value)} placeholder="الصف" className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+                  <input type="date" value={newExpDate} onChange={e => setNewExpDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+                  <div className="flex gap-1.5">
+                    <input value={newExpTeacher} onChange={e => setNewExpTeacher(e.target.value)} placeholder="المعلم المنفذ" className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newExpTitle.trim()) return;
+                        setLabExperiments(prev => [
+                          { id: `EXP-${prev.length + 1}`, title: newExpTitle.trim(), grade: newExpGrade.trim() || "غير محدد", date: newExpDate, teacher: newExpTeacher.trim() || "معلم المادة", status: "مجدولة" },
+                          ...prev,
+                        ]);
+                        setNewExpTitle("");
+                      }}
+                      className="shrink-0 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800"
+                    >
+                      إضافة
+                    </button>
+                  </div>
+                </div>
+                <SupportRecordTable
+                  title="سجل جدول التجارب العملية"
+                  moduleCode="LAB-EXP"
+                  rows={labExperiments}
+                  emptyText="لا توجد تجارب عملية مجدولة بعد."
+                  columns={[
+                    { key: "title", header: "التجربة العملية", render: row => <span className="font-bold">{row.title}</span> },
+                    { key: "grade", header: "الصف", render: row => row.grade },
+                    { key: "date", header: "التاريخ", render: row => row.date },
+                    { key: "teacher", header: "المعلم", render: row => row.teacher },
+                  ]}
+                  getSearchText={row => `${row.title} ${row.grade} ${row.teacher}`}
+                  getStatus={row => (row.status === "منفذة" ? { label: "منفذة", tone: "emerald" } : { label: "مجدولة", tone: "teal" })}
+                  onPrintRow={row =>
+                    openSupportA4PrintCard({
+                      moduleCode: "LAB-EXP",
+                      title: `بطاقة تنفيذ تجربة عملية — ${row.title}`,
+                      schoolName: activeOrgName,
+                      statusLabel: row.status,
+                      fields: [
+                        { label: "عنوان التجربة", value: row.title },
+                        { label: "الصف الدراسي", value: row.grade },
+                        { label: "تاريخ التنفيذ", value: row.date },
+                        { label: "المعلم المنفذ", value: row.teacher },
+                        { label: "حالة التنفيذ", value: row.status },
+                      ],
+                    })
+                  }
+                />
+              </div>
             </section>
           )}
 
@@ -1070,6 +1172,61 @@ export default function SupportModulesPage() {
                   })
                 }
               />
+
+              <div className="space-y-3 border-t border-slate-100 pt-4">
+                <h3 className="text-sm font-black text-slate-900">جدول حجوزات مركز المصادر ومبادرات القراءة</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                  <input value={newLrcActivity} onChange={e => setNewLrcActivity(e.target.value)} placeholder="عنوان الحصة / مبادرة القراءة" className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs lg:col-span-2" />
+                  <input value={newLrcClass} onChange={e => setNewLrcClass(e.target.value)} placeholder="الفصل" className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+                  <input type="date" value={newLrcDate} onChange={e => setNewLrcDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+                  <div className="flex gap-1.5">
+                    <input value={newLrcPeriod} onChange={e => setNewLrcPeriod(e.target.value)} placeholder="الحصة" className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newLrcActivity.trim()) return;
+                        setLrcBookings(prev => [
+                          { id: `LRC-${prev.length + 1}`, activity: newLrcActivity.trim(), classRoom: newLrcClass.trim() || "غير محدد", date: newLrcDate, period: newLrcPeriod.trim() || "الحصة 1", status: "مؤكد" },
+                          ...prev,
+                        ]);
+                        setNewLrcActivity("");
+                      }}
+                      className="shrink-0 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800"
+                    >
+                      حجز
+                    </button>
+                  </div>
+                </div>
+                <SupportRecordTable
+                  title="سجل حجوزات قاعة المصادر"
+                  moduleCode="LRC-BOOK"
+                  rows={lrcBookings}
+                  emptyText="لا توجد حجوزات مسجلة لمركز مصادر التعلم."
+                  columns={[
+                    { key: "activity", header: "النشاط / الدرس", render: row => <span className="font-bold">{row.activity}</span> },
+                    { key: "classRoom", header: "الفصل", render: row => row.classRoom },
+                    { key: "date", header: "التاريخ", render: row => row.date },
+                    { key: "period", header: "الحصة", render: row => row.period },
+                  ]}
+                  getSearchText={row => `${row.activity} ${row.classRoom} ${row.period}`}
+                  getStatus={row => (row.status === "منفذ" ? { label: "منفذ", tone: "emerald" } : { label: "مؤكد", tone: "teal" })}
+                  onPrintRow={row =>
+                    openSupportA4PrintCard({
+                      moduleCode: "LRC-BOOK",
+                      title: `بطاقة حجز مركز مصادر التعلم — ${row.activity}`,
+                      schoolName: activeOrgName,
+                      statusLabel: row.status,
+                      fields: [
+                        { label: "النشاط / المبادرة", value: row.activity },
+                        { label: "الفصل المستفيد", value: row.classRoom },
+                        { label: "التاريخ", value: row.date },
+                        { label: "الحصة", value: row.period },
+                        { label: "الحالة", value: row.status },
+                      ],
+                    })
+                  }
+                />
+              </div>
             </section>
           )}
 
@@ -1308,6 +1465,51 @@ export default function SupportModulesPage() {
                   <strong>{surveyClosed.respondentsAnonymous ? "نعم" : "لا"}</strong>
                 </div>
               )}
+
+              <SupportRecordTable
+                title="سجل الاستبانات وبطاقات التوثيق الرسمية"
+                moduleCode="SURV-POLL"
+                rows={
+                  surveyCreated
+                    ? [
+                        {
+                          id: String(surveyCreated.id ?? "SURV-1"),
+                          title: surveyTitle,
+                          invitedCount: Number(surveyInvitedCount) || 0,
+                          validResponses: Number(surveyClosed?.validResponseCount ?? 0),
+                          responseRate: String(surveyClosed?.responseRateLabel ?? "قيد الجمع"),
+                          anonymous: surveyAnonymous,
+                          status: surveyClosed ? ("مغلقة" as const) : ("مفتوحة" as const),
+                        },
+                        ...surveyHistory,
+                      ]
+                    : surveyHistory
+                }
+                emptyText="أنشئ استبانة أعلاه ليظهر سجلها هنا مع بطاقة طباعة A4 رسمية."
+                columns={[
+                  { key: "title", header: "عنوان الاستبانة", render: row => <span className="font-bold">{row.title}</span> },
+                  { key: "invited", header: "المدعوون", render: row => row.invitedCount },
+                  { key: "responses", header: "الاستجابات المعتمدة", render: row => row.validResponses },
+                  { key: "rate", header: "نسبة الاستجابة", render: row => <span className="font-bold text-teal-800">{row.responseRate}</span> },
+                ]}
+                getSearchText={row => `${row.title} ${row.responseRate}`}
+                getStatus={row => (row.status === "مغلقة" ? { label: "مغلقة ومعتمدة", tone: "emerald" } : { label: "مفتوحة", tone: "teal" })}
+                onPrintRow={row =>
+                  openSupportA4PrintCard({
+                    moduleCode: "SURV-POLL",
+                    title: `بطاقة توثيق استبانة — ${row.title}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.status,
+                    fields: [
+                      { label: "عنوان الاستبانة", value: row.title },
+                      { label: "عدد المدعوين", value: String(row.invitedCount) },
+                      { label: "الاستجابات المعتمدة", value: String(row.validResponses) },
+                      { label: "نسبة الاستجابة", value: row.responseRate },
+                      { label: "سرية المستجيبين", value: row.anonymous ? "مجهولة الهوية (PDPL)" : "معرّفة" },
+                    ],
+                  })
+                }
+              />
             </section>
           )}
 
@@ -1366,6 +1568,106 @@ export default function SupportModulesPage() {
                   {safeMessage}
                 </p>
               )}
+
+              <hr className="border-slate-200" />
+              {/* P1-2: Evacuation Drill Log & Periodic Fire/Exit Inspection Checklist */}
+              <div className="space-y-3">
+                <h3 className="text-sm font-black text-slate-900">سجل تجارب الإخلاء الوهمي والفحص الدوري للسلامة</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <label className="text-xs font-bold text-slate-700">
+                    زمن الإخلاء (بالثواني)
+                    <input type="number" min={10} max={1800} value={drillDuration} onChange={e => setDrillDuration(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    نقطة التجمع
+                    <input value={drillAssembly} onChange={e => setDrillAssembly(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    عدد المشاركين
+                    <input type="number" min={1} max={5000} value={drillParticipants} onChange={e => setDrillParticipants(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الملاحظات الميدانية
+                    <input value={drillNotes} onChange={e => setDrillNotes(e.target.value)} placeholder="انسيابية المخارج، جاهزية الفريق..." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const secs = Math.max(10, Number(drillDuration) || 120);
+                    const participants = Math.max(1, Number(drillParticipants) || 100);
+                    setEvacDrills(prev => [
+                      {
+                        id: `DRILL-${prev.length + 1}`,
+                        date: new Date().toISOString().slice(0, 10),
+                        durationSeconds: secs,
+                        assemblyPoint: drillAssembly.trim() || "الساحة الرئيسية",
+                        participantsCount: participants,
+                        notes: drillNotes.trim() || "تم تنفيذ الإخلاء بنجاح وفق الخطة المعتمدة",
+                        status: secs <= 120 ? "ناجح (≤120ث)" : "يحتاج تحسين",
+                      },
+                      ...prev,
+                    ]);
+                    setDrillNotes("");
+                  }}
+                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                >
+                  توثيق تجربة إخلاء وهمي
+                </button>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-800">قائمة الفحص الدوري لطفايات الحريق ومخارج الطوارئ</span>
+                    <span className="rounded-full bg-teal-100 px-2.5 py-0.5 text-[11px] font-bold text-teal-800">
+                      مكتمل: {safetyChecklist.filter(c => c.checked).length} / {safetyChecklist.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {safetyChecklist.map(item => (
+                      <label key={item.id} className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.checked}
+                          onChange={() => setSafetyChecklist(prev => prev.map(x => (x.id === item.id ? { ...x, checked: !x.checked } : x)))}
+                          className="mt-0.5 accent-teal-700"
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <SupportRecordTable
+                  title="سجل تجارب الإخلاء الوهمي المعتمدة"
+                  moduleCode="SAFE-DRILL"
+                  rows={evacDrills}
+                  emptyText="لا توجد تجارب إخلاء مسجلة بعد."
+                  columns={[
+                    { key: "date", header: "التاريخ", render: row => row.date },
+                    { key: "duration", header: "زمن الإخلاء", render: row => <span className="font-bold text-teal-800">{row.durationSeconds} ثانية</span> },
+                    { key: "assembly", header: "نقطة التجمع", render: row => row.assemblyPoint },
+                    { key: "participants", header: "المشاركون", render: row => row.participantsCount },
+                  ]}
+                  getSearchText={row => `${row.assemblyPoint} ${row.notes} ${row.date}`}
+                  getStatus={row => (row.durationSeconds <= 120 ? { label: row.status, tone: "emerald" } : { label: row.status, tone: "amber" })}
+                  onPrintRow={row =>
+                    openSupportA4PrintCard({
+                      moduleCode: "SAFE-LOG",
+                      title: `محضر تجربة إخلاء وهمي — ${row.date}`,
+                      schoolName: activeOrgName,
+                      statusLabel: row.status,
+                      fields: [
+                        { label: "تاريخ التجربة", value: row.date },
+                        { label: "زمن الإخلاء بالثواني", value: `${row.durationSeconds} ثانية` },
+                        { label: "نقطة التجمع", value: row.assemblyPoint },
+                        { label: "عدد المشاركين", value: String(row.participantsCount) },
+                        { label: "الملاحظات", value: row.notes },
+                        { label: "جاهزية فحص الطفايات والمخارج", value: `${safetyChecklist.filter(c => c.checked).length} من ${safetyChecklist.length}` },
+                      ],
+                    })
+                  }
+                />
+              </div>
 
               <hr className="border-slate-200" />
               <div className="space-y-2">
@@ -1485,6 +1787,50 @@ export default function SupportModulesPage() {
                   {kitExportInfo.slideCount ? ` · الشرائح: ${kitExportInfo.slideCount}` : ""}
                 </div>
               )}
+
+              <SupportRecordTable
+                title="سجل الحقائب التدريبية المعتمدة"
+                moduleCode="TRN-KIT"
+                rows={
+                  kitCreated
+                    ? [
+                        {
+                          id: String(kitCreated.id ?? "KIT-1"),
+                          title: kitTitle,
+                          sessions: Number(kitSessions) || 1,
+                          activities: Number(kitActivities) || 1,
+                          lastExport: kitExportInfo?.variant ? `${kitExportInfo.variant} (${kitExportInfo.filename})` : "جاهزة للتصدير",
+                          status: kitExportInfo ? ("تم التصدير" as const) : ("جاهزة للتصدير" as const),
+                        },
+                        ...kitHistory,
+                      ]
+                    : kitHistory
+                }
+                emptyText="أنشئ حقيبة تدريبية أعلاه ليظهر سجلها هنا مع بطاقة طباعة A4 رسمية."
+                columns={[
+                  { key: "title", header: "عنوان الحقيبة", render: row => <span className="font-bold">{row.title}</span> },
+                  { key: "sessions", header: "الجلسات", render: row => row.sessions },
+                  { key: "activities", header: "الأنشطة", render: row => row.activities },
+                  { key: "export", header: "آخر تصدير", render: row => row.lastExport },
+                ]}
+                getSearchText={row => `${row.title} ${row.lastExport}`}
+                getStatus={row => (row.status === "تم التصدير" ? { label: "تم التصدير", tone: "emerald" } : { label: "جاهزة للتصدير", tone: "teal" })}
+                onPrintRow={row =>
+                  openSupportA4PrintCard({
+                    moduleCode: "TRN-KIT",
+                    title: `بطاقة اعتماد حقيبة تدريبية — ${row.title}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.status,
+                    fields: [
+                      { label: "عنوان الحقيبة", value: row.title },
+                      { label: "عدد الجلسات", value: String(row.sessions) },
+                      { label: "عدد الأنشطة", value: String(row.activities) },
+                      { label: "آخر مخرج تم تصديره", value: row.lastExport },
+                      { label: "ضابط عزل مفتاح الإجابات", value: "معزول عن نسخة المتدرب والعرض التقديمي" },
+                    ],
+                  })
+                }
+              />
             </section>
           )}
         </div>

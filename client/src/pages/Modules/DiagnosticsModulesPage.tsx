@@ -24,7 +24,8 @@ type TabId =
   | "nafs-plan"
   | "exam-grade"
   | "cert-batch"
-  | "dev-sup";
+  | "dev-sup"
+  | "followup-sheet";
 
 function readInitialTab(): TabId {
   if (typeof window === "undefined") return "diag-pair";
@@ -35,7 +36,8 @@ function readInitialTab(): TabId {
     tab === "nafs-plan" ||
     tab === "exam-grade" ||
     tab === "cert-batch" ||
-    tab === "dev-sup"
+    tab === "dev-sup" ||
+    tab === "followup-sheet"
   ) {
     return tab;
   }
@@ -119,6 +121,84 @@ export default function DiagnosticsModulesPage() {
   const [supMax, setSupMax] = useState(20);
   const [supRec, setSupRec] = useState("تنويع أسئلة التقويم البنائي");
   const [supMessage, setSupMessage] = useState<string | null>(null);
+
+  // P1-6: Printable Saudi MoE Classroom Follow-Up Sheet Generator (ADJ-02 compliant)
+  const [fuSubject, setFuSubject] = useState("الرياضيات");
+  const [fuClassRoom, setFuClassRoom] = useState("السادس / أ");
+  const [fuWeekLabel, setFuWeekLabel] = useState("الأسبوع الرابع — الفصل الأول");
+  const [fuTeacherName, setFuTeacherName] = useState("معلم المادة");
+  const [fuStudentsRaw, setFuStudentsRaw] = useState("STU-01\nSTU-02\nSTU-03\nSTU-04\nSTU-05\nSTU-06");
+  const fuStudentList = useMemo(
+    () => fuStudentsRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+    [fuStudentsRaw],
+  );
+
+  const handlePrintFollowUpSheet = () => {
+    if (typeof window === "undefined") return;
+    const win = window.open("", "_blank");
+    if (!win) return;
+    win.opener = null;
+    const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const rowsHtml = fuStudentList
+      .map(
+        (st, idx) =>
+          `<tr><td>${idx + 1}</td><td>${esc(st)}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`,
+      )
+      .join("");
+    win.document.open();
+    win.document.write(`<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>سجل المتابعة اليومي — ${esc(fuSubject)}</title>
+<style>
+@page { size: A4 landscape; margin: 12mm; }
+body { font-family: 'Tajawal', Tahoma, Arial, sans-serif; direction: rtl; color: #0f172a; margin: 0; padding: 14px; }
+h1 { margin: 0 0 6px; font-size: 18px; color: #0f766e; }
+.meta { font-size: 12px; color: #334155; margin-bottom: 12px; display: flex; gap: 18px; flex-wrap: wrap; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { border: 1px solid #94a3b8; padding: 7px 8px; text-align: center; }
+th { background: #f0fdfa; color: #115e59; font-weight: 700; }
+td:nth-child(2) { text-align: right; font-weight: 600; min-width: 140px; }
+.footer { margin-top: 16px; display: flex; justify-content: space-between; font-size: 11px; color: #475569; }
+</style></head><body>
+<h1>سجل المتابعة اليومي للمعلم (وزارة التعليم — متوافق مع ADJ-02)</h1>
+<div class="meta">
+  <span>المادة: <strong>${esc(fuSubject)}</strong></span>
+  <span>الصف / الفصل: <strong>${esc(fuClassRoom)}</strong></span>
+  <span>الأسبوع: <strong>${esc(fuWeekLabel)}</strong></span>
+  <span>المعلم: <strong>${esc(fuTeacherName)}</strong></span>
+</div>
+<table>
+  <thead>
+    <tr>
+      <th>م</th>
+      <th>الرمز الطلابي / الاسم</th>
+      <th>الحضور والانضباط</th>
+      <th>المشاركة الصفية</th>
+      <th>الواجبات المنزلية</th>
+      <th>المهام الأدائية</th>
+      <th>المجموع</th>
+      <th>ملاحظات المعلم</th>
+    </tr>
+  </thead>
+  <tbody>${rowsHtml}</tbody>
+</table>
+<div class="footer"><span>توقيع المعلم: ________________</span><span>اعتماد وكيل الشؤون التعليمية: ________________</span></div>
+<script>window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 180); });</script>
+</body></html>`);
+    win.document.close();
+  };
+
+  const handleExportFollowUpCsv = () => {
+    const header = "م,الرمز الطلابي,الحضور,المشاركة,الواجبات,المهام الأدائية,المجموع,ملاحظات";
+    const lines = fuStudentList.map((st, idx) => `${idx + 1},"${st.replace(/"/g, '""')}",,,,,,`);
+    const csv = "\uFEFF" + [header, ...lines].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `followup-sheet-${fuSubject.slice(0, 20)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   const [conflictState, setConflictState] = useState<{
     message: string;
     reload: () => Promise<void>;
@@ -188,6 +268,7 @@ export default function DiagnosticsModulesPage() {
       { id: "exam-grade" as const, label: "المواصفات والدرجات", icon: ClipboardCheck },
       { id: "cert-batch" as const, label: "الشهادات الجماعية", icon: Award },
       { id: "dev-sup" as const, label: "التطوير والزيارات", icon: GraduationCap },
+      { id: "followup-sheet" as const, label: "سجل المتابعة اليومي", icon: FileSpreadsheet },
     ],
     [],
   );
@@ -1262,6 +1343,70 @@ export default function DiagnosticsModulesPage() {
                 )}
               </section>
             </div>
+          )}
+
+          {activeTab === "followup-sheet" && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-black text-slate-900">مولّد سجل المتابعة اليومي للمعلم (وزارة التعليم)</h2>
+                  <p className="text-xs text-slate-500">
+                    متوافق مع ADJ-02: يولّد كشف متابعة صفي جاهز للطباعة A4 أفقياً وتصدير CSV (الحضور، المشاركة، الواجبات، المهام الأدائية) محلياً دون سحب بيانات من نظام نور.
+                  </p>
+                </div>
+                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                  ADJ-02 متوافق
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <label className="text-xs font-bold text-slate-700">
+                  المادة الدراسية
+                  <input value={fuSubject} onChange={e => setFuSubject(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-bold text-slate-700">
+                  الصف / الفصل
+                  <input value={fuClassRoom} onChange={e => setFuClassRoom(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-bold text-slate-700">
+                  الأسبوع / الفترة
+                  <input value={fuWeekLabel} onChange={e => setFuWeekLabel(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-bold text-slate-700">
+                  اسم المعلم
+                  <input value={fuTeacherName} onChange={e => setFuTeacherName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                </label>
+              </div>
+
+              <label className="block text-xs font-bold text-slate-700">
+                قائمة الرموز الطلابية / الأسماء (سطر لكل طالب — {fuStudentList.length} طالب)
+                <textarea
+                  rows={5}
+                  value={fuStudentsRaw}
+                  onChange={e => setFuStudentsRaw(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-xs font-mono"
+                />
+              </label>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={fuStudentList.length === 0}
+                  onClick={handlePrintFollowUpSheet}
+                  className="min-h-10 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  طباعة كشف المتابعة اليومي (A4 أفقي)
+                </button>
+                <button
+                  type="button"
+                  disabled={fuStudentList.length === 0}
+                  onClick={handleExportFollowUpCsv}
+                  className="min-h-10 rounded-xl border border-teal-700 bg-white px-4 py-2 text-xs font-bold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                >
+                  تصدير كشف المتابعة (CSV لـ Excel)
+                </button>
+              </div>
+            </section>
           )}
         </div>
       </main>

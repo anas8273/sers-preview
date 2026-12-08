@@ -1,23 +1,30 @@
 import { z } from "zod";
-import { router } from "./_core/trpc";
+import { protectedProcedure, router } from "./_core/trpc";
 import { invokeLLM, type Message } from "./_core/llm";
 import { aiProcedure } from "./ai-admission";
 import { AI_MAX_OUTPUT_TOKENS } from "./ai-provider-policy";
 import { aiResponseContent } from "./ai-contracts";
 import { exportStructuredPptx } from "./pptx-exporter";
+import { exportStudioDocx, studioDocxInputSchema } from "./studio-docx-exporter";
 
 const INLINE_IMAGE_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const INLINE_PDF_RE = /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/;
 const INLINE_AUDIO_RE = /^data:audio\/(?:mpeg|mp3|wav|webm|mp4|ogg);base64,[A-Za-z0-9+/=]+$/;
+
+const optionalMediaFields = {
+  imageDataUrl: z.string().regex(INLINE_IMAGE_RE).max(4_000_000).optional(),
+  pdfDataUrl: z.string().regex(INLINE_PDF_RE).max(8_500_000).optional(),
+};
 
 const lessonPlanInputSchema = z.object({
   subject: z.string().trim().min(2).max(120),
   grade: z.string().trim().min(2).max(120),
   topic: z.string().trim().min(2).max(200),
   stage: z.enum(["ابتدائي", "متوسط", "ثانوي", "رياض أطفال"]).default("ابتدائي"),
-  framework: z.enum(["5e", "bloom", "active"]).default("5e"),
+  framework: z.enum(["5e", "bloom", "active", "kg-weekly"]).default("5e"),
   durationMinutes: z.number().int().min(15).max(180).default(45),
   notes: z.string().max(2000).optional(),
-  imageDataUrl: z.string().regex(INLINE_IMAGE_RE).max(4_000_000).optional(),
+  ...optionalMediaFields,
 });
 
 const worksheetInputSchema = z.object({
@@ -25,6 +32,7 @@ const worksheetInputSchema = z.object({
   grade: z.string().trim().min(2).max(120),
   topic: z.string().trim().min(2).max(200),
   objective: z.string().max(600).optional(),
+  ...optionalMediaFields,
 });
 
 const slidesInputSchema = z.object({
@@ -34,6 +42,7 @@ const slidesInputSchema = z.object({
   slideCount: z.number().int().min(4).max(15).default(7),
   schoolName: z.string().max(160).optional(),
   presenter: z.string().max(160).optional(),
+  ...optionalMediaFields,
 });
 
 const nafsDrillInputSchema = z.object({
@@ -43,8 +52,30 @@ const nafsDrillInputSchema = z.object({
   examType: z.enum(["nafs", "timss", "diagnostic", "unit"]).default("nafs"),
   questionCount: z.number().int().min(3).max(20).default(6),
   sourceText: z.string().max(6000).optional(),
-  imageDataUrl: z.string().regex(INLINE_IMAGE_RE).max(4_000_000).optional(),
+  ...optionalMediaFields,
 });
+
+export const studioInputSchemas = {
+  lessonPlanInputSchema,
+  worksheetInputSchema,
+  slidesInputSchema,
+  nafsDrillInputSchema,
+  studioDocxInputSchema,
+};
+
+function buildStudioMediaParts(input: { imageDataUrl?: string; pdfDataUrl?: string }) {
+  const parts: Array<
+    | { type: "image_url"; image_url: { url: string; detail: "high" } }
+    | { type: "file_url"; file_url: { url: string; mime_type: "application/pdf" } }
+  > = [];
+  if (input.imageDataUrl) {
+    parts.push({ type: "image_url", image_url: { url: input.imageDataUrl, detail: "high" } });
+  }
+  if (input.pdfDataUrl) {
+    parts.push({ type: "file_url", file_url: { url: input.pdfDataUrl, mime_type: "application/pdf" } });
+  }
+  return parts;
+}
 
 const voiceToEvidenceInputSchema = z.object({
   roleTitle: z.string().trim().min(2).max(120).default("معلم"),
@@ -87,7 +118,9 @@ export const studioRouter = router({
       ? "دورة التعلم الخماسية 5E (التهيئة، الاستكشاف، الشرح، التوسع، التقويم)"
       : input.framework === "bloom"
         ? "تصنيف بلوم المعرفي المتدرج"
-        : "التعلم النشط والتمايز";
+        : input.framework === "kg-weekly"
+          ? "خطة وحدة أسبوعية لرياض الأطفال (الحلقة، الأركان التعليمية، اللقاء الأخير، اللعب بالخارج، القصة، الملاحظة النمائية)"
+          : "التعلم النشط والتمايز";
 
     const userParts: Message["content"] = [
       {
@@ -103,7 +136,7 @@ export const studioRouter = router({
 - homework (string)
 - madrasatiFormattedText (string: نص مرتب ومنسق جاهز للنسخ واللصق مباشرة في منصة مدرستي)`,
       },
-      ...(input.imageDataUrl ? [{ type: "image_url" as const, image_url: { url: input.imageDataUrl, detail: "high" as const } }] : []),
+      ...buildStudioMediaParts(input),
     ];
 
     const res = await invokeLLM({
@@ -120,12 +153,10 @@ export const studioRouter = router({
   }),
 
   generateWorksheet: aiProcedure("generateWorksheet", worksheetInputSchema).mutation(async ({ input }) => {
-    const res = await invokeLLM({
-      messages: [
-        { role: "system", content: "أنت خبير إعداد أوراق عمل متمايزة للمدارس السعودية. أرجع JSON عربي صالح فقط." },
-        {
-          role: "user",
-          content: `أنشئ ورقة عمل متمايزة بـ 3 مستويات لمادة "${input.subject}"، الصف "${input.grade}"، الدرس "${input.topic}".${input.objective ? ` الهدف: ${input.objective}` : ""}
+    const userParts: Message["content"] = [
+      {
+        type: "text",
+        text: `أنشئ ورقة عمل متمايزة بـ 3 مستويات لمادة "${input.subject}"، الصف "${input.grade}"، الدرس "${input.topic}".${input.objective ? ` الهدف: ${input.objective}` : ""}
 أرجع JSON يحتوي على:
 - title (string)
 - keyVocabulary (array of { term: string, definition: string })
@@ -133,6 +164,16 @@ export const studioRouter = router({
   - remedial ({ label: "المستوى العلاجي", instructions: string, questions: array of { q: string, answer: string } })
   - standard ({ label: "المستوى المتوسط", instructions: string, questions: array of { q: string, answer: string } })
   - enrichment ({ label: "المستوى الإثرائي", instructions: string, questions: array of { q: string, answer: string } })`,
+      },
+      ...buildStudioMediaParts(input),
+    ];
+
+    const res = await invokeLLM({
+      messages: [
+        { role: "system", content: "أنت خبير إعداد أوراق عمل متمايزة للمدارس السعودية. أرجع JSON عربي صالح فقط." },
+        {
+          role: "user",
+          content: userParts,
         },
       ],
       maxTokens: AI_MAX_OUTPUT_TOKENS,
@@ -143,16 +184,24 @@ export const studioRouter = router({
   }),
 
   generateSlides: aiProcedure("generateSlides", slidesInputSchema).mutation(async ({ input }) => {
+    const userParts: Message["content"] = [
+      {
+        type: "text",
+        text: `صمّم عرضاً تقديمياً تعليمياً من ${input.slideCount} شرائح لمادة "${input.subject}"، الصف "${input.grade}"، موضوع "${input.topic}".
+أرجع JSON يحتوي على:
+- title (string)
+- subtitle (string)
+- slides (array of { title: string, bullets: array of string, notes: string })`,
+      },
+      ...buildStudioMediaParts(input),
+    ];
+
     const res = await invokeLLM({
       messages: [
         { role: "system", content: "أنت مصمم عروض تقديمية تعليمية عربية RTL للمناهج السعودية. أرجع JSON عربي صالح فقط دون أي مفاتيح إجابة." },
         {
           role: "user",
-          content: `صمّم عرضاً تقديمياً تعليمياً من ${input.slideCount} شرائح لمادة "${input.subject}"، الصف "${input.grade}"، موضوع "${input.topic}".
-أرجع JSON يحتوي على:
-- title (string)
-- subtitle (string)
-- slides (array of { title: string, bullets: array of string, notes: string })`,
+          content: userParts,
         },
       ],
       maxTokens: AI_MAX_OUTPUT_TOKENS,
@@ -211,7 +260,7 @@ export const studioRouter = router({
 - specTable (array of { skill: string, cognitiveLevel: string, weightPercent: number, questionNumbers: array of number })
 - questions (array of { number: number, type: "mcq"|"short"|"tf", cognitiveLevel: string, stem: string, options: array of string, correctAnswer: string, rationale: string, marks: number })`,
       },
-      ...(input.imageDataUrl ? [{ type: "image_url" as const, image_url: { url: input.imageDataUrl, detail: "high" as const } }] : []),
+      ...buildStudioMediaParts(input),
     ];
 
     const res = await invokeLLM({
@@ -334,4 +383,10 @@ ${input.transcriptText ? `\nالنص المُملَى:\n${input.transcriptText}`
       slideCount: pptx.slideCount,
     };
   }),
+
+  exportDocx: protectedProcedure
+    .input(studioDocxInputSchema)
+    .mutation(async ({ input }) => {
+      return exportStudioDocx(input);
+    }),
 });

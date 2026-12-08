@@ -1,11 +1,14 @@
 import React, { useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
+import QRCode from "qrcode";
 import { trpc } from "@/lib/trpc";
 import { useUserStore } from "@/stores/userStore";
+import { adaptNafsQuestionsToOnlineExam } from "@shared/nafs-exam-adapter";
 import {
   Sparkles, BookOpen, Layers, Presentation, ClipboardCheck, Mic, Square,
   Copy, Download, Save, Upload, GraduationCap, CheckCircle2, AlertTriangle, Loader2, ArrowRight,
+  FileText, QrCode, ExternalLink, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -43,10 +46,18 @@ export default function TeacherStudioPage() {
   const [grade, setGrade] = useState("الصف الخامس الابتدائي");
   const [stage, setStage] = useState<"ابتدائي" | "متوسط" | "ثانوي" | "رياض أطفال">("ابتدائي");
   const [topic, setTopic] = useState("");
-  const [framework, setFramework] = useState<"5e" | "bloom" | "active">("5e");
+  const [framework, setFramework] = useState<"5e" | "bloom" | "active" | "kg-weekly">("5e");
   const [durationMinutes, setDurationMinutes] = useState(45);
   const [notes, setNotes] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>();
+  const [pdfDataUrl, setPdfDataUrl] = useState<string | undefined>();
+  const [pdfFileName, setPdfFileName] = useState<string | undefined>();
+  const [publishedCapsule, setPublishedCapsule] = useState<{
+    token: string;
+    url: string;
+    qrDataUrl: string;
+    questionCount: number;
+  } | null>(null);
 
   // Slides / NAFS / Voice / Training specific
   const [slideCount, setSlideCount] = useState(7);
@@ -78,18 +89,115 @@ export default function TeacherStudioPage() {
   const nafsMut = trpc.studio.generateNafsDrill.useMutation();
   const voiceMut = trpc.studio.voiceToEvidence.useMutation();
   const trnMut = trpc.studio.generateTrainingKit.useMutation();
+  const exportDocxMut = trpc.studio.exportDocx.useMutation();
   const createWorkMut = trpc.domain.work.create.useMutation();
+  const saveReportDraftMut = trpc.domain.reportDraft.save.useMutation();
+  const createOnlineExamMut = trpc.onlineExam.create.useMutation();
+  const trpcUtils = trpc.useUtils();
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
       toast.error("يُسمح بصور PNG أو JPEG أو WebP فقط");
       return;
     }
+    if (file.size > 2_800_000) {
+      toast.error("حجم الصورة يتجاوز 2.8 ميجابايت");
+      return;
+    }
     const dataUrl = await readFileAsDataUrl(file);
+    if ((pdfDataUrl?.length ?? 0) + dataUrl.length > 8_500_000) {
+      toast.error("إجمالي حجم ملف PDF والصورة معاً يتجاوز الحد المسموح (8.5 ميجابايت بعد الترميز)");
+      return;
+    }
     setImageDataUrl(dataUrl);
     toast.success("تم إرفاق صورة صفحة الدرس بنجاح");
+  };
+
+  const handlePdfPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      toast.error("يُسمح بملفات PDF فقط");
+      return;
+    }
+    if (file.size > 6_000_000) {
+      toast.error("حجم ملف PDF يتجاوز 6 ميجابايت");
+      return;
+    }
+    const dataUrl = await readFileAsDataUrl(file);
+    if (!dataUrl.startsWith("data:application/pdf;base64,")) {
+      toast.error("تعذر قراءة ملف PDF بصيغة صالحة");
+      return;
+    }
+    if (dataUrl.length + (imageDataUrl?.length ?? 0) > 8_500_000) {
+      toast.error("إجمالي حجم ملف PDF والصورة معاً يتجاوز الحد المسموح (8.5 ميجابايت بعد الترميز)");
+      return;
+    }
+    setPdfDataUrl(dataUrl);
+    setPdfFileName(file.name);
+    toast.success(`تم إرفاق ملف الكتاب (${file.name}) بنجاح`);
+  };
+
+  const handleExportStudioDocx = async (payload: {
+    title: string;
+    subtitle?: string;
+    sections: Array<{ heading: string; paragraphs?: string[]; bullets?: string[] }>;
+  }) => {
+    try {
+      const safeTitle = (payload.title || "مستند استوديو سيرس").trim().slice(0, 200) || "مستند استوديو سيرس";
+      const safeSections = payload.sections
+        .filter(s => s.heading.trim())
+        .slice(0, 30)
+        .map(s => ({
+          heading: s.heading.trim().slice(0, 200),
+          paragraphs: s.paragraphs?.map(p => String(p ?? "").slice(0, 3950)).filter(Boolean).slice(0, 40),
+          bullets: s.bullets?.map(b => String(b ?? "").slice(0, 1450)).filter(Boolean).slice(0, 60),
+        }));
+      const res = await exportDocxMut.mutateAsync({
+        title: safeTitle,
+        subtitle: payload.subtitle?.trim().slice(0, 300) || undefined,
+        schoolName: schoolDisplayName,
+        author: profile.fullName || undefined,
+        sections: safeSections.length > 0 ? safeSections : [{ heading: "المحتوى", paragraphs: [safeTitle] }],
+      });
+      downloadBase64File(res.base64, res.filename, res.mimeType);
+      toast.success("تم تصدير ملف Word (.docx) العربي بنجاح");
+    } catch (err: any) {
+      toast.error("تعذر تصدير ملف Word", { description: err?.message || "تحقق من تسجيل الدخول" });
+    }
+  };
+
+  const handlePublishNafsCapsule = async () => {
+    if (!nafsResult) return;
+    const adapted = adaptNafsQuestionsToOnlineExam(nafsResult.questions);
+    if (adapted.length === 0) {
+      toast.error("لا توجد أسئلة صالحة للنشر التفاعلي");
+      return;
+    }
+    try {
+      const created = await createOnlineExamMut.mutateAsync({
+        title: String(nafsResult.title ?? `كبسولة تدريب: ${topic}`).slice(0, 255),
+        subject: subject.trim() || "مادة دراسية",
+        grade: grade.trim() || "صف دراسي",
+        semester: "الفصل الدراسي الحالي",
+        duration: `${Math.max(10, adapted.length * 2)} دقيقة`,
+        themeId: "teal",
+        fontFamily: "Cairo",
+        questions: adapted,
+      });
+      const token = String(created?.token ?? "");
+      if (!token) throw new Error("لم يتم استلام رابط الكبسولة");
+      const url = `${window.location.origin}/exam/${token}`;
+      const qrDataUrl = await QRCode.toDataURL(url, { width: 240, margin: 1 });
+      setPublishedCapsule({ token, url, qrDataUrl, questionCount: adapted.length });
+      toast.success("تم نشر كبسولة التدريب التفاعلية للطلاب مع رمز QR");
+    } catch (err: any) {
+      toast.error("تعذر نشر كبسولة التدريب", { description: err?.message || "تحقق من تسجيل الدخول" });
+    }
   };
 
   const toggleRecording = async () => {
@@ -122,13 +230,39 @@ export default function TeacherStudioPage() {
     }
   };
 
-  const saveToCloudWork = async (title: string, _summary: string, category: "report" | "evidence" | "plan" = "report") => {
+  const saveToCloudWork = async (title: string, summary: string, category: "report" | "evidence" | "plan" = "report", implementationText?: string) => {
     try {
+      const workType = category === "evidence" ? "portfolio" : "report";
       const created = await createWorkMut.mutateAsync({
-        type: category === "evidence" ? "portfolio" : "report",
+        type: workType,
         title: title.slice(0, 180),
       });
-      toast.success("تم الحفظ في سحابة أعمالك الرسمية", created?.id ? {
+      if (workType === "report" && created?.id) {
+        let expectedRevision = 0;
+        try {
+          const existing = await trpcUtils.domain.reportDraft.get.fetch({ workItemId: created.id });
+          if (typeof existing?.draft?.revision === "number") {
+            expectedRevision = existing.draft.revision;
+          }
+        } catch {
+          expectedRevision = 0;
+        }
+        const safeSummary = (summary || title).slice(0, 19_500);
+        const safeImpl = (implementationText || "").slice(0, 19_500);
+        await saveReportDraftMut.mutateAsync({
+          workItemId: created.id,
+          expectedRevision,
+          templateId: "custom",
+          themeId: "classic",
+          fontFamily: "Cairo",
+          fields: {
+            summary: safeSummary,
+            ...(safeImpl ? { implementation: safeImpl } : {}),
+          },
+          evidenceAssetIds: [],
+        });
+      }
+      toast.success("تم الحفظ في سحابة أعمالك الرسمية بكامل المحتوى", created?.id ? {
         action: { label: "فتح العمل", onClick: () => navigate(`/work/${created.id}`) },
       } : undefined);
     } catch (err: any) {
@@ -208,7 +342,16 @@ export default function TeacherStudioPage() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">المرحلة</label>
-                <select value={stage} onChange={e => setStage(e.target.value as any)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
+                <select
+                  value={stage}
+                  onChange={e => {
+                    const next = e.target.value as "ابتدائي" | "متوسط" | "ثانوي" | "رياض أطفال";
+                    setStage(next);
+                    if (next === "رياض أطفال") setFramework("kg-weekly");
+                    else if (framework === "kg-weekly") setFramework("5e");
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
                   <option value="ابتدائي">ابتدائي</option>
                   <option value="متوسط">متوسط</option>
                   <option value="ثانوي">ثانوي</option>
@@ -221,6 +364,34 @@ export default function TeacherStudioPage() {
               </div>
             </div>
 
+            {/* Shared PDF + Image Attachment Bar across all 4 tabs */}
+            <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2">
+              <div className="flex items-center gap-2">
+                <label className="flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-white px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
+                  <FileText className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{pdfDataUrl ? `مرفق PDF: ${pdfFileName || "ملف الكتاب"} ✓` : "رفع PDF صفحة / وحدة من الكتاب (اختياري)"}</span>
+                  <input type="file" accept="application/pdf,.pdf" onChange={handlePdfPick} className="hidden" />
+                </label>
+                {pdfDataUrl && (
+                  <button type="button" onClick={() => { setPdfDataUrl(undefined); setPdfFileName(undefined); }} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:text-rose-600" aria-label="إزالة ملف PDF">
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-white px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
+                  <Upload className="h-4 w-4 shrink-0" />
+                  <span>{imageDataUrl ? "تم إرفاق صورة صفحة الدرس ✓" : "رفع صورة صفحة الكتاب / مسألة (اختياري)"}</span>
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleImagePick} className="hidden" />
+                </label>
+                {imageDataUrl && (
+                  <button type="button" onClick={() => setImageDataUrl(undefined)} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:text-rose-600" aria-label="إزالة الصورة">
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
             {tab === "lesson" && (
               <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
@@ -229,6 +400,7 @@ export default function TeacherStudioPage() {
                     <option value="5e">دورة التعلم الخماسية (5E)</option>
                     <option value="bloom">تصنيف بلوم المعرفي</option>
                     <option value="active">التعلم النشط والتمايز</option>
+                    {stage === "رياض أطفال" && <option value="kg-weekly">خطة وحدة أسبوعية لرياض الأطفال</option>}
                   </select>
                 </div>
                 <div>
@@ -236,12 +408,8 @@ export default function TeacherStudioPage() {
                   <input type="number" min={15} max={180} value={durationMinutes} onChange={e => setDurationMinutes(Number(e.target.value) || 45)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">صورة صفحة الكتاب (اختياري)</label>
-                  <label className="flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-teal-50/50 px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
-                    <Upload className="h-4 w-4" />
-                    <span>{imageDataUrl ? "تم إرفاق الصورة ✓" : "رفع صورة صفحة الدرس"}</span>
-                    <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleImagePick} className="hidden" />
-                  </label>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">ملاحظات أو أهداف إضافية (اختياري)</label>
+                  <input value={notes} onChange={e => setNotes(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" placeholder="مثال: التركيز على مهارات التفكير العليا..." />
                 </div>
               </div>
             )}
@@ -257,7 +425,7 @@ export default function TeacherStudioPage() {
             )}
 
             {tab === "nafs" && (
-              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">نوع الاختبار</label>
                   <select value={examType} onChange={e => setExamType(e.target.value as any)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
@@ -271,15 +439,7 @@ export default function TeacherStudioPage() {
                   <label className="mb-1 block text-xs font-bold text-slate-700">عدد الأسئلة (3–20)</label>
                   <input type="number" min={3} max={20} value={questionCount} onChange={e => setQuestionCount(Math.min(20, Math.max(3, Number(e.target.value) || 6)))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">صورة نص أو مسألة (اختياري)</label>
-                  <label className="flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-teal-50/50 px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
-                    <Upload className="h-4 w-4" />
-                    <span>{imageDataUrl ? "تم إرفاق الصورة ✓" : "رفع صورة سؤال/صفحة"}</span>
-                    <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleImagePick} className="hidden" />
-                  </label>
-                </div>
-                <div className="sm:col-span-3">
+                <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-bold text-slate-700">نص مرجعي إضافي (اختياري)</label>
                   <textarea value={sourceText} onChange={e => setSourceText(e.target.value)} rows={2} className="w-full rounded-xl border border-slate-300 p-2.5 text-sm" placeholder="الصق فقرة من الدرس أو نواتج التعلم المستهدفة..." />
                 </div>
@@ -292,7 +452,7 @@ export default function TeacherStudioPage() {
                   disabled={lessonMut.isPending || !topic.trim()}
                   onClick={async () => {
                     try {
-                      const res = await lessonMut.mutateAsync({ subject, grade, stage, topic, framework, durationMinutes, notes: notes || undefined, imageDataUrl });
+                      const res = await lessonMut.mutateAsync({ subject, grade, stage, topic, framework, durationMinutes, notes: notes || undefined, imageDataUrl, pdfDataUrl });
                       setLessonResult(res.plan);
                       toast.success("تم إعداد تحضير الدرس بنجاح");
                     } catch (err: any) { toast.error(err?.message || "تعذر توليد التحضير"); }
@@ -307,7 +467,7 @@ export default function TeacherStudioPage() {
                   disabled={worksheetMut.isPending || !topic.trim()}
                   onClick={async () => {
                     try {
-                      const res = await worksheetMut.mutateAsync({ subject, grade, topic, objective: notes || undefined });
+                      const res = await worksheetMut.mutateAsync({ subject, grade, topic, objective: notes || undefined, imageDataUrl, pdfDataUrl });
                       setWorksheetResult(res.worksheet);
                       toast.success("تم توليد ورقة العمل المتمايزة (3 مستويات)");
                     } catch (err: any) { toast.error(err?.message || "تعذر توليد ورقة العمل"); }
@@ -322,7 +482,7 @@ export default function TeacherStudioPage() {
                   disabled={slidesMut.isPending || !topic.trim()}
                   onClick={async () => {
                     try {
-                      const res = await slidesMut.mutateAsync({ subject, grade, topic, slideCount, schoolName: schoolDisplayName, presenter: profile.fullName || undefined });
+                      const res = await slidesMut.mutateAsync({ subject, grade, topic, slideCount, schoolName: schoolDisplayName, presenter: profile.fullName || undefined, imageDataUrl, pdfDataUrl });
                       setSlidesResult(res);
                       toast.success(`تم إنشاء عرض PowerPoint من ${res.slideCount} شرائح`);
                     } catch (err: any) { toast.error(err?.message || "تعذر توليد العرض التقديمي"); }
@@ -337,7 +497,8 @@ export default function TeacherStudioPage() {
                   disabled={nafsMut.isPending || !topic.trim()}
                   onClick={async () => {
                     try {
-                      const res = await nafsMut.mutateAsync({ subject, grade, topic, examType, questionCount, sourceText: sourceText || undefined, imageDataUrl });
+                      setPublishedCapsule(null);
+                      const res = await nafsMut.mutateAsync({ subject, grade, topic, examType, questionCount, sourceText: sourceText || undefined, imageDataUrl, pdfDataUrl });
                       setNafsResult(res.drill);
                       toast.success("تم توليد الاختبار وجدول المواصفات");
                     } catch (err: any) { toast.error(err?.message || "تعذر توليد الاختبار"); }
@@ -463,7 +624,31 @@ export default function TeacherStudioPage() {
                   <Copy className="ml-1.5 h-4 w-4" />
                   نسخ مهيّأ لمدرستي
                 </Button>
-                <Button size="sm" onClick={() => saveToCloudWork(`تحضير درس: ${lessonResult.title ?? topic}`, String(lessonResult.madrasatiFormattedText ?? lessonResult.warmup ?? ""), "plan")}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={exportDocxMut.isPending}
+                  onClick={() =>
+                    handleExportStudioDocx({
+                      title: String(lessonResult.title ?? topic),
+                      subtitle: `${subject} — ${grade} (${stage})`,
+                      sections: [
+                        ...(lessonResult.warmup ? [{ heading: "التهيئة", paragraphs: [String(lessonResult.warmup)] }] : []),
+                        ...(Array.isArray(lessonResult.objectives)
+                          ? [{ heading: "الأهداف التعليمية", bullets: lessonResult.objectives.map((o: any) => `${String(o.text ?? o)}${o.bloomLevel ? ` (${o.bloomLevel})` : ""}`) }]
+                          : []),
+                        ...(Array.isArray(lessonResult.stages)
+                          ? [{ heading: "مراحل تنفيذ الدرس", bullets: lessonResult.stages.map((st: any) => `${st.name} (${st.durationMinutes ?? ""} د) — المعلم: ${st.teacherRole ?? ""} | الطالب: ${st.studentRole ?? ""}`) }]
+                          : []),
+                        ...(lessonResult.homework ? [{ heading: "الواجب المنزلي", paragraphs: [String(lessonResult.homework)] }] : []),
+                      ],
+                    })
+                  }
+                >
+                  <FileText className="ml-1.5 h-4 w-4" />
+                  تصدير Word (.docx)
+                </Button>
+                <Button size="sm" onClick={() => saveToCloudWork(`تحضير درس: ${lessonResult.title ?? topic}`, String(lessonResult.warmup ?? lessonResult.title ?? topic), "plan", String(lessonResult.madrasatiFormattedText ?? JSON.stringify(lessonResult, null, 2)))}>
                   <Save className="ml-1.5 h-4 w-4" />
                   حفظ في سحابة أعمالي
                 </Button>
@@ -508,7 +693,33 @@ export default function TeacherStudioPage() {
           <section className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
               <h2 className="text-lg font-black text-slate-900">{String(worksheetResult.title ?? topic)}</h2>
-              <Button size="sm" variant="outline" onClick={() => window.print()}>طباعة ورقة العمل</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={exportDocxMut.isPending}
+                  onClick={() =>
+                    handleExportStudioDocx({
+                      title: String(worksheetResult.title ?? topic),
+                      subtitle: `ورقة عمل متمايزة — ${subject} — ${grade}`,
+                      sections: (["remedial", "standard", "enrichment"] as const)
+                        .map(k => worksheetResult.levels?.[k])
+                        .filter(Boolean)
+                        .map((lvl: any) => ({
+                          heading: String(lvl.label ?? "مستوى"),
+                          paragraphs: lvl.instructions ? [String(lvl.instructions)] : [],
+                          bullets: Array.isArray(lvl.questions)
+                            ? lvl.questions.map((item: any, idx: number) => `${idx + 1}. ${String(item.q ?? item)}${item.answer ? ` — الإجابة: ${item.answer}` : ""}`)
+                            : [],
+                        })),
+                    })
+                  }
+                >
+                  <FileText className="ml-1.5 h-4 w-4" />
+                  تصدير Word (.docx)
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => window.print()}>طباعة ورقة العمل</Button>
+              </div>
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               {(["remedial", "standard", "enrichment"] as const).map(levelKey => {
@@ -565,11 +776,80 @@ export default function TeacherStudioPage() {
           <section className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
               <h2 className="text-lg font-black text-slate-900">{String(nafsResult.title ?? topic)}</h2>
-              <Button size="sm" onClick={() => saveToCloudWork(`اختبار ${nafsResult.title ?? topic}`, JSON.stringify(nafsResult.specTable ?? []), "report")}>
-                <Save className="ml-1.5 h-4 w-4" />
-                حفظ في أعمالي
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white"
+                  disabled={createOnlineExamMut.isPending}
+                  onClick={handlePublishNafsCapsule}
+                >
+                  {createOnlineExamMut.isPending ? <Loader2 className="ml-1.5 h-4 w-4 animate-spin" /> : <QrCode className="ml-1.5 h-4 w-4" />}
+                  نشر كبسولة تدريب تفاعلية للطلاب (رابط + QR)
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={exportDocxMut.isPending}
+                  onClick={() =>
+                    handleExportStudioDocx({
+                      title: String(nafsResult.title ?? topic),
+                      subtitle: `${subject} — ${grade}`,
+                      sections: [
+                        ...(nafsResult.instructions ? [{ heading: "تعليمات الاختبار", paragraphs: [String(nafsResult.instructions)] }] : []),
+                        {
+                          heading: "الأسئلة ونموذج الإجابة",
+                          bullets: Array.isArray(nafsResult.questions)
+                            ? nafsResult.questions.map((q: any, idx: number) => `س${q.number ?? idx + 1}: ${String(q.stem ?? "")}${Array.isArray(q.options) && q.options.length ? ` | الخيارات: ${q.options.join(" / ")}` : ""} — الإجابة: ${String(q.correctAnswer ?? "")}`)
+                            : [],
+                        },
+                      ],
+                    })
+                  }
+                >
+                  <FileText className="ml-1.5 h-4 w-4" />
+                  تصدير Word (.docx)
+                </Button>
+                <Button size="sm" onClick={() => saveToCloudWork(`اختبار ${nafsResult.title ?? topic}`, String(nafsResult.instructions ?? nafsResult.title ?? topic), "report", JSON.stringify(nafsResult.questions ?? [], null, 2))}>
+                  <Save className="ml-1.5 h-4 w-4" />
+                  حفظ في أعمالي
+                </Button>
+              </div>
             </div>
+            {publishedCapsule && (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-300 bg-emerald-50/80 p-4">
+                <div className="space-y-2 flex-1 min-w-[220px]">
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-0.5 text-xs font-bold text-white">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    كبسولة التدريب التفاعلية منشورة ({publishedCapsule.questionCount} أسئلة)
+                  </div>
+                  <p className="text-xs text-emerald-950">شارك الرابط أو رمز QR مع الطلاب للتدرب المباشر والتصحيح الآلي الفوري دون تسجيل حساب للطالب:</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 break-all" dir="ltr">{publishedCapsule.url}</code>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        navigator.clipboard.writeText(publishedCapsule.url);
+                        toast.success("تم نسخ رابط الكبسولة التفاعلية");
+                      }}
+                    >
+                      <Copy className="ml-1.5 h-3.5 w-3.5" />
+                      نسخ الرابط
+                    </Button>
+                    <a
+                      href={publishedCapsule.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      معاينة صفحة الطالب
+                    </a>
+                  </div>
+                </div>
+                <img src={publishedCapsule.qrDataUrl} alt="رمز QR لكبسولة التدريب" className="h-32 w-32 rounded-xl border border-emerald-200 bg-white p-1.5 shadow-sm" />
+              </div>
+            )}
             {Array.isArray(nafsResult.questions) && (
               <div className="space-y-3">
                 {nafsResult.questions.map((q: any, i: number) => (
@@ -601,10 +881,40 @@ export default function TeacherStudioPage() {
                 <h2 className="text-lg font-black text-slate-900">{String(voiceResult.title ?? "بطاقة تقرير وشاهد")}</h2>
                 <p className="text-xs text-teal-700">المعيار المقترح: {String(voiceResult.suggestedCriterion ?? criterionHint)}</p>
               </div>
-              <Button size="sm" onClick={() => saveToCloudWork(String(voiceResult.title ?? "شاهد صوتي"), String(voiceResult.summary ?? ""), "evidence")}>
-                <Save className="ml-1.5 h-4 w-4" />
-                حفظ كشاهد سحابي
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={exportDocxMut.isPending}
+                  onClick={() =>
+                    handleExportStudioDocx({
+                      title: String(voiceResult.title ?? "بطاقة تقرير وشاهد"),
+                      subtitle: `المعيار: ${String(voiceResult.suggestedCriterion ?? criterionHint)}`,
+                      sections: [
+                        { heading: "ملخص التقرير والشاهد", paragraphs: [String(voiceResult.summary ?? "")] },
+                        {
+                          heading: "بيانات التوثيق",
+                          bullets: [
+                            `تاريخ التنفيذ: ${String(voiceResult.executionDate ?? "[غير مذكور — يُكمَل يدوياً]")}`,
+                            `عدد المستفيدين: ${String(voiceResult.beneficiariesCount ?? "[غير مذكور — يُكمَل يدوياً]")}`,
+                            ...(voiceResult.impactEvidence ? [`شاهد الأثر: ${String(voiceResult.impactEvidence)}`] : []),
+                          ],
+                        },
+                        ...(Array.isArray(voiceResult.objectives) && voiceResult.objectives.length
+                          ? [{ heading: "الأهداف", bullets: voiceResult.objectives.map(String) }]
+                          : []),
+                      ],
+                    })
+                  }
+                >
+                  <FileText className="ml-1.5 h-4 w-4" />
+                  تصدير Word (.docx)
+                </Button>
+                <Button size="sm" onClick={() => saveToCloudWork(String(voiceResult.title ?? "شاهد صوتي"), String(voiceResult.summary ?? ""), "report", String(voiceResult.impactEvidence ?? voiceResult.transcript ?? ""))}>
+                  <Save className="ml-1.5 h-4 w-4" />
+                  حفظ كشاهد سحابي
+                </Button>
+              </div>
             </div>
             <p className="text-sm leading-7 text-slate-800">{String(voiceResult.summary ?? "")}</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
@@ -627,10 +937,39 @@ export default function TeacherStudioPage() {
                 <h2 className="text-lg font-black text-slate-900">{String(trnResult.kit.title ?? trnTitle)}</h2>
                 <p className="text-xs text-slate-600">{String(trnResult.kit.generalGoal ?? "")}</p>
               </div>
-              <Button onClick={() => downloadBase64File(trnResult.pptxBase64, trnResult.filename, "application/vnd.openxmlformats-officedocument.presentationml.presentation")}>
-                <Download className="ml-1.5 h-4 w-4" />
-                تحميل عرض الحقيبة (.pptx)
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={exportDocxMut.isPending}
+                  onClick={() =>
+                    handleExportStudioDocx({
+                      title: String(trnResult.kit.title ?? trnTitle),
+                      subtitle: `حقيبة تدريبية — ${trnAudience} (${trnHours} ساعات)`,
+                      sections: [
+                        ...(trnResult.kit.generalGoal ? [{ heading: "الهدف العام", paragraphs: [String(trnResult.kit.generalGoal)] }] : []),
+                        ...(Array.isArray(trnResult.kit.detailedObjectives)
+                          ? [{ heading: "الأهداف التفصيلية", bullets: trnResult.kit.detailedObjectives.map(String) }]
+                          : []),
+                        ...(Array.isArray(trnResult.kit.sessions)
+                          ? trnResult.kit.sessions.map((s: any, idx: number) => ({
+                              heading: `الجلسة ${s.number ?? idx + 1}: ${String(s.title ?? "")}`,
+                              paragraphs: s.trainerNotes ? [`إرشادات المدرب: ${String(s.trainerNotes)}`] : [],
+                              bullets: Array.isArray(s.activities) ? s.activities.map(String) : [],
+                            }))
+                          : []),
+                      ],
+                    })
+                  }
+                >
+                  <FileText className="ml-1.5 h-4 w-4" />
+                  تصدير Word (.docx)
+                </Button>
+                <Button onClick={() => downloadBase64File(trnResult.pptxBase64, trnResult.filename, "application/vnd.openxmlformats-officedocument.presentationml.presentation")}>
+                  <Download className="ml-1.5 h-4 w-4" />
+                  تحميل عرض الحقيبة (.pptx)
+                </Button>
+              </div>
             </div>
             {Array.isArray(trnResult.kit.sessions) && (
               <div className="space-y-3">

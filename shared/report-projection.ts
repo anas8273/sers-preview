@@ -91,6 +91,40 @@ const visitFields: readonly ReportFieldDefinition[] = [
   { key: "generalNotes", label: "ملاحظات عامة", type: "textarea", maxLength: 20_000, rows: 4 },
 ];
 
+const plcMinutesFields: readonly ReportFieldDefinition[] = [
+  { key: "plcTitle", label: "اسم مجتمع التعلم المهني (PLC)", type: "text", maxLength: 500 },
+  { key: "sessionDate", label: "تاريخ الجلسة", type: "date", maxLength: 32 },
+  { key: "facilitator", label: "قائد / ميسّر المجتمع", type: "text", maxLength: 500 },
+  { key: "members", label: "الأعضاء المشاركون", type: "list", maxLength: 2000 },
+  { key: "focusSkill", label: "المهارة أو ناتج التعلم المستهدف", type: "text", maxLength: 1000 },
+  { key: "dataEvidence", label: "بيانات الطلاب ومؤشرات نافس المحللة", type: "textarea", maxLength: 20_000, rows: 4 },
+  { key: "agreedInterventions", label: "التدخلات التدريسية المتفق عليها", type: "list", maxLength: 2000 },
+  { key: "nextSessionGoal", label: "هدف الجلسة القادمة وموعد المتابعة", type: "textarea", maxLength: 20_000, rows: 3 },
+];
+
+const lessonStudyFields: readonly ReportFieldDefinition[] = [
+  { key: "studyTopic", label: "موضوع بحث الدرس", type: "text", maxLength: 500 },
+  { key: "subject", label: "المادة الدراسية", type: "text", maxLength: 500 },
+  { key: "grade", label: "الصف الدراسي", type: "text", maxLength: 255 },
+  { key: "studyDate", label: "تاريخ تنفيذ الدرس البحثي", type: "date", maxLength: 32 },
+  { key: "teamMembers", label: "فريق بحث الدرس", type: "list", maxLength: 2000 },
+  { key: "researchGoal", label: "الهدف البحثي طويل المدى", type: "textarea", maxLength: 20_000, rows: 4 },
+  { key: "lessonDesignNotes", label: "تصميم الدرس والفرضيات التدريسية", type: "textarea", maxLength: 20_000, rows: 5 },
+  { key: "observationFindings", label: "نتائج الملاحظة الصفية وتعلّم الطلاب", type: "textarea", maxLength: 20_000, rows: 5 },
+  { key: "revisions", label: "التعديلات المقترحة للدورة القادمة", type: "list", maxLength: 2000 },
+];
+
+const actionResearchFields: readonly ReportFieldDefinition[] = [
+  { key: "researchTitle", label: "عنوان البحث الإجرائي", type: "text", maxLength: 500 },
+  { key: "researcher", label: "الباحث / المعلم", type: "text", maxLength: 500 },
+  { key: "academicTerm", label: "الفصل الدراسي", type: "text", maxLength: 255 },
+  { key: "problemStatement", label: "تحديد المشكلة التربوية وأدلتها", type: "textarea", maxLength: 20_000, rows: 5 },
+  { key: "researchQuestions", label: "أسئلة البحث الإجرائي", type: "list", maxLength: 2000 },
+  { key: "interventionPlan", label: "خطة الإجراء والتدخل التربوي", type: "textarea", maxLength: 20_000, rows: 5 },
+  { key: "measurementTools", label: "أدوات جمع البيانات (قبلي/بعدي)", type: "list", maxLength: 2000 },
+  { key: "findings", label: "النتائج وتفسير الأثر", type: "textarea", maxLength: 20_000, rows: 5 },
+];
+
 function mergeFields(extra: readonly ReportFieldDefinition[]) {
   const seen = new Set<string>();
   return [...baseFields, ...extra].filter(field => !seen.has(field.key) && (seen.add(field.key), true));
@@ -104,6 +138,9 @@ export const REPORT_TEMPLATE_DEFINITIONS: Readonly<Record<string, ReportTemplate
   "workshop-plan": { id: "workshop-plan", label: "خطة ورشة", version: 1, fields: mergeFields(workshopFields) },
   "meeting-report": { id: "meeting-report", label: "محضر/تقرير اجتماع", version: 1, fields: mergeFields(meetingFields) },
   "visit-report": { id: "visit-report", label: "تقرير زيارة", version: 1, fields: mergeFields(visitFields) },
+  "plc-minutes": { id: "plc-minutes", label: "محضر مجتمع تعلم مهني PLC", version: 1, fields: mergeFields(plcMinutesFields) },
+  "lesson-study": { id: "lesson-study", label: "تقرير بحث الدرس", version: 1, fields: mergeFields(lessonStudyFields) },
+  "action-research": { id: "action-research", label: "ملخص بحث إجرائي", version: 1, fields: mergeFields(actionResearchFields) },
 };
 
 export const REPORT_TEMPLATE_OPTIONS = Object.values(REPORT_TEMPLATE_DEFINITIONS).map(({ id, label }) => ({ id, label }));
