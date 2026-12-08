@@ -13,8 +13,10 @@ import {
   ArrowLeft, User, GraduationCap, Award, Briefcase,
   Target, Plus, Trash2, Save, Eye,
   Sparkles, FolderOpen, ChevronLeft, Loader2,
-  FileDown, Printer, Maximize2, Minimize2, Building2, Star, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert, Link2, FileText, Cloud, HardDrive, ExternalLink, UploadCloud
+  FileDown, Printer, Maximize2, Minimize2, Building2, Star, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert, Link2, FileText, Cloud, HardDrive, ExternalLink, UploadCloud,
+  QrCode, LockKeyhole, Globe, ShieldCheck, ListOrdered, Copy, Check, KeyRound
 } from "lucide-react";
+import QRCode from "qrcode";
 import PortfolioReferencePanel from "@/components/PortfolioReferencePanel";
 import type { PortfolioEntry } from "@shared/portfolio-projection";
 import { Button } from "@/components/ui/button";
@@ -208,15 +210,173 @@ function saveLinkedWorkId(workId: number | null) {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// Per-Criterion Scannable QR Helper
+// ═══════════════════════════════════════════════════════════════
+
+type PortfolioAccessMode = "public_summary" | "pin_protected";
+
+function CriterionQrBadge({ url, label, borderColor }: { url: string; label: string; borderColor: string }) {
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!url) {
+      setQrDataUrl("");
+      return;
+    }
+    void QRCode.toDataURL(url, {
+      width: 140,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    })
+      .then((dataUrl) => {
+        if (!cancelled) setQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: "#ffffff",
+        border: `1px solid ${borderColor}`,
+        borderRadius: "8px",
+        padding: "4px",
+        minWidth: "66px",
+        flexShrink: 0,
+      }}
+      title={url}
+    >
+      {qrDataUrl ? (
+        <img
+          src={qrDataUrl}
+          alt={`رمز QR — ${label}`}
+          style={{ width: "54px", height: "54px", display: "block", borderRadius: "4px" }}
+        />
+      ) : (
+        <div style={{ width: "54px", height: "54px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "9px", color: "#64748b" }}>
+          QR
+        </div>
+      )}
+      <span style={{ fontSize: "8px", fontWeight: 700, color: "#334155", marginTop: "2px", textAlign: "center", lineHeight: 1.2 }}>
+        {label}
+      </span>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
 // Portfolio Preview Component
 // ═══════════════════════════════════════════════════════════════
 
-function PortfolioPreview({ data, theme, fontFamily }: { data: PortfolioData; theme: ThemeConfig; fontFamily: string }) {
+function PortfolioPreview({
+  data,
+  theme,
+  fontFamily,
+  shareReferenceBaseUrl,
+  accessMode,
+  supervisorReadOnly,
+}: {
+  data: PortfolioData;
+  theme: ThemeConfig;
+  fontFamily: string;
+  shareReferenceBaseUrl: string;
+  accessMode: PortfolioAccessMode;
+  supervisorReadOnly: boolean;
+}) {
   const p = data.personalInfo;
+  const nonEmptyGoals = data.goals.filter((g) => g.trim());
+  const firstValidEvidenceUrl = useMemo(() => {
+    for (const ev of data.evidences) {
+      const safe = safeExternalHttpUrl(ev.url);
+      if (safe) return safe;
+    }
+    return null;
+  }, [data.evidences]);
+
+  const criterionQrUrl = useCallback(
+    (criterionId: string) => {
+      if (criterionId === "evidences" && firstValidEvidenceUrl && !shareReferenceBaseUrl.includes("/output/")) {
+        return firstValidEvidenceUrl;
+      }
+      const cleanBase = shareReferenceBaseUrl.split("#")[0];
+      return `${cleanBase}#criterion-${criterionId}`;
+    },
+    [firstValidEvidenceUrl, shareReferenceBaseUrl],
+  );
+
+  const tocItems = useMemo(() => {
+    const items: { id: string; title: string; countLabel: string }[] = [
+      {
+        id: "personal",
+        title: "البيانات الشخصية والهوية المهنية",
+        countLabel: `${Object.values(p).filter((v) => v.trim()).length} / 8 حقول`,
+      },
+    ];
+    if (data.certificates.length > 0) {
+      items.push({
+        id: "certificates",
+        title: "الدورات التدريبية والشهادات",
+        countLabel: `${data.certificates.length} شهادة`,
+      });
+    }
+    if (data.achievements.length > 0) {
+      items.push({
+        id: "achievements",
+        title: "الإنجازات والجوائز المهنية",
+        countLabel: `${data.achievements.length} إنجاز`,
+      });
+    }
+    if (data.activities.length > 0) {
+      items.push({
+        id: "activities",
+        title: "الأنشطة والمبادرات",
+        countLabel: `${data.activities.length} نشاط`,
+      });
+    }
+    if (data.evidences.length > 0) {
+      items.push({
+        id: "evidences",
+        title: "الشواهد والمرفقات الموثقة",
+        countLabel: `${data.evidences.length} شاهد`,
+      });
+    }
+    if (nonEmptyGoals.length > 0 || data.notes.trim()) {
+      items.push({
+        id: "goals",
+        title: "الأهداف المهنية والانعكاس التطويري",
+        countLabel: `${nonEmptyGoals.length} هدف`,
+      });
+    }
+    return items;
+  }, [data.achievements.length, data.activities.length, data.certificates.length, data.evidences.length, data.notes, nonEmptyGoals.length, p]);
+
+  const handleTocClick = (event: React.MouseEvent<HTMLAnchorElement>, criterionId: string) => {
+    const target = document.getElementById(`criterion-${criterionId}`);
+    if (target) {
+      event.preventDefault();
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   return (
     <div style={{ width: "210mm", minHeight: "297mm", fontFamily: `'${fontFamily}', sans-serif`, direction: "rtl", background: "#fff" }}>
       {/* Cover Page */}
       <div style={{ width: "210mm", height: "297mm", background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", color: theme.headerText, padding: "40px", textAlign: "center", pageBreakAfter: "always" }}>
+        {supervisorReadOnly && (
+          <div style={{ marginBottom: "18px", padding: "6px 16px", borderRadius: "999px", backgroundColor: "rgba(255,255,255,0.2)", border: "1px solid rgba(255,255,255,0.35)", fontSize: "11px", fontWeight: 700 }}>
+            وضع عرض مشرف دعم التميز (للقراءة فقط)
+          </div>
+        )}
         <div style={{ width: "100px", height: "100px", borderRadius: "50%", backgroundColor: "rgba(255,255,255,0.15)", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: "24px" }}>
           <span style={{ fontSize: "40px", fontWeight: "800" }}>{p.fullName ? p.fullName.charAt(0) : "م"}</span>
         </div>
@@ -227,19 +387,108 @@ function PortfolioPreview({ data, theme, fontFamily }: { data: PortfolioData; th
         <h2 style={{ fontSize: "24px", fontWeight: "700", marginTop: "16px" }}>{p.fullName || "الاسم الكامل"}</h2>
         <p style={{ fontSize: "14px", opacity: 0.8, marginTop: "8px" }}>{p.jobTitle || "المسمى الوظيفي"}</p>
         {p.school && <p style={{ fontSize: "12px", opacity: 0.6, marginTop: "4px" }}>{p.school}</p>}
+        <div style={{ marginTop: "24px", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "8px", fontSize: "10px" }}>
+          <span style={{ padding: "4px 12px", borderRadius: "999px", backgroundColor: "rgba(255,255,255,0.16)", fontWeight: 700 }}>
+            {accessMode === "pin_protected" ? "نسخة كاملة محمية برمز PIN" : "نسخة ملخص عام للمشاركة"}
+          </span>
+          <span style={{ padding: "4px 12px", borderRadius: "999px", backgroundColor: "rgba(255,255,255,0.16)", fontWeight: 700 }}>
+            فهرس تفاعلي + رموز QR لكل معيار
+          </span>
+        </div>
         <div style={{ marginTop: "40px", fontSize: "11px", opacity: 0.5 }}>
           <p>نظام السجلات التعليمية الذكي - SERS</p>
           <p style={{ marginTop: "4px" }}>{new Date().toLocaleDateString("ar-SA", { year: "numeric", month: "long" })}</p>
         </div>
       </div>
 
-      {/* Personal Info Page */}
+      {/* Interactive Table of Contents & Personal Info Page */}
       <div style={{ width: "210mm", minHeight: "297mm", padding: "32px", pageBreakAfter: "always" }}>
-        <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "16px 24px", borderRadius: "12px", marginBottom: "24px", display: "flex", alignItems: "center", gap: "12px" }}>
-          <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <span style={{ fontSize: "18px" }}>👤</span>
+        {/* Interactive Hyperlinked Table of Contents */}
+        <nav
+          aria-label="فهرس تفاعلي قابل للنقر"
+          data-testid="portfolio-interactive-toc"
+          style={{
+            marginBottom: "24px",
+            padding: "16px 20px",
+            borderRadius: "12px",
+            border: `1.5px solid ${theme.borderColor}`,
+            backgroundColor: "#f8fafc",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
+            <h2 style={{ fontSize: "16px", fontWeight: "800", color: theme.primaryColor, margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
+              فهرس تفاعلي قابل للنقر — معايير ملف الإنجاز
+            </h2>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+              <span style={{ fontSize: "10px", fontWeight: 700, padding: "2px 8px", borderRadius: "999px", backgroundColor: accessMode === "pin_protected" ? "#fef3c7" : "#e0f2fe", color: accessMode === "pin_protected" ? "#92400e" : "#075985" }}>
+                {accessMode === "pin_protected" ? "قسم محمي برمز PIN" : "قسم عام"}
+              </span>
+              {supervisorReadOnly && (
+                <span style={{ fontSize: "10px", fontWeight: 700, padding: "2px 8px", borderRadius: "999px", backgroundColor: "#ecfdf5", color: "#065f46" }}>
+                  عرض مشرف دعم التميز (للقراءة فقط)
+                </span>
+              )}
+            </div>
           </div>
-          <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>البيانات الشخصية</h2>
+          <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+            {tocItems.map((item, idx) => (
+              <li key={item.id}>
+                <a
+                  href={`#criterion-${item.id}`}
+                  onClick={(event) => handleTocClick(event, item.id)}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    padding: "8px 12px",
+                    borderRadius: "8px",
+                    backgroundColor: "#ffffff",
+                    border: `1px solid ${theme.borderColor}`,
+                    textDecoration: "none",
+                    color: "#0f172a",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                  }}
+                >
+                  <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <span
+                      style={{
+                        width: "22px",
+                        height: "22px",
+                        borderRadius: "6px",
+                        backgroundColor: theme.primaryColor,
+                        color: "#ffffff",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: "11px",
+                        fontWeight: 800,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {idx + 1}
+                    </span>
+                    <span>{item.title}</span>
+                  </span>
+                  <span style={{ fontSize: "10px", fontWeight: 600, color: theme.primaryColor, whiteSpace: "nowrap" }}>
+                    {item.countLabel}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+
+        <section id="criterion-personal">
+        <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "12px 18px", borderRadius: "12px", marginBottom: "20px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <span style={{ fontSize: "18px" }}>👤</span>
+            </div>
+            <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>البيانات الشخصية</h2>
+          </div>
+          <CriterionQrBadge url={criterionQrUrl("personal")} label="QR الهوية" borderColor={theme.borderColor} />
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", fontSize: "13px" }}>
           {[
@@ -258,15 +507,19 @@ function PortfolioPreview({ data, theme, fontFamily }: { data: PortfolioData; th
             </div>
           ))}
         </div>
+        </section>
 
         {/* Certificates */}
         {data.certificates.length > 0 && (
-          <>
-            <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "16px 24px", borderRadius: "12px", marginTop: "32px", marginBottom: "16px", display: "flex", alignItems: "center", gap: "12px" }}>
-              <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <span style={{ fontSize: "18px" }}>🎓</span>
+          <section id="criterion-certificates">
+            <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "12px 18px", borderRadius: "12px", marginTop: "32px", marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <span style={{ fontSize: "18px" }}>🎓</span>
+                </div>
+                <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الدورات والشهادات ({data.certificates.length})</h2>
               </div>
-              <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الدورات والشهادات ({data.certificates.length})</h2>
+              <CriterionQrBadge url={criterionQrUrl("certificates")} label="QR الشهادات" borderColor={theme.borderColor} />
             </div>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
               <thead>
@@ -299,23 +552,26 @@ function PortfolioPreview({ data, theme, fontFamily }: { data: PortfolioData; th
                 })}
               </tbody>
             </table>
-          </>
+          </section>
         )}
       </div>
 
       {/* Achievements & Activities Page */}
-      {(data.achievements.length > 0 || data.activities.length > 0 || data.evidences.length > 0 || data.goals.filter(g => g.trim()).length > 0) && (
+      {(data.achievements.length > 0 || data.activities.length > 0 || data.evidences.length > 0 || nonEmptyGoals.length > 0 || data.notes.trim().length > 0) && (
         <div style={{ width: "210mm", minHeight: "297mm", padding: "32px", pageBreakAfter: "always" }}>
           {data.achievements.length > 0 && (
-            <>
-              <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "16px 24px", borderRadius: "12px", marginBottom: "16px", display: "flex", alignItems: "center", gap: "12px" }}>
-                <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <span style={{ fontSize: "18px" }}>🏆</span>
+            <section id="criterion-achievements">
+              <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "12px 18px", borderRadius: "12px", marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <span style={{ fontSize: "18px" }}>🏆</span>
+                  </div>
+                  <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الإنجازات والجوائز ({data.achievements.length})</h2>
                 </div>
-                <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الإنجازات والجوائز ({data.achievements.length})</h2>
+                <CriterionQrBadge url={criterionQrUrl("achievements")} label="QR الإنجازات" borderColor={theme.borderColor} />
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "28px" }}>
-                {data.achievements.map((ach, i) => {
+                {data.achievements.map((ach) => {
                   const cat = ACHIEVEMENT_CATS.find((c) => c.value === ach.category);
                   return (
                     <div key={ach.id} style={{ padding: "14px", borderRadius: "10px", border: `1px solid ${theme.borderColor}`, backgroundColor: "#fafafa" }}>
@@ -329,16 +585,19 @@ function PortfolioPreview({ data, theme, fontFamily }: { data: PortfolioData; th
                   );
                 })}
               </div>
-            </>
+            </section>
           )}
 
           {data.activities.length > 0 && (
-            <>
-              <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "16px 24px", borderRadius: "12px", marginBottom: "16px", display: "flex", alignItems: "center", gap: "12px" }}>
-                <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <span style={{ fontSize: "18px" }}>🎯</span>
+            <section id="criterion-activities">
+              <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "12px 18px", borderRadius: "12px", marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <span style={{ fontSize: "18px" }}>🎯</span>
+                  </div>
+                  <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الأنشطة والمبادرات ({data.activities.length})</h2>
                 </div>
-                <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الأنشطة والمبادرات ({data.activities.length})</h2>
+                <CriterionQrBadge url={criterionQrUrl("activities")} label="QR الأنشطة" borderColor={theme.borderColor} />
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "28px" }}>
                 {data.activities.map((act) => {
@@ -355,14 +614,17 @@ function PortfolioPreview({ data, theme, fontFamily }: { data: PortfolioData; th
                   );
                 })}
               </div>
-            </>
+            </section>
           )}
 
           {data.evidences.length > 0 && (
-            <>
-              <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "16px 24px", borderRadius: "12px", marginBottom: "16px", display: "flex", alignItems: "center", gap: "12px" }}>
-                <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}><span style={{ fontSize: "18px" }}>📎</span></div>
-                <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الشواهد والمرفقات ({data.evidences.length})</h2>
+            <section id="criterion-evidences">
+              <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "12px 18px", borderRadius: "12px", marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}><span style={{ fontSize: "18px" }}>📎</span></div>
+                  <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الشواهد والمرفقات ({data.evidences.length})</h2>
+                </div>
+                <CriterionQrBadge url={criterionQrUrl("evidences")} label="QR الشواهد" borderColor={theme.borderColor} />
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "28px" }}>
                 {data.evidences.map((evidence, index) => (
@@ -373,33 +635,40 @@ function PortfolioPreview({ data, theme, fontFamily }: { data: PortfolioData; th
                   </div>
                 ))}
               </div>
-            </>
+            </section>
           )}
 
-          {data.goals.filter(g => g.trim()).length > 0 && (
-            <>
-              <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "16px 24px", borderRadius: "12px", marginBottom: "16px", display: "flex", alignItems: "center", gap: "12px" }}>
-                <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <span style={{ fontSize: "18px" }}>✨</span>
-                </div>
-                <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الأهداف المهنية</h2>
-              </div>
-              <div style={{ paddingRight: "8px" }}>
-                {data.goals.filter(g => g.trim()).map((goal, i) => (
-                  <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: "10px", marginBottom: "10px" }}>
-                    <span data-pdf-accent style={{ width: "24px", height: "24px", borderRadius: "50%", backgroundColor: theme.primaryColor, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: "700", flexShrink: 0 }}>{i + 1}</span>
-                    <p style={{ fontSize: "13px", color: "#374151", lineHeight: "1.8", margin: 0 }}>{goal}</p>
+          {(nonEmptyGoals.length > 0 || data.notes.trim().length > 0) && (
+            <section id="criterion-goals">
+              {nonEmptyGoals.length > 0 && (
+                <>
+                  <div data-pdf-header style={{ background: `linear-gradient(135deg, ${theme.primaryColor}, ${theme.secondaryColor})`, color: theme.headerText, padding: "12px 18px", borderRadius: "12px", marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                      <div style={{ width: "36px", height: "36px", borderRadius: "8px", backgroundColor: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                        <span style={{ fontSize: "18px" }}>✨</span>
+                      </div>
+                      <h2 style={{ fontSize: "18px", fontWeight: "800", margin: 0, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>الأهداف المهنية</h2>
+                    </div>
+                    <CriterionQrBadge url={criterionQrUrl("goals")} label="QR الأهداف" borderColor={theme.borderColor} />
                   </div>
-                ))}
-              </div>
-            </>
-          )}
+                  <div style={{ paddingRight: "8px" }}>
+                    {nonEmptyGoals.map((goal, i) => (
+                      <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: "10px", marginBottom: "10px" }}>
+                        <span data-pdf-accent style={{ width: "24px", height: "24px", borderRadius: "50%", backgroundColor: theme.primaryColor, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: "700", flexShrink: 0 }}>{i + 1}</span>
+                        <p style={{ fontSize: "13px", color: "#374151", lineHeight: "1.8", margin: 0 }}>{goal}</p>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
 
-          {data.notes && (
-            <div style={{ marginTop: "24px", padding: "16px", borderRadius: "10px", backgroundColor: "#f9fafb", border: `1px solid ${theme.borderColor}` }}>
-              <h4 style={{ fontSize: "13px", fontWeight: "700", color: theme.primaryColor, marginBottom: "8px" }}>ملاحظات إضافية</h4>
-              <p style={{ fontSize: "12px", color: "#4b5563", lineHeight: "1.8", margin: 0 }}>{data.notes}</p>
-            </div>
+              {data.notes && (
+                <div style={{ marginTop: "24px", padding: "16px", borderRadius: "10px", backgroundColor: "#f9fafb", border: `1px solid ${theme.borderColor}` }}>
+                  <h4 style={{ fontSize: "13px", fontWeight: "700", color: theme.primaryColor, marginBottom: "8px" }}>ملاحظات إضافية</h4>
+                  <p style={{ fontSize: "12px", color: "#4b5563", lineHeight: "1.8", margin: 0 }}>{data.notes}</p>
+                </div>
+              )}
+            </section>
           )}
         </div>
       )}
@@ -432,6 +701,12 @@ export default function PortfolioBuilder() {
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [includeContactPii, setIncludeContactPii] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [shareAccessMode, setShareAccessMode] = useState<PortfolioAccessMode>("public_summary");
+  const [sharePin, setSharePin] = useState("");
+  const [supervisorReadOnly, setSupervisorReadOnly] = useState(false);
+  const [generatedShareUrl, setGeneratedShareUrl] = useState("");
+  const [generatedShareMode, setGeneratedShareMode] = useState<PortfolioAccessMode | null>(null);
+  const [shareUrlCopied, setShareUrlCopied] = useState(false);
   const readiness = useMemo(() => calculatePortfolioReadiness(data), [data]);
 
   const { containerRef: previewContainerRef, pageRef: previewPageRef, previewScale, wrapperWidth, wrapperHeight, zoomLevel, zoomIn, zoomOut, resetZoom } = usePreviewScale();
@@ -443,9 +718,14 @@ export default function PortfolioBuilder() {
     { id: linkedWorkId ?? 0 },
     { enabled: Boolean(linkedWorkId), retry: false },
   );
+  const activeDraftQuery = trpc.domain.portfolioDraft.get.useQuery(
+    { workItemId: linkedWorkId ?? 0 },
+    { enabled: Boolean(linkedWorkId), retry: false },
+  );
   const createPortfolioWorkMutation = trpc.domain.work.create.useMutation();
   const createAssetRefMutation = trpc.domain.asset.createReference.useMutation();
   const savePortfolioDraftMutation = trpc.domain.portfolioDraft.save.useMutation();
+  const createDualShareMutation = trpc.shareGrant.createPortfolioShare.useMutation();
 
   const portfolioWorks = useMemo(
     () =>
@@ -781,6 +1061,71 @@ export default function PortfolioBuilder() {
   }, [data.personalInfo.fullName]);
 
   const handlePrint = useCallback(() => { try { printElement("portfolio-preview-content"); } catch { toast.error("حدث خطأ"); } }, []);
+
+  const shareReferenceBaseUrl = useMemo(() => {
+    if (generatedShareUrl) return generatedShareUrl;
+    if (typeof window !== "undefined") {
+      const suffix = supervisorReadOnly ? "?mode=supervisor" : "";
+      return `${window.location.origin}/portfolio${suffix}`;
+    }
+    return "/portfolio";
+  }, [generatedShareUrl, supervisorReadOnly]);
+
+  const handleCreateDualShare = useCallback(async () => {
+    if (!activeCloudWork) {
+      toast.info("قم أولًا بمزامنة ملف الإنجاز مع السحابة من تبويب المزامنة لتوليد رابط مشاركة موثق.");
+      return;
+    }
+    const entries = activeDraftQuery.data?.draft.entries ?? [];
+    if (entries.length === 0) {
+      toast.info("أضف شاهدًا أو مرجعًا واحدًا على الأقل في الملف السحابي ثم ثبّت نسخة لتفعيل المشاركة.");
+      return;
+    }
+    if (shareAccessMode === "pin_protected" && sharePin.trim().length < 6) {
+      toast.error("أدخل رمز PIN أو كلمة مرور من 6 أحرف/أرقام فأكثر لحماية الملف الكامل.");
+      return;
+    }
+    const selectedItemIds =
+      shareAccessMode === "public_summary"
+        ? entries.slice(0, Math.min(3, entries.length)).map((entry) => entry.id)
+        : entries.map((entry) => entry.id);
+    try {
+      const result = await createDualShareMutation.mutateAsync({
+        workItemId: activeCloudWork.id,
+        purpose: "portfolio_item_read",
+        selectedItemIds,
+        password: shareAccessMode === "pin_protected" ? sharePin.trim() : undefined,
+      });
+      if (!result?.token) {
+        toast.error("تعذر إنشاء رابط المشاركة");
+        return;
+      }
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const modeQuery = supervisorReadOnly ? "?mode=supervisor" : "";
+      setGeneratedShareUrl(`${origin}/output/${result.token}${modeQuery}`);
+      setGeneratedShareMode(shareAccessMode);
+      setSharePin("");
+      setShareUrlCopied(false);
+      toast.success(
+        shareAccessMode === "pin_protected"
+          ? "تم توليد رابط القسم المحمي برمز PIN (متوافق مع التشفير السحابي)"
+          : "تم توليد رابط القسم العام (ملخص مفتوح)",
+      );
+    } catch {
+      toast.error("تعذر توليد رابط المشاركة. تأكد من تثبيت نسخة رسمية في تبويب المزامنة السحابية.");
+    }
+  }, [activeCloudWork, activeDraftQuery.data?.draft.entries, createDualShareMutation, shareAccessMode, sharePin, supervisorReadOnly]);
+
+  const handleCopyDualShareUrl = useCallback(async () => {
+    if (!generatedShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(generatedShareUrl);
+      setShareUrlCopied(true);
+      toast.success("تم نسخ رابط المشاركة");
+    } catch {
+      toast.error("تعذر نسخ الرابط تلقائيًا");
+    }
+  }, [generatedShareUrl]);
 
   const completionPercentage = useMemo(() => {
     let total = 0; let filled = 0;
@@ -1282,15 +1627,205 @@ export default function PortfolioBuilder() {
               {/* Preview Tab */}
               {activeTab === "preview" && (
                 <div key="preview"
-                  className={fullscreen ? "fixed inset-0 z-50 bg-gray-100 overflow-auto" : ""}>
+                  className={fullscreen ? "fixed inset-0 z-50 bg-gray-100 overflow-auto" : "space-y-4"}>
+                  {/* Dual-Access Share & Supervisor Mode Panel */}
+                  {!fullscreen && (
+                    <section
+                      aria-label="مشاركة مزدوجة: قسم عام + قسم محمي برمز PIN"
+                      data-testid="portfolio-dual-access-panel"
+                      className="rounded-xl border border-teal-200 bg-white p-4 sm:p-5 shadow-sm space-y-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                            <QrCode className="h-5 w-5" />
+                          </div>
+                          <div>
+                            <h2 className="text-sm sm:text-base font-extrabold text-slate-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+                              مشاركة مزدوجة: قسم عام + قسم محمي برمز PIN
+                            </h2>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              اختر بين مشاركة ملخص عام مفتوح أو ملف إنجاز كامل محمي برمز PIN متوافق مع آلية التحقق الموثقة.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSupervisorReadOnly((prev) => !prev)}
+                          aria-pressed={supervisorReadOnly}
+                          data-testid="supervisor-readonly-toggle"
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors ${
+                            supervisorReadOnly
+                              ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          وضع عرض مشرف دعم التميز (للقراءة فقط)
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => setShareAccessMode("public_summary")}
+                          aria-pressed={shareAccessMode === "public_summary"}
+                          className={`flex items-start gap-2.5 rounded-xl border p-3 text-right transition-all ${
+                            shareAccessMode === "public_summary"
+                              ? "border-teal-500 bg-teal-50/70 ring-2 ring-teal-500/20"
+                              : "border-slate-200 bg-white hover:border-slate-300"
+                          }`}
+                        >
+                          <Globe className={`mt-0.5 h-4 w-4 shrink-0 ${shareAccessMode === "public_summary" ? "text-teal-700" : "text-slate-400"}`} />
+                          <div>
+                            <p className="text-xs font-extrabold text-slate-900">قسم عام (ملخص مفتوح)</p>
+                            <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                              يعرض ملخص الهوية المهنية والبنود العامة المنتقاة دون الحاجة لرمز PIN.
+                            </p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShareAccessMode("pin_protected")}
+                          aria-pressed={shareAccessMode === "pin_protected"}
+                          className={`flex items-start gap-2.5 rounded-xl border p-3 text-right transition-all ${
+                            shareAccessMode === "pin_protected"
+                              ? "border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/20"
+                              : "border-slate-200 bg-white hover:border-slate-300"
+                          }`}
+                        >
+                          <LockKeyhole className={`mt-0.5 h-4 w-4 shrink-0 ${shareAccessMode === "pin_protected" ? "text-amber-700" : "text-slate-400"}`} />
+                          <div>
+                            <p className="text-xs font-extrabold text-slate-900">قسم محمي برمز PIN (ملف كامل)</p>
+                            <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                              يفتح كامل ملف الإنجاز والشواهد بعد إدخال رمز PIN المعتمد (مشفر عبر الخادم).
+                            </p>
+                          </div>
+                        </button>
+                      </div>
+
+                      {shareAccessMode === "pin_protected" && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3">
+                          <label htmlFor="portfolio-share-pin" className="block text-xs font-bold text-slate-800">
+                            رمز PIN / كلمة مرور القسم المحمي (6 أحرف أو أرقام فأكثر)
+                          </label>
+                          <div className="relative mt-1.5">
+                            <KeyRound className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                            <input
+                              id="portfolio-share-pin"
+                              type="password"
+                              value={sharePin}
+                              onChange={(event) => setSharePin(event.target.value)}
+                              autoComplete="new-password"
+                              maxLength={64}
+                              placeholder="أدخل رمز PIN أو كلمة مرور (6+ أحرف/أرقام)"
+                              className="w-full rounded-lg border border-amber-300 bg-white py-2 pl-3 pr-9 text-xs outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20"
+                            />
+                          </div>
+                          {sharePin.trim().length > 0 && sharePin.trim().length < 6 && (
+                            <p role="alert" className="mt-1.5 text-[11px] font-bold text-amber-800">
+                              يجب أن لا يقل رمز PIN عن 6 أحرف أو أرقام ليتوافق مع التشفير الآمن.
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {activeCloudWork ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={
+                                createDualShareMutation.isPending ||
+                                (shareAccessMode === "pin_protected" && sharePin.trim().length < 6)
+                              }
+                              onClick={() => void handleCreateDualShare()}
+                              className="gap-1.5 bg-teal-700 hover:bg-teal-800 text-white text-xs"
+                            >
+                              {createDualShareMutation.isPending ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : shareAccessMode === "pin_protected" ? (
+                                <LockKeyhole className="h-3.5 w-3.5" />
+                              ) : (
+                                <Globe className="h-3.5 w-3.5" />
+                              )}
+                              {shareAccessMode === "pin_protected"
+                                ? "توليد رابط القسم المحمي برمز PIN"
+                                : "توليد رابط القسم العام"}
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setActiveTab("cloud")}
+                              className="gap-1.5 border-teal-300 text-teal-800 hover:bg-teal-50 text-xs"
+                            >
+                              <Cloud className="h-3.5 w-3.5" />
+                              ربط بالسحابة لتوليد رابط مشاركة موثق
+                            </Button>
+                          )}
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                          <ListOrdered className="h-3.5 w-3.5 text-teal-600" />
+                          الفهرس التفاعلي ورموز QR لكل معيار مفعّلة في المعاينة والطباعة
+                        </span>
+                      </div>
+
+                      {generatedShareUrl && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-emerald-900">
+                              <span>
+                                {generatedShareMode === "pin_protected"
+                                  ? "رابط القسم المحمي برمز PIN:"
+                                  : "رابط القسم العام:"}
+                              </span>
+                              {supervisorReadOnly && (
+                                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-emerald-800 border border-emerald-200">
+                                  وضع مشرف دعم التميز (للقراءة فقط)
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 truncate font-mono text-xs text-slate-800" dir="ltr">
+                              {generatedShareUrl}
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleCopyDualShareUrl()}
+                            className="gap-1.5 border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100 text-xs shrink-0"
+                          >
+                            {shareUrlCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                            {shareUrlCopied ? "تم النسخ" : "نسخ الرابط"}
+                          </Button>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                  <div>
                   <div className={`bg-white border-b border-gray-200 ${fullscreen ? "sticky top-0 z-10 shadow-sm" : "rounded-t-xl border border-gray-200"}`}>
-                    <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 gap-2">
+                    <div className="flex flex-wrap items-center justify-between px-3 sm:px-4 py-2 sm:py-3 gap-2">
                       <div className="flex items-center gap-2 sm:gap-3">
                         {fullscreen && <button type="button" aria-label="الخروج من ملء الشاشة" onClick={() => setFullscreen(false)} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>}
                         <Eye className="w-4 h-4 text-teal-500 hidden sm:block" />
                         <span className="text-xs sm:text-sm font-semibold text-gray-800" style={{ fontFamily: "'Tajawal', sans-serif" }}>معاينة ملف الإنجاز</span>
+                        {supervisorReadOnly && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                            <ShieldCheck className="h-3 w-3" /> وضع عرض مشرف دعم التميز (للقراءة فقط)
+                          </span>
+                        )}
                       </div>
-                      <div className="flex items-center gap-1.5 sm:gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <Button size="sm" onClick={handlePrint} className="gap-1.5 text-xs h-8 sm:h-9 bg-slate-900 hover:bg-slate-800 text-white">
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>طباعة / تصدير ملف الإنجاز التفاعلي (A4 + فهرس + QR)</span>
+                        </Button>
                         <Button size="sm" onClick={handleExportPDF} disabled={exporting} className="gap-1 sm:gap-1.5 text-xs h-8 sm:h-9 bg-teal-600 hover:bg-teal-700 text-white">
                           {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
                           <span className="hidden sm:inline">{exporting ? 'جاري التصدير...' : 'تصدير PDF'}</span>
@@ -1327,10 +1862,18 @@ export default function PortfolioBuilder() {
                     <div style={{ width: `${wrapperWidth}px`, height: `${wrapperHeight}px`, margin: '0 auto', position: 'relative', overflow: 'hidden' }}>
                       <div style={{ width: `${A4_WIDTH_PX}px`, transformOrigin: 'top right', transform: `scale(${previewScale})`, transition: 'transform 0.15s ease-out' }}>
                         <div id="portfolio-preview-content" ref={previewPageRef} style={{ fontFamily: "'Cairo', sans-serif", direction: 'rtl', width: '210mm' }}>
-                          <PortfolioPreview data={data} theme={selectedTheme} fontFamily={selectedFont} />
+                          <PortfolioPreview
+                            data={data}
+                            theme={selectedTheme}
+                            fontFamily={selectedFont}
+                            shareReferenceBaseUrl={shareReferenceBaseUrl}
+                            accessMode={shareAccessMode}
+                            supervisorReadOnly={supervisorReadOnly}
+                          />
                         </div>
                       </div>
                     </div>
+                  </div>
                   </div>
                 </div>
               )}

@@ -53,6 +53,13 @@ function downloadBase64File(base64: string, filename: string, mimeType: string) 
   URL.revokeObjectURL(url);
 }
 
+const ROLE_LABELS_AR: Record<string, string> = {
+  owner: "مدير المدرسة",
+  admin: "وكيل / إداري",
+  reviewer: "مراجع",
+  member: "معلم / عضو",
+};
+
 export default function DiagnosticsModulesPage() {
   const [, navigate] = useLocation();
   const [activeTab, setActiveTab] = useState<TabId>(readInitialTab);
@@ -100,11 +107,13 @@ export default function DiagnosticsModulesPage() {
 
   // DEV-IND & SUP-VISIT state
   const [devUserId, setDevUserId] = useState<number>(0);
+  const [devManualMode, setDevManualMode] = useState(false);
   const [devStandardKey, setDevStandardKey] = useState("SA-TEACHER-PERF-04");
   const [devTitle, setDevTitle] = useState("خطة تطوير استراتيجيات التقويم");
   const [devMessage, setDevMessage] = useState<string | null>(null);
 
   const [supTeacherId, setSupTeacherId] = useState<number>(0);
+  const [supManualMode, setSupManualMode] = useState(false);
   const [supClassRoom, setSupClassRoom] = useState("6/أ");
   const [supScore, setSupScore] = useState(18);
   const [supMax, setSupMax] = useState(20);
@@ -119,6 +128,29 @@ export default function DiagnosticsModulesPage() {
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
   const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+
+  const orgMembersQuery = trpc.account.members.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId), retry: false },
+  );
+  const reviewersQuery = trpc.reviewSupport.reviewers.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId), retry: false },
+  );
+  const orgMembers = useMemo(() => {
+    const map = new Map<number, { userId: number; name: string; role: string }>();
+    for (const m of orgMembersQuery.data ?? []) {
+      if (m.status === "active") {
+        map.set(m.userId, { userId: m.userId, name: m.name || `عضو #${m.userId}`, role: m.role });
+      }
+    }
+    for (const r of reviewersQuery.data ?? []) {
+      if (!map.has(r.userId)) {
+        map.set(r.userId, { userId: r.userId, name: r.name || `عضو #${r.userId}`, role: r.role });
+      }
+    }
+    return Array.from(map.values());
+  }, [orgMembersQuery.data, reviewersQuery.data]);
 
   const nafsQuery = trpc.domain.schoolModules.nafsPlan.get.useQuery(
     { organizationId: activeOrgId ?? 0, grade: nafsGrade, subject: nafsSubject },
@@ -1013,14 +1045,49 @@ export default function DiagnosticsModulesPage() {
                 </p>
                 <div className="grid gap-3">
                   <label className="text-xs font-bold text-slate-700">
-                    معرف الموظف (userId)
-                    <input
-                      type="number"
-                      min={1}
-                      value={devUserId || ""}
-                      onChange={e => setDevUserId(Number(e.target.value) || 0)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                    />
+                    الموظف المستهدف
+                    {orgMembers.length > 0 && !devManualMode ? (
+                      <select
+                        aria-label="الموظف المستهدف"
+                        value={devUserId ? String(devUserId) : ""}
+                        onChange={e => {
+                          if (e.target.value === "__manual__") {
+                            setDevManualMode(true);
+                            return;
+                          }
+                          setDevUserId(Number(e.target.value) || 0);
+                        }}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal"
+                      >
+                        <option value="">اختر الموظف من منسوبي المدرسة...</option>
+                        {orgMembers.map(member => (
+                          <option key={member.userId} value={member.userId}>
+                            {member.name} ({ROLE_LABELS_AR[member.role] ?? member.role}) — #{member.userId}
+                          </option>
+                        ))}
+                        <option value="__manual__">إدخال معرف رقمي يدويًا...</option>
+                      </select>
+                    ) : (
+                      <div className="mt-1 space-y-1">
+                        <input
+                          type="number"
+                          min={1}
+                          value={devUserId || ""}
+                          onChange={e => setDevUserId(Number(e.target.value) || 0)}
+                          placeholder="userId"
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                        />
+                        {orgMembers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setDevManualMode(false)}
+                            className="text-[11px] font-bold text-teal-700 hover:underline"
+                          >
+                            العودة إلى قائمة منسوبي المدرسة
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </label>
                   <label className="text-xs font-bold text-slate-700">
                     عنوان الهدف التطويري
@@ -1084,14 +1151,49 @@ export default function DiagnosticsModulesPage() {
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="text-xs font-bold text-slate-700">
-                    معرف المعلم (userId)
-                    <input
-                      type="number"
-                      min={1}
-                      value={supTeacherId || ""}
-                      onChange={e => setSupTeacherId(Number(e.target.value) || 0)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                    />
+                    المعلم المُزار
+                    {orgMembers.length > 0 && !supManualMode ? (
+                      <select
+                        aria-label="المعلم المُزار"
+                        value={supTeacherId ? String(supTeacherId) : ""}
+                        onChange={e => {
+                          if (e.target.value === "__manual__") {
+                            setSupManualMode(true);
+                            return;
+                          }
+                          setSupTeacherId(Number(e.target.value) || 0);
+                        }}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal"
+                      >
+                        <option value="">اختر المعلم من منسوبي المدرسة...</option>
+                        {orgMembers.map(member => (
+                          <option key={member.userId} value={member.userId}>
+                            {member.name} ({ROLE_LABELS_AR[member.role] ?? member.role}) — #{member.userId}
+                          </option>
+                        ))}
+                        <option value="__manual__">إدخال معرف رقمي يدويًا...</option>
+                      </select>
+                    ) : (
+                      <div className="mt-1 space-y-1">
+                        <input
+                          type="number"
+                          min={1}
+                          value={supTeacherId || ""}
+                          onChange={e => setSupTeacherId(Number(e.target.value) || 0)}
+                          placeholder="userId"
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                        />
+                        {orgMembers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSupManualMode(false)}
+                            className="text-[11px] font-bold text-teal-700 hover:underline"
+                          >
+                            العودة إلى قائمة منسوبي المدرسة
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </label>
                   <label className="text-xs font-bold text-slate-700">
                     الفصل

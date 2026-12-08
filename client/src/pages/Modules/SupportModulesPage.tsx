@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import {
   ArrowRight,
@@ -8,6 +8,8 @@ import {
   FlaskConical,
   Mail,
   Presentation,
+  Printer,
+  Search,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -46,6 +48,235 @@ function triggerBase64Download(base64: string, filename: string, mimeType: strin
   anchor.download = filename;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+type SupportStatusTone = "teal" | "emerald" | "amber" | "rose" | "slate";
+
+const SUPPORT_STATUS_CLASS: Record<SupportStatusTone, string> = {
+  teal: "bg-teal-50 text-teal-800 border-teal-200",
+  emerald: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  amber: "bg-amber-50 text-amber-900 border-amber-200",
+  rose: "bg-rose-50 text-rose-800 border-rose-200",
+  slate: "bg-slate-100 text-slate-700 border-slate-200",
+};
+
+function openSupportA4PrintCard(opts: {
+  moduleCode: string;
+  title: string;
+  schoolName: string;
+  statusLabel: string;
+  confidentialNote?: string;
+  fields: Array<{ label: string; value: string }>;
+}) {
+  if (typeof window === "undefined") return;
+  const printWin = window.open("", "_blank", "noopener,noreferrer");
+  if (!printWin) return;
+  const nowStr = new Date().toLocaleString("ar-SA");
+  const rowsHtml = opts.fields
+    .map(f => `<tr><th>${escapeHtml(f.label)}</th><td>${escapeHtml(f.value || "—")}</td></tr>`)
+    .join("");
+  const noteHtml = opts.confidentialNote
+    ? `<div class="note">${escapeHtml(opts.confidentialNote)}</div>`
+    : "";
+  const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(opts.title)} — ${escapeHtml(opts.moduleCode)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Tajawal', 'Segoe UI', Tahoma, Arial, sans-serif; color: #0f172a; margin: 0; padding: 18px; background: #fff; direction: rtl; }
+    .no-print { display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 14px; }
+    .no-print button { padding: 8px 14px; border-radius: 8px; border: 1px solid #0f766e; background: #0f766e; color: #fff; font-weight: 700; cursor: pointer; font-family: inherit; }
+    .no-print button.secondary { background: #fff; color: #0f172a; border-color: #cbd5e1; }
+    .sheet { border: 1.5px solid #0f766e; border-radius: 12px; padding: 20px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f766e; padding-bottom: 12px; margin-bottom: 14px; }
+    .header h1 { margin: 0; font-size: 18px; color: #0f172a; }
+    .header p { margin: 4px 0 0; font-size: 12px; color: #475569; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #f0fdfa; color: #115e59; border: 1px solid #99f6e4; }
+    .note { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; border-radius: 8px; padding: 8px 12px; font-size: 11px; margin-bottom: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 9px 10px; text-align: right; vertical-align: top; }
+    th { width: 32%; background: #f8fafc; font-weight: 700; color: #334155; }
+    .footer { margin-top: 22px; display: flex; justify-content: space-between; font-size: 11px; color: #475569; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
+    @media print { .no-print { display: none !important; } body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <button type="button" onclick="window.print()">طباعة / حفظ كـ PDF (A4)</button>
+    <button type="button" class="secondary" onclick="window.close()">إغلاق</button>
+  </div>
+  <div class="sheet">
+    <div class="header">
+      <div>
+        <h1>${escapeHtml(opts.title)}</h1>
+        <p>المدرسة: ${escapeHtml(opts.schoolName)} · السجل: ${escapeHtml(opts.moduleCode)}</p>
+      </div>
+      <span class="badge">${escapeHtml(opts.statusLabel)}</span>
+    </div>
+    ${noteHtml}
+    <table><tbody>${rowsHtml}</tbody></table>
+    <div class="footer">
+      <span>تاريخ الإصدار: ${escapeHtml(nowStr)}</span>
+      <span>اعتماد المسؤول: ____________________</span>
+    </div>
+  </div>
+  <script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 180); });</script>
+</body>
+</html>`;
+  printWin.document.open();
+  printWin.document.write(html);
+  printWin.document.close();
+}
+
+function SupportRecordTable<T extends { id?: number | string }>({
+  title,
+  moduleCode,
+  rows,
+  isLoading,
+  emptyText,
+  columns,
+  getSearchText,
+  getStatus,
+  onPrintRow,
+}: {
+  title: string;
+  moduleCode: string;
+  rows: T[];
+  isLoading?: boolean;
+  emptyText: string;
+  columns: Array<{ key: string; header: string; render: (row: T) => React.ReactNode }>;
+  getSearchText: (row: T) => string;
+  getStatus: (row: T) => { label: string; tone: SupportStatusTone };
+  onPrintRow: (row: T) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const statusOptions = useMemo(() => {
+    const labels = new Set<string>();
+    for (const row of rows) labels.add(getStatus(row).label);
+    return Array.from(labels);
+  }, [rows, getStatus]);
+
+  const filteredRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter(row => {
+      const status = getStatus(row).label;
+      if (statusFilter !== "all" && status !== statusFilter) return false;
+      if (!q) return true;
+      return `${getSearchText(row)} ${status}`.toLowerCase().includes(q);
+    });
+  }, [rows, query, statusFilter, getSearchText, getStatus]);
+
+  return (
+    <div className="space-y-3 border-t border-slate-100 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h3 className="text-xs sm:text-sm font-black text-slate-900">{title}</h3>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+            {filteredRows.length} / {rows.length}
+          </span>
+        </div>
+        <span className="text-[11px] font-bold text-slate-500">{moduleCode}</span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="بحث فوري في السجلات..."
+            aria-label={`بحث في ${title}`}
+            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-8 pl-3 text-xs focus:border-teal-600 focus:outline-none"
+          />
+        </div>
+        {statusOptions.length > 1 && (
+          <select
+            aria-label={`تصفية الحالة في ${title}`}
+            value={statusFilter}
+            onChange={e => setStatusFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+          >
+            <option value="all">جميع الحالات</option>
+            {statusOptions.map(label => (
+              <option key={label} value={label}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {isLoading ? (
+        <p className="py-4 text-center text-xs text-slate-500">جاري تحميل السجلات...</p>
+      ) : filteredRows.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-slate-200 py-4 text-center text-xs text-slate-500">
+          {rows.length === 0 ? emptyText : "لا توجد سجلات مطابقة لمعايير البحث الحالية."}
+        </p>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full min-w-[600px] border-collapse text-right text-xs">
+            <thead className="bg-slate-50 text-slate-700">
+              <tr>
+                {columns.map(col => (
+                  <th key={col.key} className="border-b border-slate-200 px-3 py-2 font-bold">
+                    {col.header}
+                  </th>
+                ))}
+                <th className="border-b border-slate-200 px-3 py-2 font-bold">الحالة</th>
+                <th className="border-b border-slate-200 px-3 py-2 font-bold">إجراء</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredRows.map((row, idx) => {
+                const status = getStatus(row);
+                return (
+                  <tr key={String(row.id ?? idx)} className="hover:bg-slate-50/70">
+                    {columns.map(col => (
+                      <td key={col.key} className="px-3 py-2 text-slate-800">
+                        {col.render(row)}
+                      </td>
+                    ))}
+                    <td className="px-3 py-2">
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold ${SUPPORT_STATUS_CLASS[status.tone]}`}
+                      >
+                        {status.label}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => onPrintRow(row)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-teal-700 bg-white px-2.5 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-50"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        طباعة بطاقة رسمية A4
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function SupportModulesPage() {
@@ -112,6 +343,7 @@ export default function SupportModulesPage() {
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
   const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+  const activeOrgName = orgs.find(o => o.id === activeOrgId)?.name ?? "المدرسة";
 
   const labSummaryQuery = trpc.domain.schoolModules.labInventory.getSummary.useQuery(
     { organizationId: activeOrgId ?? 0 },
@@ -683,6 +915,48 @@ export default function SupportModulesPage() {
                   المتاح: {labSummaryQuery.data.totalAvailableBalance}
                 </div>
               )}
+              <SupportRecordTable
+                title="جدول أصناف وعهد المختبر"
+                moduleCode="LAB-INV"
+                rows={labSummaryQuery.data?.items ?? []}
+                isLoading={labSummaryQuery.isLoading}
+                emptyText="لا توجد أصناف مختبر مسجلة حاليًا."
+                columns={[
+                  { key: "itemCode", header: "رمز الصنف", render: row => <span className="font-mono font-bold">{row.itemCode}</span> },
+                  { key: "name", header: "اسم الصنف", render: row => <span className="font-bold">{row.name}</span> },
+                  { key: "balance", header: "الرصيد المتاح", render: row => <span className="font-bold text-teal-800">{row.availableBalance}</span> },
+                  {
+                    key: "movements",
+                    header: "مصروف / محجوز / تالف",
+                    render: row => `${row.issuedOutQuantity} / ${row.reservedQuantity} / ${row.damagedQuantity}`,
+                  },
+                ]}
+                getSearchText={row => `${row.itemCode} ${row.name} ${row.maintenanceStatus ?? ""}`}
+                getStatus={row =>
+                  row.availableBalance <= 0
+                    ? { label: "نافد", tone: "rose" }
+                    : row.damagedQuantity > 0
+                      ? { label: "يوجد تالف", tone: "amber" }
+                      : { label: "متوفر", tone: "emerald" }
+                }
+                onPrintRow={row =>
+                  openSupportA4PrintCard({
+                    moduleCode: "LAB-INV",
+                    title: `بطاقة عهدة مختبر — ${row.name}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.availableBalance > 0 ? "متوفر" : "نافد",
+                    fields: [
+                      { label: "رمز الصنف", value: row.itemCode },
+                      { label: "اسم الصنف", value: row.name },
+                      { label: "الرصيد المتاح", value: String(row.availableBalance) },
+                      { label: "الكمية المصروفة", value: String(row.issuedOutQuantity) },
+                      { label: "الكمية المحجوزة", value: String(row.reservedQuantity) },
+                      { label: "الكمية التالفة", value: String(row.damagedQuantity) },
+                      { label: "حالة الصيانة", value: String(row.maintenanceStatus ?? "سليم") },
+                    ],
+                  })
+                }
+              />
             </section>
           )}
 
@@ -756,6 +1030,46 @@ export default function SupportModulesPage() {
                   {lrcSummaryQuery.data.totalAvailableBalance}
                 </div>
               )}
+              <SupportRecordTable
+                title="جدول أصول وإعارات مصادر التعلم"
+                moduleCode="LRC-INV"
+                rows={lrcSummaryQuery.data?.items ?? []}
+                isLoading={lrcSummaryQuery.isLoading}
+                emptyText="لا توجد أصول مصادر تعلم مسجلة حاليًا."
+                columns={[
+                  { key: "itemCode", header: "رمز المصدر", render: row => <span className="font-mono font-bold">{row.itemCode}</span> },
+                  { key: "name", header: "اسم المصدر", render: row => <span className="font-bold">{row.name}</span> },
+                  { key: "balance", header: "المتاح", render: row => <span className="font-bold text-teal-800">{row.availableBalance}</span> },
+                  {
+                    key: "loaned",
+                    header: "معار / تالف",
+                    render: row => `${row.issuedOutQuantity} / ${row.damagedQuantity}`,
+                  },
+                ]}
+                getSearchText={row => `${row.itemCode} ${row.name}`}
+                getStatus={row =>
+                  row.availableBalance <= 0
+                    ? { label: "غير متاح", tone: "rose" }
+                    : row.issuedOutQuantity > 0
+                      ? { label: "معار جزئيًا", tone: "amber" }
+                      : { label: "متاح للإعارة", tone: "emerald" }
+                }
+                onPrintRow={row =>
+                  openSupportA4PrintCard({
+                    moduleCode: "LRC-INV",
+                    title: `بطاقة مصدر تعلم — ${row.name}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.availableBalance > 0 ? "متاح للإعارة" : "غير متاح",
+                    fields: [
+                      { label: "رمز المصدر", value: row.itemCode },
+                      { label: "اسم المصدر", value: row.name },
+                      { label: "الرصيد المتاح", value: String(row.availableBalance) },
+                      { label: "النسخ المعارة", value: String(row.issuedOutQuantity) },
+                      { label: "النسخ التالفة", value: String(row.damagedQuantity) },
+                    ],
+                  })
+                }
+              />
             </section>
           )}
 
@@ -827,6 +1141,60 @@ export default function SupportModulesPage() {
                   المعاملات المصرح بالاطلاع عليها: {corrListQuery.data.items.length}
                 </div>
               )}
+              <SupportRecordTable
+                title="سجل المعاملات الإدارية المقيدة"
+                moduleCode="ADM-CORR"
+                rows={corrListQuery.data?.items ?? []}
+                isLoading={corrListQuery.isLoading}
+                emptyText="لا توجد معاملات إدارية مسجلة حاليًا."
+                columns={[
+                  { key: "reg", header: "رقم القيد", render: row => <span className="font-mono font-bold">{row.registryNumber}</span> },
+                  { key: "subject", header: "الموضوع", render: row => <span className="font-bold">{row.subject || "—"}</span> },
+                  {
+                    key: "scope",
+                    header: "النطاق",
+                    render: row => (row.isConfidentialLeave ? "سري / إجازة مقيدة" : "عام إداري"),
+                  },
+                ]}
+                getSearchText={row =>
+                  `${row.registryNumber} ${row.subject ?? ""} ${row.status ?? ""} ${row.isConfidentialLeave ? "سري إجازة" : "عام"}`
+                }
+                getStatus={row =>
+                  row.status === "archived"
+                    ? { label: "مؤرشفة", tone: "slate" }
+                    : row.status === "acknowledged"
+                      ? { label: "مستلمة", tone: "emerald" }
+                      : row.status === "referred"
+                        ? { label: "محالة", tone: "amber" }
+                        : { label: "مقيدة", tone: "teal" }
+                }
+                onPrintRow={row =>
+                  openSupportA4PrintCard({
+                    moduleCode: "ADM-CORR",
+                    title: `بطاقة قيد معاملة إدارية — ${row.registryNumber}`,
+                    schoolName: row.schoolName || activeOrgName,
+                    statusLabel:
+                      row.status === "archived"
+                        ? "مؤرشفة"
+                        : row.status === "acknowledged"
+                          ? "مستلمة"
+                          : row.status === "referred"
+                            ? "محالة"
+                            : "مقيدة",
+                    confidentialNote: row.isConfidentialLeave
+                      ? "معاملة إجازة / سرية مقيدة النطاق — للاستخدام الإداري المصرح به فقط."
+                      : undefined,
+                    fields: [
+                      { label: "رقم القيد", value: row.registryNumber },
+                      { label: "الموضوع", value: String(row.subject ?? "—") },
+                      { label: "نوع المعاملة", value: String(row.corrType ?? "إدارية") },
+                      { label: "الجهة", value: String(row.counterparty ?? "داخلي") },
+                      { label: "النطاق", value: row.isConfidentialLeave ? "سري مقيد النطاق" : "إداري عام" },
+                      { label: "الحالة", value: String(row.status ?? "registered") },
+                    ],
+                  })
+                }
+              />
             </section>
           )}
 
