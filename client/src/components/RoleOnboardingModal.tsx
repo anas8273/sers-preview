@@ -22,6 +22,7 @@ const SAUDI_SCHOOL_ROLES = [
 ] as const;
 
 const ONBOARDING_DISMISSED_KEY = "sers_onboarding_completed_v1";
+const FRESH_REGISTRATION_KEY = "sers_fresh_registration_v1";
 
 export default function RoleOnboardingModal() {
   const { isAuthenticated, user } = useAuth();
@@ -31,14 +32,18 @@ export default function RoleOnboardingModal() {
   const setPersonalInfo = useUserStore(s => s.setPersonalInfo);
 
   const [dismissed, setDismissed] = useState(() => {
-    try { return sessionStorage.getItem(ONBOARDING_DISMISSED_KEY) === "1"; } catch { return false; }
+    try { return sessionStorage.getItem(ONBOARDING_DISMISSED_KEY) === "1"; } catch { return true; }
   });
   const [step, setStep] = useState<1 | 2>(1);
   const [selectedRole, setSelectedRole] = useState(profile.jobTitle || "معلم / معلمة");
   const [schoolName, setSchoolName] = useState("");
   const [directorate, setDirectorate] = useState("");
 
-  if (!isAuthenticated || !user || dismissed || Boolean(profile.jobTitle)) {
+  const isFreshRegistration = (() => {
+    try { return sessionStorage.getItem(FRESH_REGISTRATION_KEY) === "1"; } catch { return false; }
+  })();
+
+  if (!isAuthenticated || !user || dismissed || !isFreshRegistration || Boolean(profile.jobTitle)) {
     return null;
   }
 
@@ -59,7 +64,10 @@ export default function RoleOnboardingModal() {
         preparer: personalInfo.preparer || profile.fullName || user.name || "",
       });
     }
-    try { sessionStorage.setItem(ONBOARDING_DISMISSED_KEY, "1"); } catch { /* ignore */ }
+    try {
+      sessionStorage.setItem(ONBOARDING_DISMISSED_KEY, "1");
+      sessionStorage.removeItem(FRESH_REGISTRATION_KEY);
+    } catch { /* ignore */ }
     setDismissed(true);
   };
 

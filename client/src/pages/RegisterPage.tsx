@@ -59,6 +59,7 @@ export default function RegisterPage() {
       }
 
       toast.success('تم إنشاء الحساب بنجاح! 🎉', { description: 'جاري التوجيه...' });
+      try { sessionStorage.setItem('sers_fresh_registration_v1', '1'); } catch { /* ignore */ }
       await refresh();
       navigate('/');
     } catch (err: any) {
