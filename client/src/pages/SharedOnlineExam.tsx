@@ -105,7 +105,7 @@ export default function SharedOnlineExam() {
       <section className="mx-auto max-w-3xl px-4 pt-6">
         <div className="mb-5 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2">
           <label className="text-xs font-semibold text-slate-700">اسم الطالب *<input value={studentName} onChange={(event) => setStudentName(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500" placeholder="اكتب الاسم الثلاثي" /></label>
-          <label className="text-xs font-semibold text-slate-700">رقم الهوية أو الجلوس <input value={studentId} onChange={(event) => setStudentId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500" placeholder="اختياري" /></label>
+          <label className="text-xs font-semibold text-slate-700">الرمز الطلابي أو رقم الجلوس (اختياري — بدون رقم هوية) <input value={studentId} onChange={(event) => setStudentId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500" placeholder="الرمز الطلابي أو رقم الجلوس (اختياري — بدون رقم هوية)" /></label>
         </div>
 
         <div className="space-y-4">

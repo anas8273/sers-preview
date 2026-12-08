@@ -11,7 +11,7 @@ import {
   ArrowLeft, Search, X, ShoppingBag, Filter, Star,
   Download, FileText, ShoppingCart, Tag, Eye, Clock,
   LayoutGrid, GraduationCap, Building2, HeartHandshake,
-  Trophy, Baby, Accessibility, Sparkles
+  Trophy, Baby, Accessibility, Sparkles, Check, Crown, ShieldCheck
 } from "lucide-react";
 import {
   sections, getStoreCategories, USER_ROLES,
@@ -52,6 +52,93 @@ function getAllCategories(): string[] {
 const roleIconMap: Record<string, React.ComponentType<any>> = {
   LayoutGrid, GraduationCap, Building2, HeartHandshake, Trophy, Baby, Accessibility,
 };
+
+interface PricingTierPreview {
+  id: string;
+  name: string;
+  priceLabel: string;
+  billingNote: string;
+  badge?: string;
+  highlight?: boolean;
+  summary: string;
+  features: string[];
+  accentClasses: {
+    border: string;
+    badgeBg: string;
+    iconBg: string;
+    priceText: string;
+    checkText: string;
+  };
+  icon: React.ComponentType<any>;
+}
+
+const PRICING_PREVIEW_TIERS: PricingTierPreview[] = [
+  {
+    id: "free-teacher",
+    name: "المعلم المجاني",
+    priceLabel: "0 ر.س",
+    billingNote: "مجاني بالكامل",
+    summary: "بداية سريعة لأدوات المعلم اليومية وحساب الأداء الوظيفي.",
+    features: [
+      "أدوات أساسية",
+      "حاسبة الأداء",
+      "حفظ سحابي محدود",
+    ],
+    accentClasses: {
+      border: "border-slate-200",
+      badgeBg: "bg-slate-100 text-slate-700",
+      iconBg: "bg-slate-100 text-slate-700",
+      priceText: "text-emerald-700",
+      checkText: "text-emerald-600",
+    },
+    icon: GraduationCap,
+  },
+  {
+    id: "teacher-plus",
+    name: "معلم بلس",
+    priceLabel: "69 ر.س",
+    billingNote: "سنوياً — معاينة",
+    badge: "الأكثر ملاءمة للمعلم",
+    highlight: true,
+    summary: "تجربة متكاملة للتوثيق الذكي وبناء ملف الإنجاز الاحترافي.",
+    features: [
+      "استوديو المعلم الذكي غير محدود",
+      "تصدير عروض PPTX جاهزة",
+      "توثيق صوتي للشواهد والأعمال",
+      "ملف إنجاز ومشاركة عبر QR/PIN",
+    ],
+    accentClasses: {
+      border: "border-pink-300 ring-1 ring-pink-200/70",
+      badgeBg: "bg-pink-600 text-white",
+      iconBg: "bg-pink-50 text-pink-700",
+      priceText: "text-pink-700",
+      checkText: "text-pink-600",
+    },
+    icon: Sparkles,
+  },
+  {
+    id: "school-all-in",
+    name: "المدرسة الشاملة",
+    priceLabel: "299 ر.س",
+    billingNote: "سنوياً — تشمل جميع معلمي المدرسة — معاينة",
+    badge: "للمدارس والقيادة",
+    summary: "منظومة شاملة للتقويم المدرسي وقيادة جميع أدوار المدرسة.",
+    features: [
+      "التقويم الذاتي المدرسي",
+      "استيراد PDF التقويم الخارجي (4 خطط)",
+      "لوحة المدير والمراجعات والاعتماد",
+      "وحدات الأدوار الـ 14 كاملة",
+    ],
+    accentClasses: {
+      border: "border-indigo-200",
+      badgeBg: "bg-indigo-600 text-white",
+      iconBg: "bg-indigo-50 text-indigo-700",
+      priceText: "text-indigo-700",
+      checkText: "text-indigo-600",
+    },
+    icon: Building2,
+  },
+];
 
 export default function Store() {
   const [, navigate] = useLocation();
@@ -214,6 +301,101 @@ export default function Store() {
               ))}
             </ul>
           )}
+        </section>
+
+        {/* Pricing & Packaging Preview (O001 display-only, live payments disabled) */}
+        <section
+          aria-label="باقات منصة سيرس — معاينة"
+          className="mb-8 rounded-2xl border border-gray-200 bg-white p-5 sm:p-6 shadow-sm"
+        >
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-5">
+            <div>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-pink-50 px-3 py-1 text-[11px] font-bold text-pink-700 mb-2">
+                <Crown className="w-3.5 h-3.5" />
+                <span>باقات الاشتراك السعودية</span>
+              </div>
+              <h2
+                className="text-xl sm:text-2xl font-black text-gray-900"
+                style={{ fontFamily: "'Tajawal', sans-serif" }}
+              >
+                باقات منصة سيرس — معاينة
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-600 mt-1">
+                مقارنة شفافة للباقات المخطط لها للمعلمين والمدارس داخل المملكة العربية السعودية.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 self-start md:self-center rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900">
+              <ShieldCheck className="w-4 h-4 shrink-0 text-amber-700" />
+              <span>الدفع الإلكتروني الحي غير مفعّل حالياً — معاينة الباقات فقط</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {PRICING_PREVIEW_TIERS.map((tier) => {
+              const TierIcon = tier.icon;
+              return (
+                <article
+                  key={tier.id}
+                  className={`relative flex flex-col justify-between rounded-2xl border bg-white p-5 transition-shadow ${tier.accentClasses.border} ${
+                    tier.highlight ? "shadow-md" : "shadow-xs"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2 mb-3">
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${tier.accentClasses.iconBg}`}>
+                        <TierIcon className="w-5 h-5" />
+                      </div>
+                      {tier.badge && (
+                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${tier.accentClasses.badgeBg}`}>
+                          {tier.badge}
+                        </span>
+                      )}
+                    </div>
+
+                    <h3
+                      className="text-lg font-black text-gray-900"
+                      style={{ fontFamily: "'Tajawal', sans-serif" }}
+                    >
+                      {tier.name}
+                    </h3>
+                    <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                      {tier.summary}
+                    </p>
+
+                    <div className="mt-4 pb-4 border-b border-gray-100">
+                      <div className={`text-2xl font-black ${tier.accentClasses.priceText}`}>
+                        {tier.priceLabel}
+                      </div>
+                      <p className="text-[11px] font-semibold text-gray-500 mt-0.5">
+                        {tier.billingNote}
+                      </p>
+                    </div>
+
+                    <ul className="mt-4 space-y-2.5">
+                      {tier.features.map((feature) => (
+                        <li key={feature} className="flex items-start gap-2 text-xs text-gray-700 leading-5">
+                          <Check className={`w-4 h-4 shrink-0 mt-0.5 ${tier.accentClasses.checkText}`} />
+                          <span>{feature}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-5 pt-4 border-t border-gray-100">
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs font-bold text-amber-900 cursor-not-allowed opacity-90"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>معاينة فقط — الدفع غير مفعّل</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         </section>
 
         {/* Search + Sort */}

@@ -7,7 +7,7 @@ import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { authCredential, createAuthSession, getActiveAuthSession, revokeAuthSession, validAuthCredential } from "../auth-session-db";
-import { AUTH_SESSION_TTL_MS, ENV, getAuthConfig } from "./env";
+import { AUTH_SESSION_TTL_MS, ENV, getAuthConfig, getSessionConfig } from "./env";
 import type { ExchangeTokenRequest, ExchangeTokenResponse, GetUserInfoResponse } from "./types/manusTypes";
 
 const EXCHANGE_TOKEN_PATH = "/webdev.v1.WebDevAuthPublicService/ExchangeToken";
@@ -55,7 +55,7 @@ export class SDKServer {
   }
 
   async createSessionToken(openId: string, options: { expiresInMs?: number; name?: string } = {}): Promise<string> {
-    const config = getAuthConfig();
+    const config = getSessionConfig();
     const user = await db.getUserByOpenId(openId);
     if (!user) throw new Error("Session identity unavailable");
     const lifetime = options.expiresInMs ?? AUTH_SESSION_TTL_MS;
@@ -73,7 +73,7 @@ export class SDKServer {
   private async signedSession(cookie: string | undefined | null): Promise<(SessionPayload & { expiresAt: number }) | null> {
     if (!cookie || cookie.length > 16384) return null;
     try {
-      const config = getAuthConfig();
+      const config = getSessionConfig();
       const { payload, protectedHeader } = await jwtVerify(cookie, new TextEncoder().encode(config.secret), { algorithms: ["HS256"], issuer: config.publicOrigin, audience: config.appId, requiredClaims: ["sub", "iat", "exp"] });
       const userId = Number(payload.sub);
       if (protectedHeader.typ !== "sers-session+jwt" || payload.sessionVersion !== 2 || payload.appId !== config.appId || !validAuthCredential(payload.sid) || typeof payload.openId !== "string" || !payload.openId || payload.openId.length > 64 || typeof payload.name !== "string" || !Number.isSafeInteger(userId) || userId < 1 || String(userId) !== payload.sub || typeof payload.iat !== "number" || typeof payload.exp !== "number" || payload.iat > Math.floor(Date.now() / 1000) + 5 || payload.exp <= payload.iat || (payload.exp - payload.iat) * 1000 > AUTH_SESSION_TTL_MS) return null;
@@ -96,7 +96,7 @@ export class SDKServer {
   async revokeSessionForRequest(req: Request) {
     const cookie = this.sessionCookie(req);
     if (!cookie) return;
-    const config = getAuthConfig();
+    const config = getSessionConfig();
     if (req.headers.origin !== config.publicOrigin) throw ForbiddenError("Invalid request origin");
     const session = await this.signedSession(cookie);
     if (!session) return;

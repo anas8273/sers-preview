@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   TrendingUp,
 } from "lucide-react";
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import AppSidebar from "@/components/AppSidebar";
 import { ConflictRecoveryAlert } from "@/components/ConflictRecoveryAlert";
 import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
@@ -23,7 +24,8 @@ type TabId =
   | "nafs-plan"
   | "exam-grade"
   | "cert-batch"
-  | "dev-sup";
+  | "dev-sup"
+  | "followup-sheet";
 
 function readInitialTab(): TabId {
   if (typeof window === "undefined") return "diag-pair";
@@ -34,7 +36,8 @@ function readInitialTab(): TabId {
     tab === "nafs-plan" ||
     tab === "exam-grade" ||
     tab === "cert-batch" ||
-    tab === "dev-sup"
+    tab === "dev-sup" ||
+    tab === "followup-sheet"
   ) {
     return tab;
   }
@@ -51,6 +54,13 @@ function downloadBase64File(base64: string, filename: string, mimeType: string) 
   a.click();
   URL.revokeObjectURL(url);
 }
+
+const ROLE_LABELS_AR: Record<string, string> = {
+  owner: "مدير المدرسة",
+  admin: "وكيل / إداري",
+  reviewer: "مراجع",
+  member: "معلم / عضو",
+};
 
 export default function DiagnosticsModulesPage() {
   const [, navigate] = useLocation();
@@ -99,16 +109,96 @@ export default function DiagnosticsModulesPage() {
 
   // DEV-IND & SUP-VISIT state
   const [devUserId, setDevUserId] = useState<number>(0);
+  const [devManualMode, setDevManualMode] = useState(false);
   const [devStandardKey, setDevStandardKey] = useState("SA-TEACHER-PERF-04");
   const [devTitle, setDevTitle] = useState("خطة تطوير استراتيجيات التقويم");
   const [devMessage, setDevMessage] = useState<string | null>(null);
 
   const [supTeacherId, setSupTeacherId] = useState<number>(0);
+  const [supManualMode, setSupManualMode] = useState(false);
   const [supClassRoom, setSupClassRoom] = useState("6/أ");
   const [supScore, setSupScore] = useState(18);
   const [supMax, setSupMax] = useState(20);
   const [supRec, setSupRec] = useState("تنويع أسئلة التقويم البنائي");
   const [supMessage, setSupMessage] = useState<string | null>(null);
+
+  // P1-6: Printable Saudi MoE Classroom Follow-Up Sheet Generator (ADJ-02 compliant)
+  const [fuSubject, setFuSubject] = useState("الرياضيات");
+  const [fuClassRoom, setFuClassRoom] = useState("السادس / أ");
+  const [fuWeekLabel, setFuWeekLabel] = useState("الأسبوع الرابع — الفصل الأول");
+  const [fuTeacherName, setFuTeacherName] = useState("معلم المادة");
+  const [fuStudentsRaw, setFuStudentsRaw] = useState("STU-01\nSTU-02\nSTU-03\nSTU-04\nSTU-05\nSTU-06");
+  const fuStudentList = useMemo(
+    () => fuStudentsRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+    [fuStudentsRaw],
+  );
+
+  const handlePrintFollowUpSheet = () => {
+    if (typeof window === "undefined") return;
+    const win = window.open("", "_blank");
+    if (!win) return;
+    win.opener = null;
+    const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const rowsHtml = fuStudentList
+      .map(
+        (st, idx) =>
+          `<tr><td>${idx + 1}</td><td>${esc(st)}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`,
+      )
+      .join("");
+    win.document.open();
+    win.document.write(`<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>سجل المتابعة اليومي — ${esc(fuSubject)}</title>
+<style>
+@page { size: A4 landscape; margin: 12mm; }
+body { font-family: 'Tajawal', Tahoma, Arial, sans-serif; direction: rtl; color: #0f172a; margin: 0; padding: 14px; }
+h1 { margin: 0 0 6px; font-size: 18px; color: #0f766e; }
+.meta { font-size: 12px; color: #334155; margin-bottom: 12px; display: flex; gap: 18px; flex-wrap: wrap; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { border: 1px solid #94a3b8; padding: 7px 8px; text-align: center; }
+th { background: #f0fdfa; color: #115e59; font-weight: 700; }
+td:nth-child(2) { text-align: right; font-weight: 600; min-width: 140px; }
+.footer { margin-top: 16px; display: flex; justify-content: space-between; font-size: 11px; color: #475569; }
+</style></head><body>
+<h1>سجل المتابعة اليومي للمعلم (وزارة التعليم — متوافق مع ADJ-02)</h1>
+<div class="meta">
+  <span>المادة: <strong>${esc(fuSubject)}</strong></span>
+  <span>الصف / الفصل: <strong>${esc(fuClassRoom)}</strong></span>
+  <span>الأسبوع: <strong>${esc(fuWeekLabel)}</strong></span>
+  <span>المعلم: <strong>${esc(fuTeacherName)}</strong></span>
+</div>
+<table>
+  <thead>
+    <tr>
+      <th>م</th>
+      <th>الرمز الطلابي / الاسم</th>
+      <th>الحضور والانضباط</th>
+      <th>المشاركة الصفية</th>
+      <th>الواجبات المنزلية</th>
+      <th>المهام الأدائية</th>
+      <th>المجموع</th>
+      <th>ملاحظات المعلم</th>
+    </tr>
+  </thead>
+  <tbody>${rowsHtml}</tbody>
+</table>
+<div class="footer"><span>توقيع المعلم: ________________</span><span>اعتماد وكيل الشؤون التعليمية: ________________</span></div>
+<script>window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 180); });</script>
+</body></html>`);
+    win.document.close();
+  };
+
+  const handleExportFollowUpCsv = () => {
+    const header = "م,الرمز الطلابي,الحضور,المشاركة,الواجبات,المهام الأدائية,المجموع,ملاحظات";
+    const lines = fuStudentList.map((st, idx) => `${idx + 1},"${st.replace(/"/g, '""')}",,,,,,`);
+    const csv = "\uFEFF" + [header, ...lines].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `followup-sheet-${fuSubject.slice(0, 20)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   const [conflictState, setConflictState] = useState<{
     message: string;
     reload: () => Promise<void>;
@@ -118,6 +208,29 @@ export default function DiagnosticsModulesPage() {
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
   const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+
+  const orgMembersQuery = trpc.account.members.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId), retry: false },
+  );
+  const reviewersQuery = trpc.reviewSupport.reviewers.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId), retry: false },
+  );
+  const orgMembers = useMemo(() => {
+    const map = new Map<number, { userId: number; name: string; role: string }>();
+    for (const m of orgMembersQuery.data ?? []) {
+      if (m.status === "active") {
+        map.set(m.userId, { userId: m.userId, name: m.name || `عضو #${m.userId}`, role: m.role });
+      }
+    }
+    for (const r of reviewersQuery.data ?? []) {
+      if (!map.has(r.userId)) {
+        map.set(r.userId, { userId: r.userId, name: r.name || `عضو #${r.userId}`, role: r.role });
+      }
+    }
+    return Array.from(map.values());
+  }, [orgMembersQuery.data, reviewersQuery.data]);
 
   const nafsQuery = trpc.domain.schoolModules.nafsPlan.get.useQuery(
     { organizationId: activeOrgId ?? 0, grade: nafsGrade, subject: nafsSubject },
@@ -155,6 +268,7 @@ export default function DiagnosticsModulesPage() {
       { id: "exam-grade" as const, label: "المواصفات والدرجات", icon: ClipboardCheck },
       { id: "cert-batch" as const, label: "الشهادات الجماعية", icon: Award },
       { id: "dev-sup" as const, label: "التطوير والزيارات", icon: GraduationCap },
+      { id: "followup-sheet" as const, label: "سجل المتابعة اليومي", icon: FileSpreadsheet },
     ],
     [],
   );
@@ -592,8 +706,26 @@ export default function DiagnosticsModulesPage() {
                   />
                 </label>
               </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700">بيانات الدرجات (ملف CSV أو لصق مباشر)</span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-teal-500 bg-teal-50/50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50">
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span>استيراد ملف CSV من الجهاز</span>
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={e => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => setDiagCsv(String(reader.result ?? ""));
+                      reader.readAsText(file, "utf-8");
+                    }}
+                  />
+                </label>
+              </div>
               <label className="block text-xs font-bold text-slate-700">
-                بيانات CSV (studentCode,preScore,postScore,note)
                 <textarea
                   rows={5}
                   value={diagCsv}
@@ -619,12 +751,24 @@ export default function DiagnosticsModulesPage() {
                 </button>
               </div>
               {diagResult && (
-                <div className="rounded-xl bg-slate-50 p-4 text-xs space-y-2">
+                <div className="rounded-xl bg-slate-50 p-4 text-xs space-y-3">
                   <div className="flex flex-wrap gap-3 font-bold">
                     <span>المقترنون: {diagResult.pairedCount}</span>
                     <span>متوسط القبلي: {diagResult.preMean}</span>
                     <span>متوسط البعدي: {diagResult.postMean}</span>
                     <span>الفرق: {diagResult.delta >= 0 ? `+${diagResult.delta}` : diagResult.delta}</span>
+                  </div>
+                  <div className="h-48 w-full rounded-xl bg-white p-2 border border-slate-200" dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={[{ name: "متوسط القياس", pre: Number(diagResult.preMean ?? 0), post: Number(diagResult.postMean ?? 0) }]}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="name" />
+                        <YAxis domain={[0, diagScaleMax]} />
+                        <Tooltip />
+                        <Bar dataKey="pre" name="القبلي" fill="#94a3b8" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="post" name="البعدي" fill="#0f766e" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
                   </div>
                   {(diagResult.excluded ?? []).length > 0 && (
                     <ul className="list-disc pr-5 text-slate-600">
@@ -982,14 +1126,49 @@ export default function DiagnosticsModulesPage() {
                 </p>
                 <div className="grid gap-3">
                   <label className="text-xs font-bold text-slate-700">
-                    معرف الموظف (userId)
-                    <input
-                      type="number"
-                      min={1}
-                      value={devUserId || ""}
-                      onChange={e => setDevUserId(Number(e.target.value) || 0)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                    />
+                    الموظف المستهدف
+                    {orgMembers.length > 0 && !devManualMode ? (
+                      <select
+                        aria-label="الموظف المستهدف"
+                        value={devUserId ? String(devUserId) : ""}
+                        onChange={e => {
+                          if (e.target.value === "__manual__") {
+                            setDevManualMode(true);
+                            return;
+                          }
+                          setDevUserId(Number(e.target.value) || 0);
+                        }}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal"
+                      >
+                        <option value="">اختر الموظف من منسوبي المدرسة...</option>
+                        {orgMembers.map(member => (
+                          <option key={member.userId} value={member.userId}>
+                            {member.name} ({ROLE_LABELS_AR[member.role] ?? member.role}) — #{member.userId}
+                          </option>
+                        ))}
+                        <option value="__manual__">إدخال معرف رقمي يدويًا...</option>
+                      </select>
+                    ) : (
+                      <div className="mt-1 space-y-1">
+                        <input
+                          type="number"
+                          min={1}
+                          value={devUserId || ""}
+                          onChange={e => setDevUserId(Number(e.target.value) || 0)}
+                          placeholder="userId"
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                        />
+                        {orgMembers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setDevManualMode(false)}
+                            className="text-[11px] font-bold text-teal-700 hover:underline"
+                          >
+                            العودة إلى قائمة منسوبي المدرسة
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </label>
                   <label className="text-xs font-bold text-slate-700">
                     عنوان الهدف التطويري
@@ -1053,14 +1232,49 @@ export default function DiagnosticsModulesPage() {
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="text-xs font-bold text-slate-700">
-                    معرف المعلم (userId)
-                    <input
-                      type="number"
-                      min={1}
-                      value={supTeacherId || ""}
-                      onChange={e => setSupTeacherId(Number(e.target.value) || 0)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                    />
+                    المعلم المُزار
+                    {orgMembers.length > 0 && !supManualMode ? (
+                      <select
+                        aria-label="المعلم المُزار"
+                        value={supTeacherId ? String(supTeacherId) : ""}
+                        onChange={e => {
+                          if (e.target.value === "__manual__") {
+                            setSupManualMode(true);
+                            return;
+                          }
+                          setSupTeacherId(Number(e.target.value) || 0);
+                        }}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal"
+                      >
+                        <option value="">اختر المعلم من منسوبي المدرسة...</option>
+                        {orgMembers.map(member => (
+                          <option key={member.userId} value={member.userId}>
+                            {member.name} ({ROLE_LABELS_AR[member.role] ?? member.role}) — #{member.userId}
+                          </option>
+                        ))}
+                        <option value="__manual__">إدخال معرف رقمي يدويًا...</option>
+                      </select>
+                    ) : (
+                      <div className="mt-1 space-y-1">
+                        <input
+                          type="number"
+                          min={1}
+                          value={supTeacherId || ""}
+                          onChange={e => setSupTeacherId(Number(e.target.value) || 0)}
+                          placeholder="userId"
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                        />
+                        {orgMembers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSupManualMode(false)}
+                            className="text-[11px] font-bold text-teal-700 hover:underline"
+                          >
+                            العودة إلى قائمة منسوبي المدرسة
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </label>
                   <label className="text-xs font-bold text-slate-700">
                     الفصل
@@ -1129,6 +1343,70 @@ export default function DiagnosticsModulesPage() {
                 )}
               </section>
             </div>
+          )}
+
+          {activeTab === "followup-sheet" && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-black text-slate-900">مولّد سجل المتابعة اليومي للمعلم (وزارة التعليم)</h2>
+                  <p className="text-xs text-slate-500">
+                    متوافق مع ADJ-02: يولّد كشف متابعة صفي جاهز للطباعة A4 أفقياً وتصدير CSV (الحضور، المشاركة، الواجبات، المهام الأدائية) محلياً دون سحب بيانات من نظام نور.
+                  </p>
+                </div>
+                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                  ADJ-02 متوافق
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <label className="text-xs font-bold text-slate-700">
+                  المادة الدراسية
+                  <input value={fuSubject} onChange={e => setFuSubject(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-bold text-slate-700">
+                  الصف / الفصل
+                  <input value={fuClassRoom} onChange={e => setFuClassRoom(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-bold text-slate-700">
+                  الأسبوع / الفترة
+                  <input value={fuWeekLabel} onChange={e => setFuWeekLabel(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-bold text-slate-700">
+                  اسم المعلم
+                  <input value={fuTeacherName} onChange={e => setFuTeacherName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                </label>
+              </div>
+
+              <label className="block text-xs font-bold text-slate-700">
+                قائمة الرموز الطلابية / الأسماء (سطر لكل طالب — {fuStudentList.length} طالب)
+                <textarea
+                  rows={5}
+                  value={fuStudentsRaw}
+                  onChange={e => setFuStudentsRaw(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-xs font-mono"
+                />
+              </label>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={fuStudentList.length === 0}
+                  onClick={handlePrintFollowUpSheet}
+                  className="min-h-10 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  طباعة كشف المتابعة اليومي (A4 أفقي)
+                </button>
+                <button
+                  type="button"
+                  disabled={fuStudentList.length === 0}
+                  onClick={handleExportFollowUpCsv}
+                  className="min-h-10 rounded-xl border border-teal-700 bg-white px-4 py-2 text-xs font-bold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                >
+                  تصدير كشف المتابعة (CSV لـ Excel)
+                </button>
+              </div>
+            </section>
           )}
         </div>
       </main>

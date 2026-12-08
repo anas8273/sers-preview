@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock3,
+  FileDown,
   FileText,
   Layers,
+  Printer,
   ShieldAlert,
   Users,
 } from "lucide-react";
@@ -16,15 +18,114 @@ import { ConflictRecoveryAlert } from "@/components/ConflictRecoveryAlert";
 import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
 import { trpc } from "@/lib/trpc";
 
-type TabId = "hub" | "operate" | "minutes" | "calendar" | "wait-duty";
+type TabId = "hub" | "operate" | "minutes" | "calendar" | "wait-duty" | "supervision";
 
 function readInitialTab(): TabId {
   if (typeof window === "undefined") return "hub";
   const tab = new URLSearchParams(window.location.search).get("tab");
-  if (tab === "operate" || tab === "minutes" || tab === "calendar" || tab === "wait-duty") {
+  if (tab === "operate" || tab === "minutes" || tab === "calendar" || tab === "wait-duty" || tab === "supervision") {
     return tab;
   }
   return "hub";
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+const ROLE_LABELS_AR: Record<string, string> = {
+  owner: "مدير المدرسة",
+  admin: "وكيل / إداري",
+  reviewer: "مراجع",
+  member: "معلم / عضو",
+};
+
+function openLeadershipA4Export(opts: {
+  mode: "pdf" | "print";
+  moduleCode: "SCH-OPERATE" | "MTG-MINUTES";
+  title: string;
+  schoolName: string;
+  frozenBadge: string;
+  fields: Array<{ label: string; value: string }>;
+  notes?: string[];
+}) {
+  if (typeof window === "undefined") return;
+  const printWin = window.open("", "_blank");
+  if (!printWin) return;
+  printWin.opener = null;
+  const nowStr = new Date().toLocaleString("ar-SA");
+  const rowsHtml = opts.fields
+    .map(f => `<tr><th>${escapeHtml(f.label)}</th><td>${escapeHtml(f.value || "—")}</td></tr>`)
+    .join("");
+  const notesHtml =
+    opts.notes && opts.notes.length > 0
+      ? `<div class="notes"><strong>تفاصيل وملاحظات معتمدة:</strong><ul>${opts.notes
+          .map(n => `<li>${escapeHtml(n)}</li>`)
+          .join("")}</ul></div>`
+      : "";
+  const pdfTip =
+    opts.mode === "pdf"
+      ? `<div class="tip">للحفظ كملف PDF رسمي A4: اختر «حفظ بتنسيق PDF / Save as PDF» من نافذة الطباعة.</div>`
+      : "";
+  const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(opts.title)} — ${escapeHtml(opts.moduleCode)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Tajawal', 'Segoe UI', Tahoma, Arial, sans-serif; color: #0f172a; margin: 0; padding: 18px; background: #fff; direction: rtl; }
+    .no-print { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+    .no-print button { padding: 8px 14px; border-radius: 8px; border: 1px solid #0f766e; background: #0f766e; color: #fff; font-weight: 700; cursor: pointer; font-family: inherit; }
+    .no-print button.secondary { background: #fff; color: #0f172a; border-color: #cbd5e1; }
+    .tip { background: #f0fdfa; border: 1px solid #99f6e4; color: #115e59; border-radius: 8px; padding: 8px 12px; font-size: 11px; margin-bottom: 12px; }
+    .sheet { border: 1.5px solid #0f766e; border-radius: 12px; padding: 20px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f766e; padding-bottom: 12px; margin-bottom: 14px; }
+    .header h1 { margin: 0; font-size: 18px; color: #0f172a; }
+    .header p { margin: 4px 0 0; font-size: 12px; color: #475569; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #f0fdfa; color: #115e59; border: 1px solid #99f6e4; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 9px 10px; text-align: right; vertical-align: top; }
+    th { width: 32%; background: #f8fafc; font-weight: 700; color: #334155; }
+    .notes { margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; font-size: 12px; }
+    .notes ul { margin: 6px 0 0; padding-right: 18px; }
+    .footer { margin-top: 24px; display: flex; justify-content: space-between; font-size: 11px; color: #475569; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
+    @media print { .no-print, .tip { display: none !important; } body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <button type="button" onclick="window.print()">${opts.mode === "pdf" ? "حفظ PDF رسمي (A4)" : "طباعة A4"}</button>
+    <button type="button" class="secondary" onclick="window.close()">إغلاق</button>
+  </div>
+  ${pdfTip}
+  <div class="sheet">
+    <div class="header">
+      <div>
+        <h1>${escapeHtml(opts.title)}</h1>
+        <p>المدرسة: ${escapeHtml(opts.schoolName)} · الوثيقة الرسمية: ${escapeHtml(opts.moduleCode)}</p>
+      </div>
+      <span class="badge">${escapeHtml(opts.frozenBadge)}</span>
+    </div>
+    <table><tbody>${rowsHtml}</tbody></table>
+    ${notesHtml}
+    <div class="footer">
+      <span>تاريخ التصدير: ${escapeHtml(nowStr)}</span>
+      <span>اعتماد مدير المدرسة: ____________________</span>
+    </div>
+  </div>
+  <script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 180); });</script>
+</body>
+</html>`;
+  printWin.document.open();
+  printWin.document.write(html);
+  printWin.document.close();
 }
 
 export default function LeadershipOpsPage() {
@@ -55,12 +156,36 @@ export default function LeadershipOpsPage() {
   const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
 
   // Wait duty state
-  const [waitDay, setWaitDay] = useState("Sunday");
+  const [waitDay, setWaitDay] = useState("الأحد");
   const [waitPeriod, setWaitPeriod] = useState(3);
   const [waitRoom, setWaitRoom] = useState("6/أ");
   const [waitTeacherId, setWaitTeacherId] = useState<number>(0);
+  const [waitManualMode, setWaitManualMode] = useState(false);
   const [waitExecTitle, setWaitExecTitle] = useState("نشاط قرائي موجّه");
   const [waitMessage, setWaitMessage] = useState<string | null>(null);
+
+  // P1-5: المناوبة والإشراف اليومي + بطاقة التأخر/الاستئذان + منشئ رسائل أولياء الأمور (ADJ-03/ADJ-04)
+  const [rosterEntries, setRosterEntries] = useState<
+    Array<{ id: string; day: string; shift: string; zone: string; supervisor: string; notes: string }>
+  >([
+    { id: "DUTY-1", day: "الأحد", shift: "الاصطفاف والفسحة", zone: "الساحة الرئيسية والبوابة الشرقية", supervisor: "أ. عبدالله الشهري", notes: "متابعة الانضباط الصباحي" },
+    { id: "DUTY-2", day: "الاثنين", shift: "المناوبة والانصراف", zone: "البوابة الرئيسية والممرات", supervisor: "أ. خالد الدوسري", notes: "تنظيم انصراف الطلاب" },
+  ]);
+  const [rosterDay, setRosterDay] = useState("الثلاثاء");
+  const [rosterShift, setRosterShift] = useState("الفسحة الأولى");
+  const [rosterZone, setRosterZone] = useState("الفناء الداخلي");
+  const [rosterSupervisor, setRosterSupervisor] = useState("");
+
+  const [slipType, setSlipType] = useState<"بطاقة تأخر صباحي" | "بطاقة استئذان وخروج مبكر">("بطاقة تأخر صباحي");
+  const [slipStudentCode, setSlipStudentCode] = useState("STU-01");
+  const [slipGrade, setSlipGrade] = useState("السادس الابتدائي");
+  const [slipTime, setSlipTime] = useState("07:25 صباحاً");
+  const [slipReason, setSlipReason] = useState("تأخر عن الطابور الصباحي — تم التوجيه");
+
+  const [msgTemplate, setMsgTemplate] = useState<"tardy" | "absence" | "excellence" | "meeting">("excellence");
+  const [msgStudentRef, setMsgStudentRef] = useState("ابنكم/ابنتكم");
+  const [msgExtraDetail, setMsgExtraDetail] = useState("تقديراً لانضباطه وتميزه الدراسي خلال هذا الأسبوع");
+  const [msgCopied, setMsgCopied] = useState(false);
   const [conflictState, setConflictState] = useState<{
     message: string;
     reload: () => Promise<void>;
@@ -70,6 +195,44 @@ export default function LeadershipOpsPage() {
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
   const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+  const activeOrgName = orgs.find(o => o.id === activeOrgId)?.name ?? "المدرسة";
+
+  const builtParentMessage = useMemo(() => {
+    const school = activeOrgName || "إدارة المدرسة";
+    if (msgTemplate === "tardy") {
+      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، نفيدكم بتأخر ${msgStudentRef} عن الاصطفاف الصباحي اليوم. نأمل تعاونكم في الحضور المبكر حفاظاً على التحصيل الدراسي.\nمع تحيات ${school} — وزارة التعليم.`;
+    }
+    if (msgTemplate === "absence") {
+      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، نحيطكم علماً بتغيّب ${msgStudentRef} عن الدراسة اليوم. نرجو تزويد المدرسة بالعذر الرسمي عبر القنوات المعتمدة.\nمع تحيات ${school} — وزارة التعليم.`;
+    }
+    if (msgTemplate === "meeting") {
+      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، يسر ${school} دعوتكم لحضور لقاء أولياء الأمور (${msgExtraDetail || "وفق الموعد المعلن"}) لتعزيز الشراكة الأسرية ومتابعة تقدم ${msgStudentRef}.\nمع خالص التقدير.`;
+    }
+    return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، تتقدم ${school} بخالص الشكر والتقدير لـ ${msgStudentRef} ${msgExtraDetail ? `(${msgExtraDetail})` : ""}. نفخر بتميزه ونتمنى له دوام التوفيق.\nإدارة المدرسة — وزارة التعليم.`;
+  }, [msgTemplate, msgStudentRef, msgExtraDetail, activeOrgName]);
+
+  const orgMembersQuery = trpc.account.members.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId), retry: false },
+  );
+  const reviewersQuery = trpc.reviewSupport.reviewers.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId), retry: false },
+  );
+  const orgMembers = useMemo(() => {
+    const map = new Map<number, { userId: number; name: string; role: string }>();
+    for (const m of orgMembersQuery.data ?? []) {
+      if (m.status === "active") {
+        map.set(m.userId, { userId: m.userId, name: m.name || `عضو #${m.userId}`, role: m.role });
+      }
+    }
+    for (const r of reviewersQuery.data ?? []) {
+      if (!map.has(r.userId)) {
+        map.set(r.userId, { userId: r.userId, name: r.name || `عضو #${r.userId}`, role: r.role });
+      }
+    }
+    return Array.from(map.values());
+  }, [orgMembersQuery.data, reviewersQuery.data]);
 
   const scopeGuardsQuery = trpc.domain.scopeGuards.status.useQuery();
   const principalHubQuery = trpc.domain.roleDiscovery.principalHub.useQuery(
@@ -115,6 +278,7 @@ export default function LeadershipOpsPage() {
       { id: "minutes" as const, label: "اللجان والمحاضر", icon: Users },
       { id: "calendar" as const, label: "التقويم والمناهج", icon: CalendarDays },
       { id: "wait-duty" as const, label: "سجل الانتظار", icon: Clock3 },
+      { id: "supervision" as const, label: "المناوبة والتأخر والتواصل", icon: Printer },
     ],
     [],
   );
@@ -538,7 +702,7 @@ export default function LeadershipOpsPage() {
                     className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-normal"
                   />
                 </label>
-                <div className="flex items-end">
+                <div className="flex flex-wrap items-end gap-2">
                   <button
                     type="button"
                     disabled={!activeOrgId || createPlanMutation.isPending}
@@ -546,6 +710,72 @@ export default function LeadershipOpsPage() {
                     className="min-h-10 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
                   >
                     إنشاء / تحديث خطة تشغيلية
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!activeOrgId}
+                    onClick={() =>
+                      openLeadershipA4Export({
+                        mode: "pdf",
+                        moduleCode: "SCH-OPERATE",
+                        title: `الخطة التشغيلية السنوية — ${planTitle}`,
+                        schoolName: activeOrgName,
+                        frozenBadge: "نسخة رسمية مجمدة (SCH-OPERATE)",
+                        fields: [
+                          { label: "عنوان الخطة التشغيلية", value: planTitle },
+                          {
+                            label: "نسبة إنجاز الجدول",
+                            value: opSummaryQuery.data?.scheduleCompletionLabel ?? "قيد الإعداد",
+                          },
+                          {
+                            label: "عدد البرامج الفريدة",
+                            value: String(opSummaryQuery.data?.uniqueProgramsCount ?? 0),
+                          },
+                          {
+                            label: "جاهزية الأمن والسلامة",
+                            value: opSummaryQuery.data?.safetyReadiness?.statusLabel ?? "—",
+                          },
+                          { label: "رموز الأهداف المعتمدة", value: goalIdsInput || "G1,G2" },
+                        ],
+                      })
+                    }
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-700 bg-white px-3.5 py-2 text-xs font-bold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                  >
+                    <FileDown className="h-4 w-4" />
+                    تصدير PDF رسمي
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!activeOrgId}
+                    onClick={() =>
+                      openLeadershipA4Export({
+                        mode: "print",
+                        moduleCode: "SCH-OPERATE",
+                        title: `الخطة التشغيلية السنوية — ${planTitle}`,
+                        schoolName: activeOrgName,
+                        frozenBadge: "نسخة رسمية مجمدة (SCH-OPERATE)",
+                        fields: [
+                          { label: "عنوان الخطة التشغيلية", value: planTitle },
+                          {
+                            label: "نسبة إنجاز الجدول",
+                            value: opSummaryQuery.data?.scheduleCompletionLabel ?? "قيد الإعداد",
+                          },
+                          {
+                            label: "عدد البرامج الفريدة",
+                            value: String(opSummaryQuery.data?.uniqueProgramsCount ?? 0),
+                          },
+                          {
+                            label: "جاهزية الأمن والسلامة",
+                            value: opSummaryQuery.data?.safetyReadiness?.statusLabel ?? "—",
+                          },
+                          { label: "رموز الأهداف المعتمدة", value: goalIdsInput || "G1,G2" },
+                        ],
+                      })
+                    }
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Printer className="h-4 w-4" />
+                    طباعة A4
                   </button>
                 </div>
               </div>
@@ -644,6 +874,78 @@ export default function LeadershipOpsPage() {
                     اعتماد المحضر وتثبيت النسخة
                   </button>
                 )}
+                <button
+                  type="button"
+                  disabled={!activeOrgId}
+                  onClick={() => {
+                    const data = meetingGetQuery.data;
+                    const frozenCount = data?.frozenVersions?.length ?? 0;
+                    openLeadershipA4Export({
+                      mode: "pdf",
+                      moduleCode: "MTG-MINUTES",
+                      title: `محضر اجتماع رسمي — ${data?.title ?? meetingTitle}`,
+                      schoolName: activeOrgName,
+                      frozenBadge:
+                        frozenCount > 0
+                          ? `نسخة معتمدة مجمدة (v${frozenCount})`
+                          : "مسودة محضر رسمي",
+                      fields: [
+                        { label: "عنوان الاجتماع", value: data?.title ?? meetingTitle },
+                        { label: "عدد المدعوين", value: String(invitedCount) },
+                        { label: "الحاضرون فعليًا", value: attendeesInput || "—" },
+                        {
+                          label: "نسبة الحضور",
+                          value:
+                            data?.attendancePercent !== undefined
+                              ? `${data.attendancePercent}%`
+                              : "تُحسب عند الحفظ",
+                        },
+                        { label: "نص القرار المعتمد", value: decisionText || "—" },
+                        { label: "عدد النسخ المعتمدة المجمدة", value: String(frozenCount) },
+                      ],
+                    });
+                  }}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-700 bg-white px-3.5 py-2 text-xs font-bold text-teal-800 hover:bg-teal-50 disabled:opacity-50"
+                >
+                  <FileDown className="h-4 w-4" />
+                  تصدير PDF رسمي
+                </button>
+                <button
+                  type="button"
+                  disabled={!activeOrgId}
+                  onClick={() => {
+                    const data = meetingGetQuery.data;
+                    const frozenCount = data?.frozenVersions?.length ?? 0;
+                    openLeadershipA4Export({
+                      mode: "print",
+                      moduleCode: "MTG-MINUTES",
+                      title: `محضر اجتماع رسمي — ${data?.title ?? meetingTitle}`,
+                      schoolName: activeOrgName,
+                      frozenBadge:
+                        frozenCount > 0
+                          ? `نسخة معتمدة مجمدة (v${frozenCount})`
+                          : "مسودة محضر رسمي",
+                      fields: [
+                        { label: "عنوان الاجتماع", value: data?.title ?? meetingTitle },
+                        { label: "عدد المدعوين", value: String(invitedCount) },
+                        { label: "الحاضرون فعليًا", value: attendeesInput || "—" },
+                        {
+                          label: "نسبة الحضور",
+                          value:
+                            data?.attendancePercent !== undefined
+                              ? `${data.attendancePercent}%`
+                              : "تُحسب عند الحفظ",
+                        },
+                        { label: "نص القرار المعتمد", value: decisionText || "—" },
+                        { label: "عدد النسخ المعتمدة المجمدة", value: String(frozenCount) },
+                      ],
+                    });
+                  }}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Printer className="h-4 w-4" />
+                  طباعة A4
+                </button>
               </div>
               {meetingGetQuery.data && (
                 <div className="rounded-xl bg-slate-50 p-3 text-xs">
@@ -761,11 +1063,17 @@ export default function LeadershipOpsPage() {
               <div className="grid gap-3 sm:grid-cols-4">
                 <label className="text-xs font-bold text-slate-700">
                   اليوم
-                  <input
+                  <select
                     value={waitDay}
                     onChange={e => setWaitDay(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-normal"
-                  />
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal"
+                  >
+                    <option value="الأحد">الأحد</option>
+                    <option value="الاثنين">الاثنين</option>
+                    <option value="الثلاثاء">الثلاثاء</option>
+                    <option value="الأربعاء">الأربعاء</option>
+                    <option value="الخميس">الخميس</option>
+                  </select>
                 </label>
                 <label className="text-xs font-bold text-slate-700">
                   الحصة
@@ -786,15 +1094,49 @@ export default function LeadershipOpsPage() {
                   />
                 </label>
                 <label className="text-xs font-bold text-slate-700">
-                  معرف المعلم
-                  <input
-                    type="number"
-                    min={1}
-                    value={waitTeacherId || ""}
-                    onChange={e => setWaitTeacherId(Number(e.target.value) || 0)}
-                    placeholder="userId"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-normal"
-                  />
+                  المعلم المكلف بالانتظار
+                  {orgMembers.length > 0 && !waitManualMode ? (
+                    <select
+                      aria-label="المعلم المكلف بالانتظار"
+                      value={waitTeacherId ? String(waitTeacherId) : ""}
+                      onChange={e => {
+                        if (e.target.value === "__manual__") {
+                          setWaitManualMode(true);
+                          return;
+                        }
+                        setWaitTeacherId(Number(e.target.value) || 0);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal"
+                    >
+                      <option value="">اختر المعلم من منسوبي المدرسة...</option>
+                      {orgMembers.map(member => (
+                        <option key={member.userId} value={member.userId}>
+                          {member.name} ({ROLE_LABELS_AR[member.role] ?? member.role}) — #{member.userId}
+                        </option>
+                      ))}
+                      <option value="__manual__">إدخال معرف رقمي يدويًا...</option>
+                    </select>
+                  ) : (
+                    <div className="mt-1 space-y-1">
+                      <input
+                        type="number"
+                        min={1}
+                        value={waitTeacherId || ""}
+                        onChange={e => setWaitTeacherId(Number(e.target.value) || 0)}
+                        placeholder="userId"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-normal"
+                      />
+                      {orgMembers.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setWaitManualMode(false)}
+                          className="text-[11px] font-bold text-teal-700 hover:underline"
+                        >
+                          العودة إلى قائمة منسوبي المدرسة
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </label>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -856,6 +1198,200 @@ export default function LeadershipOpsPage() {
                 </p>
               )}
             </section>
+          )}
+
+          {activeTab === "supervision" && (
+            <div className="space-y-5">
+              {/* 1. Daily Supervision Roster */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">جدول المناوبة والإشراف اليومي</h2>
+                    <p className="text-xs text-slate-500">توزيع المشرفين على الفترات والساحات مع طباعة جدول رسمي A4.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openLeadershipA4Export({
+                        mode: "print",
+                        moduleCode: "SCH-OPERATE",
+                        title: "جدول المناوبة والإشراف اليومي",
+                        schoolName: activeOrgName,
+                        frozenBadge: `${rosterEntries.length} فترات مناوبة`,
+                        fields: rosterEntries.map(r => ({
+                          label: `${r.day} — ${r.shift}`,
+                          value: `${r.supervisor} · الموقع: ${r.zone}${r.notes ? ` (${r.notes})` : ""}`,
+                        })),
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-white px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    طباعة جدول المناوبة A4
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <select value={rosterDay} onChange={e => setRosterDay(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                    {["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس"].map(d => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                  <input value={rosterShift} onChange={e => setRosterShift(e.target.value)} placeholder="الفترة (اصطفاف / فسحة / انصراف)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  <input value={rosterZone} onChange={e => setRosterZone(e.target.value)} placeholder="الموقع (ساحة / بوابة / دور)" className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  <div className="flex gap-1.5">
+                    <input value={rosterSupervisor} onChange={e => setRosterSupervisor(e.target.value)} placeholder="اسم المعلم المناوب" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!rosterSupervisor.trim()) return;
+                        setRosterEntries(prev => [
+                          ...prev,
+                          { id: `DUTY-${prev.length + 1}`, day: rosterDay, shift: rosterShift.trim() || "المناوبة", zone: rosterZone.trim() || "الساحة", supervisor: rosterSupervisor.trim(), notes: "" },
+                        ]);
+                        setRosterSupervisor("");
+                      }}
+                      className="shrink-0 rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                    >
+                      إضافة
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full border-collapse text-right text-xs">
+                    <thead className="bg-slate-50 text-slate-700">
+                      <tr>
+                        <th className="border-b px-3 py-2 font-bold">اليوم</th>
+                        <th className="border-b px-3 py-2 font-bold">الفترة</th>
+                        <th className="border-b px-3 py-2 font-bold">الموقع</th>
+                        <th className="border-b px-3 py-2 font-bold">المشرف المناوب</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {rosterEntries.map(entry => (
+                        <tr key={entry.id}>
+                          <td className="px-3 py-2 font-bold">{entry.day}</td>
+                          <td className="px-3 py-2">{entry.shift}</td>
+                          <td className="px-3 py-2">{entry.zone}</td>
+                          <td className="px-3 py-2 font-semibold text-teal-800">{entry.supervisor}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* 2. Printable Morning Tardiness / Early-Exit Slip */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                <h2 className="text-base font-black text-slate-900">بطاقة تأخر صباحي / استئذان خروج مبكر (قابلة للطباعة)</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <label className="text-xs font-bold text-slate-700">
+                    نوع البطاقة
+                    <select value={slipType} onChange={e => setSlipType(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="بطاقة تأخر صباحي">بطاقة تأخر صباحي</option>
+                      <option value="بطاقة استئذان وخروج مبكر">بطاقة استئذان وخروج مبكر</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الرمز الطلابي / الاسم
+                    <input value={slipStudentCode} onChange={e => setSlipStudentCode(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الصف / الفصل
+                    <input value={slipGrade} onChange={e => setSlipGrade(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الوقت
+                    <input value={slipTime} onChange={e => setSlipTime(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <label className="block text-xs font-bold text-slate-700">
+                  السبب / التوجيه
+                  <input value={slipReason} onChange={e => setSlipReason(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openLeadershipA4Export({
+                      mode: "print",
+                      moduleCode: "SCH-OPERATE",
+                      title: slipType,
+                      schoolName: activeOrgName,
+                      frozenBadge: new Date().toLocaleDateString("ar-SA"),
+                      fields: [
+                        { label: "نوع الإجراء", value: slipType },
+                        { label: "الرمز الطلابي / الطالب", value: slipStudentCode },
+                        { label: "الصف / الفصل", value: slipGrade },
+                        { label: "الوقت المسجل", value: slipTime },
+                        { label: "السبب والتوجيه", value: slipReason },
+                        { label: "توقيع الوكيل / المناوب", value: "________________________" },
+                      ],
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  طباعة البطاقة الرسمية A4
+                </button>
+              </section>
+
+              {/* 3. Formal MoE Parent Message Builder (ADJ-03 / ADJ-04 compliant) */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">منشئ رسائل أولياء الأمور الرسمية (وزارة التعليم)</h2>
+                    <p className="text-xs text-slate-500">
+                      متوافق مع ADJ-03 و ADJ-04: يصيغ رسالة رسمية جاهزة للنسخ أو الإرسال عبر واتساب دون تخزين أي أرقام جوالات أو حسابات لأولياء الأمور.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                    لا يحفظ أرقام أو حسابات
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="text-xs font-bold text-slate-700">
+                    نوع الرسالة الرسمية
+                    <select value={msgTemplate} onChange={e => setMsgTemplate(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="excellence">شكر وتهنئة بالتميز</option>
+                      <option value="tardy">إشعار تأخر صباحي</option>
+                      <option value="absence">إشعار غياب يومي</option>
+                      <option value="meeting">دعوة لقاء أولياء الأمور</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    صفة الطالب في الرسالة
+                    <input value={msgStudentRef} onChange={e => setMsgStudentRef(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    تفصيل مختصر (اختياري)
+                    <input value={msgExtraDetail} onChange={e => setMsgExtraDetail(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <textarea readOnly rows={4} value={builtParentMessage} className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-800" />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(builtParentMessage);
+                      setMsgCopied(true);
+                      setTimeout(() => setMsgCopied(false), 2000);
+                    }}
+                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                  >
+                    {msgCopied ? "تم نسخ نص الرسالة ✓" : "نسخ نص الرسالة الرسمية"}
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(builtParentMessage)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center rounded-lg border border-emerald-700 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    فتح في واتساب (wa.me) دون حفظ الرقم
+                  </a>
+                </div>
+              </section>
+            </div>
           )}
         </div>
       </main>

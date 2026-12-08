@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import {
   AlertTriangle,
@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   HeartPulse,
   Lock,
+  Printer,
+  Search,
   ShieldAlert,
   Sparkles,
   UserCheck,
@@ -22,7 +24,7 @@ import {
   type SpedTrack,
 } from "@shared/m7b-specialist-contracts";
 
-type TabId = "beh-case" | "obs-child" | "sped-iep" | "gift-nom";
+type TabId = "beh-case" | "obs-child" | "sped-iep" | "gift-nom" | "health" | "activity";
 
 function readInitialTab(): TabId {
   if (typeof window === "undefined") return "beh-case";
@@ -31,6 +33,8 @@ function readInitialTab(): TabId {
   if (tab === "obs-child" || tab === "kg") return "obs-child";
   if (tab === "sped-iep" || tab === "sped") return "sped-iep";
   if (tab === "gift-nom" || tab === "gifted") return "gift-nom";
+  if (tab === "health" || tab === "health-counselor") return "health";
+  if (tab === "activity" || tab === "student-activity") return "activity";
   return "beh-case";
 }
 
@@ -39,6 +43,250 @@ function parseCodeList(raw: string): string[] {
     .split(/[،,\n]/)
     .map(item => item.trim())
     .filter(Boolean);
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+type StatusTone = "teal" | "emerald" | "amber" | "rose" | "slate" | "purple";
+
+const STATUS_TONE_CLASS: Record<StatusTone, string> = {
+  teal: "bg-teal-50 text-teal-800 border-teal-200",
+  emerald: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  amber: "bg-amber-50 text-amber-900 border-amber-200",
+  rose: "bg-rose-50 text-rose-800 border-rose-200",
+  slate: "bg-slate-100 text-slate-700 border-slate-200",
+  purple: "bg-purple-50 text-purple-800 border-purple-200",
+};
+
+interface PrintableField {
+  label: string;
+  value: string;
+}
+
+function openSpecialistA4PrintCard(opts: {
+  moduleCode: string;
+  title: string;
+  schoolName: string;
+  statusLabel: string;
+  fields: PrintableField[];
+}) {
+  if (typeof window === "undefined") return;
+  const printWin = window.open("", "_blank");
+  if (!printWin) return;
+  printWin.opener = null;
+  const nowStr = new Date().toLocaleString("ar-SA");
+  const rowsHtml = opts.fields
+    .map(
+      f => `<tr><th>${escapeHtml(f.label)}</th><td>${escapeHtml(f.value || "—")}</td></tr>`,
+    )
+    .join("");
+  const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(opts.title)} — ${escapeHtml(opts.moduleCode)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Tajawal', 'Segoe UI', Tahoma, Arial, sans-serif; color: #0f172a; margin: 0; padding: 18px; background: #fff; direction: rtl; }
+    .no-print { display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 14px; }
+    .no-print button { padding: 8px 14px; border-radius: 8px; border: 1px solid #0f766e; background: #0f766e; color: #fff; font-weight: 700; cursor: pointer; font-family: inherit; }
+    .no-print button.secondary { background: #fff; color: #0f172a; border-color: #cbd5e1; }
+    .sheet { border: 1.5px solid #0f766e; border-radius: 12px; padding: 20px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f766e; padding-bottom: 12px; margin-bottom: 14px; }
+    .header h1 { margin: 0; font-size: 18px; color: #0f172a; }
+    .header p { margin: 4px 0 0; font-size: 12px; color: #475569; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #f0fdfa; color: #115e59; border: 1px solid #99f6e4; }
+    .pdpl { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; border-radius: 8px; padding: 8px 12px; font-size: 11px; margin-bottom: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 9px 10px; text-align: right; vertical-align: top; }
+    th { width: 32%; background: #f8fafc; font-weight: 700; color: #334155; }
+    .footer { margin-top: 22px; display: flex; justify-content: space-between; font-size: 11px; color: #475569; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
+    @media print { .no-print { display: none !important; } body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <button type="button" onclick="window.print()">طباعة / حفظ كـ PDF (A4)</button>
+    <button type="button" class="secondary" onclick="window.close()">إغلاق</button>
+  </div>
+  <div class="sheet">
+    <div class="header">
+      <div>
+        <h1>${escapeHtml(opts.title)}</h1>
+        <p>المدرسة: ${escapeHtml(opts.schoolName)} · الوحدة: ${escapeHtml(opts.moduleCode)}</p>
+      </div>
+      <span class="badge">${escapeHtml(opts.statusLabel)}</span>
+    </div>
+    <div class="pdpl">
+      <strong>تنبيه حماية بيانات القاصرين (PDPL):</strong> هذه البطاقة للاستخدام الداخلي المصرح به فقط داخل متصفح المختص، ويُحظر نشرها كرابط عام أو تداولها خارج نطاق الاختصاص.
+    </div>
+    <table><tbody>${rowsHtml}</tbody></table>
+    <div class="footer">
+      <span>تاريخ الطباعة: ${escapeHtml(nowStr)}</span>
+      <span>توقيع المختص / الاعتماد: ____________________</span>
+    </div>
+  </div>
+  <script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 180); });</script>
+</body>
+</html>`;
+  printWin.document.open();
+  printWin.document.write(html);
+  printWin.document.close();
+}
+
+interface RecordColumn<T> {
+  key: string;
+  header: string;
+  render: (row: T) => React.ReactNode;
+}
+
+function SpecialistRecordTable<T extends { id?: number | string }>({
+  title,
+  moduleCode,
+  rows,
+  isLoading,
+  emptyText,
+  columns,
+  getSearchText,
+  getStatus,
+  onPrintRow,
+}: {
+  title: string;
+  moduleCode: string;
+  rows: T[];
+  isLoading?: boolean;
+  emptyText: string;
+  columns: Array<RecordColumn<T>>;
+  getSearchText: (row: T) => string;
+  getStatus: (row: T) => { label: string; tone: StatusTone };
+  onPrintRow: (row: T) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const statusOptions = useMemo(() => {
+    const labels = new Set<string>();
+    for (const row of rows) {
+      labels.add(getStatus(row).label);
+    }
+    return Array.from(labels);
+  }, [rows, getStatus]);
+
+  const filteredRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter(row => {
+      const status = getStatus(row).label;
+      if (statusFilter !== "all" && status !== statusFilter) return false;
+      if (!q) return true;
+      return `${getSearchText(row)} ${status}`.toLowerCase().includes(q);
+    });
+  }, [rows, query, statusFilter, getSearchText, getStatus]);
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h3 className="text-xs sm:text-sm font-black text-slate-900">{title}</h3>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+            {filteredRows.length} / {rows.length}
+          </span>
+        </div>
+        <span className="text-[11px] font-bold text-slate-500">{moduleCode}</span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="بحث فوري في السجلات..."
+            aria-label={`بحث في ${title}`}
+            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-8 pl-3 text-xs focus:border-teal-600 focus:outline-none"
+          />
+        </div>
+        {statusOptions.length > 1 && (
+          <select
+            aria-label={`تصفية الحالة في ${title}`}
+            value={statusFilter}
+            onChange={e => setStatusFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+          >
+            <option value="all">جميع الحالات</option>
+            {statusOptions.map(label => (
+              <option key={label} value={label}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {isLoading ? (
+        <p className="py-4 text-center text-xs text-slate-500">جاري تحميل السجلات...</p>
+      ) : filteredRows.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-slate-200 py-4 text-center text-xs text-slate-500">
+          {rows.length === 0 ? emptyText : "لا توجد سجلات مطابقة لمعايير البحث الحالية."}
+        </p>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full min-w-[600px] border-collapse text-right text-xs">
+            <thead className="bg-slate-50 text-slate-700">
+              <tr>
+                {columns.map(col => (
+                  <th key={col.key} className="border-b border-slate-200 px-3 py-2 font-bold">
+                    {col.header}
+                  </th>
+                ))}
+                <th className="border-b border-slate-200 px-3 py-2 font-bold">الحالة</th>
+                <th className="border-b border-slate-200 px-3 py-2 font-bold">إجراء</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredRows.map((row, idx) => {
+                const status = getStatus(row);
+                return (
+                  <tr key={String(row.id ?? idx)} className="hover:bg-slate-50/70">
+                    {columns.map(col => (
+                      <td key={col.key} className="px-3 py-2 text-slate-800">
+                        {col.render(row)}
+                      </td>
+                    ))}
+                    <td className="px-3 py-2">
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold ${STATUS_TONE_CLASS[status.tone]}`}
+                      >
+                        {status.label}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => onPrintRow(row)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-teal-700 bg-white px-2.5 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-50"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        طباعة بطاقة رسمية A4
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
 }
 
 export default function SpecialistModulesPage() {
@@ -88,6 +336,31 @@ export default function SpecialistModulesPage() {
   const [giftWinnersRaw, setGiftWinnersRaw] = useState("STU-01");
   const [giftResult, setGiftResult] = useState<any>(null);
   const [giftMessage, setGiftMessage] = useState<string | null>(null);
+
+  // P1-3: الموجه الصحي (PDPL-coded)
+  const [hcStudentCode, setHcStudentCode] = useState("STU-104");
+  const [hcCategory, setHcCategory] = useState<"حالة مزمنة" | "زيارة عيادة / إسعاف أولي" | "تنبيه صحي" | "حملة توعية">("حالة مزمنة");
+  const [hcSummary, setHcSummary] = useState("");
+  const [hcActionTaken, setHcActionTaken] = useState("متابعة وإبلاغ ولي الأمر وفق بروتوكول الموجه الصحي");
+  const [hcRecords, setHcRecords] = useState<
+    Array<{ id: string; studentCode: string; category: string; date: string; summary: string; actionTaken: string; status: "نشط / متابعة" | "تم الإجراء" }>
+  >([
+    { id: "HC-1", studentCode: "STU-101", category: "حالة مزمنة", date: "2026-10-08", summary: "حساسية صدرية (ربو خفيف) — بخاخ طوارئ محفوظ بالعيادة", actionTaken: "توعية المعلمين بخطة الاستجابة الفورية", status: "نشط / متابعة" },
+    { id: "HC-2", studentCode: "ALL-SCH", category: "حملة توعية", date: "2026-10-12", summary: "حملة الإفطار الصحي وصحة الفم والأسنان", actionTaken: "تنفيذ إذاعة وركن توعوي بمشاركة 340 طالباً", status: "تم الإجراء" },
+  ]);
+
+  // P1-4: رائد النشاط
+  const [actTitle, setActTitle] = useState("");
+  const [actType, setActType] = useState<"نادي / جماعة طلابية" | "خطة النشاط الفصلية" | "مسابقة / مناسبة وطنية">("نادي / جماعة طلابية");
+  const [actSupervisor, setActSupervisor] = useState("رائد النشاط");
+  const [actMembersCount, setActMembersCount] = useState("25");
+  const [actDate, setActDate] = useState("2026-10-20");
+  const [actRecords, setActRecords] = useState<
+    Array<{ id: string; title: string; type: string; supervisor: string; membersCount: number; date: string; status: "منفذ" | "قيد التنفيذ" }>
+  >([
+    { id: "ACT-1", title: "النادي العلمي والروبوت", type: "نادي / جماعة طلابية", supervisor: "أ. ماجد القحطاني", membersCount: 28, date: "2026-10-05", status: "قيد التنفيذ" },
+    { id: "ACT-2", title: "فعاليات اليوم الوطني السعودي والاحتفاء بالهوية", type: "مسابقة / مناسبة وطنية", supervisor: "رائد النشاط", membersCount: 410, date: "2026-09-23", status: "منفذ" },
+  ]);
   const [conflictState, setConflictState] = useState<{
     message: string;
     reload: () => Promise<void>;
@@ -97,15 +370,31 @@ export default function SpecialistModulesPage() {
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
   const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+  const activeOrgName = orgs.find(o => o.id === activeOrgId)?.name ?? "المدرسة";
 
   const principalAggQuery = trpc.domain.schoolModules.pdpl.principalAggregate.useQuery(
     { organizationId: activeOrgId ?? 0 },
     { enabled: Boolean(activeOrgId), retry: false },
   );
 
+  const behListQuery = trpc.domain.schoolModules.behaviorCase.list.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId) && activeTab === "beh-case", retry: false },
+  );
+
+  const kgListQuery = trpc.domain.schoolModules.kgObservation.list.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId) && activeTab === "obs-child", retry: false },
+  );
+
   const spedListQuery = trpc.domain.schoolModules.spedIep.list.useQuery(
     { organizationId: activeOrgId ?? 0 },
     { enabled: Boolean(activeOrgId) && activeTab === "sped-iep", retry: false },
+  );
+
+  const giftSummaryQuery = trpc.domain.schoolModules.gifted.getSummary.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId) && activeTab === "gift-nom", retry: false },
   );
 
   const createBehMutation = trpc.domain.schoolModules.behaviorCase.create.useMutation();
@@ -153,10 +442,10 @@ export default function SpecialistModulesPage() {
           ? "تم توثيق الحالة مع حظر الإجراء التأديبي (قواعد 1447هـ) لحين تصنيف الغياب."
           : `تم تسجيل الحالة السلوكية (#${res.id}) بنجاح.`,
       );
-      await principalAggQuery.refetch();
+      await Promise.all([principalAggQuery.refetch(), behListQuery.refetch()]);
     } catch (err: any) {
       handleModuleMutationError(err, setBehMessage, "تعذر تسجيل الحالة السلوكية.", async () => {
-        await principalAggQuery.refetch();
+        await Promise.all([principalAggQuery.refetch(), behListQuery.refetch()]);
       });
     }
   };
@@ -178,9 +467,10 @@ export default function SpecialistModulesPage() {
         disciplineActionBlocked: res.disciplineActionBlocked,
       }));
       setBehMessage("تم تصنيف الغياب ورفع قيد الإجراء التأديبي.");
+      await behListQuery.refetch();
     } catch (err: any) {
       handleModuleMutationError(err, setBehMessage, "تعذر تصنيف الغياب.", async () => {
-        await principalAggQuery.refetch();
+        await Promise.all([principalAggQuery.refetch(), behListQuery.refetch()]);
       });
     }
   };
@@ -216,9 +506,10 @@ export default function SpecialistModulesPage() {
       });
       setKgResult(res);
       setKgMessage(`تم تسجيل بطاقة ملاحظة الطفل (${res.statusLabel}).`);
+      await kgListQuery.refetch();
     } catch (err: any) {
       handleModuleMutationError(err, setKgMessage, "تعذر حفظ بطاقة الملاحظة.", async () => {
-        await orgsQuery.refetch();
+        await Promise.all([orgsQuery.refetch(), kgListQuery.refetch()]);
       });
     }
   };
@@ -330,18 +621,21 @@ export default function SpecialistModulesPage() {
       setGiftMessage(
         `تم حفظ الترشيح — نسبة المشاركة ${res.participationPercent}% ونسبة الفوز ${res.winPercent}%.`,
       );
+      await giftSummaryQuery.refetch();
     } catch (err: any) {
       handleModuleMutationError(err, setGiftMessage, "تعذر تسجيل ترشيح الموهوبين.", async () => {
-        await orgsQuery.refetch();
+        await Promise.all([orgsQuery.refetch(), giftSummaryQuery.refetch()]);
       });
     }
   };
 
   const tabs: Array<{ id: TabId; label: string; icon: any }> = [
-    { id: "beh-case", label: "التوجيه السلوكي والصحة", icon: ShieldAlert },
+    { id: "beh-case", label: "التوجيه السلوكي", icon: ShieldAlert },
     { id: "obs-child", label: "ملاحظة رياض الأطفال", icon: Baby },
     { id: "sped-iep", label: "التربية الخاصة (SPED-IEP)", icon: UserCheck },
     { id: "gift-nom", label: "رعاية الموهوبين (GIFT-NOM)", icon: Award },
+    { id: "health", label: "الموجه الصحي (PDPL)", icon: HeartPulse },
+    { id: "activity", label: "رائد النشاط", icon: Sparkles },
   ];
 
   return (
@@ -665,11 +959,73 @@ export default function SpecialistModulesPage() {
                   </p>
                 )}
               </section>
+
+              <SpecialistRecordTable
+                title="سجل الحالات السلوكية الفردية"
+                moduleCode="BEH-CASE"
+                rows={behListQuery.data?.items ?? []}
+                isLoading={behListQuery.isLoading}
+                emptyText="لا توجد حالات سلوكية مسجلة في هذه المدرسة حاليًا."
+                columns={[
+                  { key: "id", header: "#", render: row => <span className="font-mono font-bold">#{row.id}</span> },
+                  { key: "studentCode", header: "رمز الطالب", render: row => <span className="font-bold">{row.studentCode}</span> },
+                  {
+                    key: "incidentType",
+                    header: "نوع الواقعة",
+                    render: row =>
+                      row.incidentType === "absence_unclassified"
+                        ? "غياب غير مصنف"
+                        : row.incidentType === "absence_unexcused"
+                          ? "غياب بدون عذر"
+                          : row.incidentType === "behavior_note"
+                            ? "ملاحظة سلوكية"
+                            : row.incidentType,
+                  },
+                  { key: "ruleBook", header: "اللائحة", render: row => `${row.ruleBook}هـ` },
+                  {
+                    key: "blocked",
+                    header: "قيد التأديب",
+                    render: row => (row.disciplineActionBlocked ? "محظور حتى التصنيف" : "مسموح"),
+                  },
+                ]}
+                getSearchText={row =>
+                  `${row.id} ${row.studentCode} ${row.incidentType} ${row.ruleBook} ${row.status}`
+                }
+                getStatus={row =>
+                  row.disciplineActionBlocked
+                    ? { label: "بانتظار تصنيف الغياب", tone: "rose" }
+                    : row.status === "closed"
+                      ? { label: "مغلقة", tone: "emerald" }
+                      : { label: row.status === "open" ? "مفتوحة" : row.status, tone: "teal" }
+                }
+                onPrintRow={row =>
+                  openSpecialistA4PrintCard({
+                    moduleCode: "BEH-CASE",
+                    title: `بطاقة حالة سلوكية رقم #${row.id}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.disciplineActionBlocked ? "بانتظار تصنيف الغياب" : row.status,
+                    fields: [
+                      { label: "رقم السجل", value: `#${row.id}` },
+                      { label: "رمز الطالب المشفر", value: row.studentCode },
+                      { label: "نوع الواقعة", value: row.incidentType },
+                      { label: "اللائحة المطبقة", value: `قواعد السلوك والمواظبة ${row.ruleBook}هـ` },
+                      {
+                        label: "حالة قيد الإجراء التأديبي",
+                        value: row.disciplineActionBlocked
+                          ? "محظور حتى تصنيف الغياب (بعذر / بدون عذر)"
+                          : "غير محظور",
+                      },
+                      { label: "حالة السجل", value: row.status },
+                    ],
+                  })
+                }
+              />
             </div>
           )}
 
           {/* TAB 2: OBS-CHILD (3-state Kindergarten Observation) */}
           {activeTab === "obs-child" && (
+            <div className="space-y-5">
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -761,6 +1117,56 @@ export default function SpecialistModulesPage() {
                 </p>
               )}
             </section>
+
+            <SpecialistRecordTable
+              title="سجل بطاقات ملاحظة أطفال الروضة"
+              moduleCode="OBS-CHILD"
+              rows={kgListQuery.data?.items ?? []}
+              isLoading={kgListQuery.isLoading}
+              emptyText="لا توجد بطاقات ملاحظة نمائية مسجلة حاليًا."
+              columns={[
+                { key: "id", header: "#", render: row => <span className="font-mono font-bold">#{row.id}</span> },
+                { key: "childCode", header: "رمز الطفل", render: row => <span className="font-bold">{row.childCode}</span> },
+                {
+                  key: "counts",
+                  header: "المتحقق / المقام الفعلي",
+                  render: row => `${row.achievedCount} / ${row.denominator}`,
+                },
+                {
+                  key: "progress",
+                  header: "نسبة التقدم",
+                  render: row => (row.progressPercent !== null ? `${row.progressPercent}%` : "غير محتسبة"),
+                },
+                { key: "revision", header: "المراجعة", render: row => `v${row.revision}` },
+              ]}
+              getSearchText={row => `${row.id} ${row.childCode} ${row.statusLabel}`}
+              getStatus={row =>
+                row.denominator === 0
+                  ? { label: row.statusLabel, tone: "amber" }
+                  : { label: row.statusLabel, tone: "teal" }
+              }
+              onPrintRow={row =>
+                openSpecialistA4PrintCard({
+                  moduleCode: "OBS-CHILD",
+                  title: `بطاقة ملاحظة طفل نمائية رقم #${row.id}`,
+                  schoolName: activeOrgName,
+                  statusLabel: row.statusLabel,
+                  fields: [
+                    { label: "رقم السجل", value: `#${row.id}` },
+                    { label: "رمز الطفل المشفر", value: row.childCode },
+                    { label: "المؤشرات المتحققة", value: String(row.achievedCount) },
+                    { label: "المقام الفعلي (بعد استبعاد لم تتح فرصة)", value: String(row.denominator) },
+                    {
+                      label: "نسبة التقدم",
+                      value: row.progressPercent !== null ? `${row.progressPercent}%` : "غير محتسبة (المقام = 0)",
+                    },
+                    { label: "التصنيف النمائي", value: row.statusLabel },
+                    { label: "رقم المراجعة", value: `v${row.revision}` },
+                  ],
+                })
+              }
+            />
+            </div>
           )}
 
           {/* TAB 3: SPED-IEP & Model-18 + AI Draft Approval */}
@@ -894,33 +1300,59 @@ export default function SpecialistModulesPage() {
                 )}
               </section>
 
-              {spedListQuery.data?.items && spedListQuery.data.items.length > 0 && (
-                <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-2">
-                  <h3 className="text-xs font-black text-slate-900">
-                    سجلات التربية الخاصة المسجلة (معزولة عن DEV-IND)
-                  </h3>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {spedListQuery.data.items.map((item: any) => (
-                      <div
-                        key={item.id}
-                        className="rounded-lg border border-slate-200 p-3 text-xs space-y-1"
-                      >
-                        <p className="font-bold text-slate-900">
-                          {item.studentCode} — {item.track}
-                        </p>
-                        <p className="text-slate-600">
-                          نموذج 18: {item.model18Fields ? "مفعل" : "غير مطبق (null)"}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
+              <SpecialistRecordTable
+                title="سجلات التربية الخاصة المسجلة (معزولة عن DEV-IND)"
+                moduleCode="SPED-IEP"
+                rows={spedListQuery.data?.items ?? []}
+                isLoading={spedListQuery.isLoading}
+                emptyText="لا توجد برامج تربوية فردية (SPED-IEP) مسجلة حاليًا."
+                columns={[
+                  { key: "id", header: "#", render: row => <span className="font-mono font-bold">#{row.id}</span> },
+                  { key: "studentCode", header: "رمز الطالب", render: row => <span className="font-bold">{row.studentCode}</span> },
+                  { key: "track", header: "المسار التخصصي", render: row => row.track },
+                  {
+                    key: "model18",
+                    header: "نموذج 18",
+                    render: row => (row.model18Fields ? "مفعّل (تدخل مبكر)" : "غير مطبق (null)"),
+                  },
+                ]}
+                getSearchText={row =>
+                  `${row.id} ${row.studentCode} ${row.track} ${String(row.familySummary ?? "")}`
+                }
+                getStatus={row =>
+                  row.model18Fields
+                    ? { label: "نموذج 18 نشط", tone: "purple" }
+                    : { label: row.status || "نشط", tone: "teal" }
+                }
+                onPrintRow={row =>
+                  openSpecialistA4PrintCard({
+                    moduleCode: "SPED-IEP",
+                    title: `بطاقة برنامج تربوي فردي رقم #${row.id}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.status || "نشط",
+                    fields: [
+                      { label: "رقم السجل", value: `#${row.id}` },
+                      { label: "رمز الطالب المشفر", value: row.studentCode },
+                      { label: "المسار التخصصي", value: row.track },
+                      {
+                        label: "نموذج 18 للتدخل المبكر",
+                        value: row.model18Fields ? "مفعّل" : "غير مطبق (null)",
+                      },
+                      {
+                        label: "ملخص الأسرة والأهداف التربوية",
+                        value: String(row.familySummary ?? "—"),
+                      },
+                      { label: "العزل النظامي", value: "معزول كليًا عن خطط التطوير للموظفين (DEV-IND)" },
+                    ],
+                  })
+                }
+              />
             </div>
           )}
 
           {/* TAB 4: GIFT-NOM */}
           {activeTab === "gift-nom" && (
+            <div className="space-y-5">
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1022,6 +1454,287 @@ export default function SpecialistModulesPage() {
                 </p>
               )}
             </section>
+
+            <SpecialistRecordTable
+              title="سجل فرص وترشيحات رعاية الموهوبين"
+              moduleCode="GIFT-NOM"
+              rows={(((giftSummaryQuery.data as any)?.byOpportunity ?? []) as Array<any>).map(
+                (opp, idx) => ({ ...opp, id: opp.opportunityKey || idx }),
+              )}
+              isLoading={giftSummaryQuery.isLoading}
+              emptyText="لا توجد فرص أو ترشيحات موهوبين مسجلة حاليًا."
+              columns={[
+                {
+                  key: "opportunityKey",
+                  header: "رمز الفرصة",
+                  render: row => <span className="font-mono font-bold">{row.opportunityKey}</span>,
+                },
+                {
+                  key: "opportunityTitle",
+                  header: "عنوان الفرصة / المسابقة",
+                  render: row => <span className="font-bold">{row.opportunityTitle || "فرصة موهوبين"}</span>,
+                },
+                {
+                  key: "counts",
+                  header: "مرشحون / مشاركون / فائزون",
+                  render: row =>
+                    `${row.nomineesCount ?? 0} / ${row.participantsCount ?? 0} / ${row.winnersCount ?? 0}`,
+                },
+                {
+                  key: "rates",
+                  header: "نسبة المشاركة / الفوز",
+                  render: row => `${row.participationPercent ?? 0}% · ${row.winPercent ?? 0}%`,
+                },
+              ]}
+              getSearchText={row =>
+                `${row.opportunityKey ?? ""} ${row.opportunityTitle ?? ""}`
+              }
+              getStatus={row =>
+                (row.winnersCount ?? 0) > 0
+                  ? { label: "تم توثيق الفائزين", tone: "emerald" }
+                  : (row.participantsCount ?? 0) > 0
+                    ? { label: "قيد المشاركة", tone: "teal" }
+                    : { label: "مرشحون فقط", tone: "amber" }
+              }
+              onPrintRow={row =>
+                openSpecialistA4PrintCard({
+                  moduleCode: "GIFT-NOM",
+                  title: `بطاقة ترشيح ورعاية الموهوبين — ${row.opportunityTitle || row.opportunityKey}`,
+                  schoolName: activeOrgName,
+                  statusLabel:
+                    (row.winnersCount ?? 0) > 0
+                      ? "تم توثيق الفائزين"
+                      : (row.participantsCount ?? 0) > 0
+                        ? "قيد المشاركة"
+                        : "مرشحون فقط",
+                  fields: [
+                    { label: "رمز الفرصة", value: String(row.opportunityKey ?? "—") },
+                    { label: "عنوان الفرصة / المسابقة", value: String(row.opportunityTitle ?? "—") },
+                    { label: "عدد المرشحين (Stage 1)", value: String(row.nomineesCount ?? 0) },
+                    { label: "عدد المشاركين فعليًا (Stage 2)", value: String(row.participantsCount ?? 0) },
+                    { label: "عدد الفائزين (Stage 3)", value: String(row.winnersCount ?? 0) },
+                    { label: "نسبة المشاركة", value: `${row.participationPercent ?? 0}%` },
+                    { label: "نسبة الفوز", value: `${row.winPercent ?? 0}%` },
+                    {
+                      label: "تقرير البرنامج المرتبط (PRG-REPORT)",
+                      value: row.workItemId ? `#${row.workItemId}` : "غير مرتبط",
+                    },
+                  ],
+                })
+              }
+            />
+            </div>
+          )}
+
+          {activeTab === "health" && (
+            <div className="space-y-4">
+              <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">بوابة الموجه الصحي المدرسي (مُرمّز وفق PDPL)</h2>
+                    <p className="text-xs text-slate-600">
+                      سجل الحالات المزمنة برمز طلابي فقط (دون أسماء أو أرقام هوية)، زيارات العيادة والإسعاف الأولي، التنبيهات الصحية، وحملات التوعية.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                    متوافق مع PDPL
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <label className="text-xs font-bold text-slate-700">
+                    الرمز الطلابي (مثال: STU-104)
+                    <input value={hcStudentCode} onChange={e => setHcStudentCode(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    تصنيف السجل الصحي
+                    <select value={hcCategory} onChange={e => setHcCategory(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="حالة مزمنة">حالة مزمنة (مُرمّز)</option>
+                      <option value="زيارة عيادة / إسعاف أولي">زيارة عيادة / إسعاف أولي</option>
+                      <option value="تنبيه صحي">تنبيه صحي عاجل</option>
+                      <option value="حملة توعية">حملة توعية صحية</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    وصف الحالة / الحملة
+                    <input value={hcSummary} onChange={e => setHcSummary(e.target.value)} placeholder="مثال: متابعة سكري، إسعاف أولي، حملة توعية..." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    الإجراء المتخذ
+                    <input value={hcActionTaken} onChange={e => setHcActionTaken(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!hcSummary.trim()) return;
+                    setHcRecords(prev => [
+                      {
+                        id: `HC-${prev.length + 1}`,
+                        studentCode: hcStudentCode.trim() || "STU-000",
+                        category: hcCategory,
+                        date: new Date().toISOString().slice(0, 10),
+                        summary: hcSummary.trim(),
+                        actionTaken: hcActionTaken.trim() || "تم التوثيق والمتابعة",
+                        status: hcCategory === "حالة مزمنة" || hcCategory === "تنبيه صحي" ? "نشط / متابعة" : "تم الإجراء",
+                      },
+                      ...prev,
+                    ]);
+                    setHcSummary("");
+                  }}
+                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                >
+                  حفظ في سجل الموجه الصحي
+                </button>
+              </section>
+
+              <SpecialistRecordTable
+                title="سجل الموجه الصحي والعيادة المدرسية"
+                moduleCode="HEALTH-CNSL"
+                rows={hcRecords}
+                emptyText="لا توجد سجلات صحية مسجلة بعد."
+                columns={[
+                  { key: "code", header: "الرمز الطلابي", render: row => <span className="font-mono font-bold text-teal-800">{row.studentCode}</span> },
+                  { key: "cat", header: "التصنيف", render: row => row.category },
+                  { key: "summary", header: "الوصف", render: row => <span className="font-semibold">{row.summary}</span> },
+                  { key: "date", header: "التاريخ", render: row => row.date },
+                ]}
+                getSearchText={row => `${row.studentCode} ${row.category} ${row.summary} ${row.actionTaken}`}
+                getStatus={row => (row.status === "نشط / متابعة" ? { label: row.status, tone: "amber" } : { label: row.status, tone: "emerald" })}
+                onPrintRow={row =>
+                  openSpecialistA4PrintCard({
+                    moduleCode: "HEALTH-CNSL",
+                    title: `بطاقة متابعة صحية — ${row.studentCode}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.status,
+                    fields: [
+                      { label: "الرمز الطلابي (PDPL)", value: row.studentCode },
+                      { label: "تصنيف السجل", value: row.category },
+                      { label: "التاريخ", value: row.date },
+                      { label: "الوصف الصحي / التوعوي", value: row.summary },
+                      { label: "الإجراء المتخذ", value: row.actionTaken },
+                      { label: "الحالة", value: row.status },
+                    ],
+                  })
+                }
+              />
+            </div>
+          )}
+
+          {activeTab === "activity" && (
+            <div className="space-y-4">
+              <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">بوابة رائد النشاط الطلابي</h2>
+                    <p className="text-xs text-slate-600">
+                      إدارة الجماعات والأندية الطلابية، خطة النشاط الفصلية، المسابقات والمناسبات الوطنية، وطباعة التقرير الختامي A4.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSpecialistA4PrintCard({
+                        moduleCode: "ACT-FINAL",
+                        title: "التقرير الختامي للنشاط الطلابي والأندية المدرسية",
+                        schoolName: activeOrgName,
+                        statusLabel: `${actRecords.length} برامج وأندية`,
+                        fields: [
+                          { label: "إجمالي الأندية والبرامج", value: String(actRecords.length) },
+                          { label: "إجمالي المشاركين والمستفيدين", value: String(actRecords.reduce((s, r) => s + r.membersCount, 0)) },
+                          { label: "البرامج المنفذة", value: String(actRecords.filter(r => r.status === "منفذ").length) },
+                          { label: "ملخص الأنشطة", value: actRecords.map(r => `${r.title} (${r.type} — ${r.membersCount} مشارك)`).join(" | ") },
+                        ],
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-white px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    طباعة التقرير الختامي A4
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <label className="text-xs font-bold text-slate-700 lg:col-span-2">
+                    عنوان النادي / البرنامج / المسابقة
+                    <input value={actTitle} onChange={e => setActTitle(e.target.value)} placeholder="مثال: جماعة الإذاعة المدرسية، مسابقة تحدي القراءة..." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    المجال
+                    <select value={actType} onChange={e => setActType(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                      <option value="نادي / جماعة طلابية">نادي / جماعة طلابية</option>
+                      <option value="خطة النشاط الفصلية">خطة النشاط الفصلية</option>
+                      <option value="مسابقة / مناسبة وطنية">مسابقة / مناسبة وطنية</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    المشرف / المنفذ
+                    <input value={actSupervisor} onChange={e => setActSupervisor(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    عدد المشاركين
+                    <input type="number" min={1} max={5000} value={actMembersCount} onChange={e => setActMembersCount(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <input type="date" value={actDate} onChange={e => setActDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!actTitle.trim()) return;
+                      setActRecords(prev => [
+                        {
+                          id: `ACT-${prev.length + 1}`,
+                          title: actTitle.trim(),
+                          type: actType,
+                          supervisor: actSupervisor.trim() || "رائد النشاط",
+                          membersCount: Math.max(1, Number(actMembersCount) || 20),
+                          date: actDate,
+                          status: "قيد التنفيذ",
+                        },
+                        ...prev,
+                      ]);
+                      setActTitle("");
+                    }}
+                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                  >
+                    إضافة إلى سجل النشاط الطلابي
+                  </button>
+                </div>
+              </section>
+
+              <SpecialistRecordTable
+                title="سجل الجماعات والأندية وخطة النشاط الفصلية"
+                moduleCode="ACT-PLAN"
+                rows={actRecords}
+                emptyText="لا توجد أندية أو برامج نشاط مسجلة بعد."
+                columns={[
+                  { key: "title", header: "النادي / البرنامج", render: row => <span className="font-bold">{row.title}</span> },
+                  { key: "type", header: "المجال", render: row => row.type },
+                  { key: "supervisor", header: "المشرف", render: row => row.supervisor },
+                  { key: "members", header: "المشاركون", render: row => <span className="font-bold text-teal-800">{row.membersCount}</span> },
+                  { key: "date", header: "التاريخ", render: row => row.date },
+                ]}
+                getSearchText={row => `${row.title} ${row.type} ${row.supervisor}`}
+                getStatus={row => (row.status === "منفذ" ? { label: "منفذ وموثق", tone: "emerald" } : { label: "قيد التنفيذ", tone: "teal" })}
+                onPrintRow={row =>
+                  openSpecialistA4PrintCard({
+                    moduleCode: "ACT-PLAN",
+                    title: `بطاقة نشاط / نادي طلابي — ${row.title}`,
+                    schoolName: activeOrgName,
+                    statusLabel: row.status,
+                    fields: [
+                      { label: "اسم النادي / البرنامج", value: row.title },
+                      { label: "المجال", value: row.type },
+                      { label: "المشرف / المنفذ", value: row.supervisor },
+                      { label: "عدد المشاركين", value: String(row.membersCount) },
+                      { label: "تاريخ التنفيذ", value: row.date },
+                      { label: "حالة التنفيذ", value: row.status },
+                    ],
+                  })
+                }
+              />
+            </div>
           )}
         </div>
       </main>

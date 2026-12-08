@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   FileText,
+  Globe,
   KeyRound,
   Loader2,
   LockKeyhole,
@@ -33,9 +34,17 @@ function PublicOutputSession({ token }: { token: string }) {
   const [passwordError, setPasswordError] = useState<string | undefined>();
   const [printCardOpen, setPrintCardOpen] = useState(false);
   const [shareGrantMode, setShareGrantMode] = useState(false);
+  const [verifiedWithPin, setVerifiedWithPin] = useState(false);
+
+  const isSupervisorMode =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("mode") === "supervisor";
 
   const shareGrantMutation = trpc.shareGrant.resolve.useMutation({
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
+      if (variables.password && variables.password.trim().length > 0) {
+        setVerifiedWithPin(true);
+      }
       setPassword("");
       setRequiresPassword(false);
       setPasswordError(undefined);
@@ -55,7 +64,10 @@ function PublicOutputSession({ token }: { token: string }) {
   });
 
   const resolveMutation = trpc.publicOutput.resolve.useMutation({
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
+      if (variables.password && variables.password.trim().length > 0) {
+        setVerifiedWithPin(true);
+      }
       setPassword("");
       setRequiresPassword(false);
       setPasswordError(undefined);
@@ -98,6 +110,7 @@ function PublicOutputSession({ token }: { token: string }) {
     setPasswordError(undefined);
     setRequiresPassword(false);
     setShareGrantMode(false);
+    setVerifiedWithPin(false);
     shareGrantMutation.reset();
     resolveMutation.reset();
     void resolveMutation.mutateAsync({ token }).catch(() => undefined);
@@ -121,11 +134,12 @@ function PublicOutputSession({ token }: { token: string }) {
   const verificationUrl = typeof window !== "undefined"
     ? `${window.location.origin}/output/${token}`
     : `/output/${token}`;
+  const isPinProtectedVerified = Boolean(data?.visibility === "protected" || verifiedWithPin);
 
   return (
     <main className="min-h-screen bg-[#F5F8FA] px-4 py-8 sm:px-6 sm:py-12" dir="rtl">
       <div className="mx-auto max-w-4xl">
-        <header className="mb-8 flex items-center justify-between gap-4">
+        <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-white shadow-lg">
               <FileText className="h-5 w-5" />
@@ -135,10 +149,50 @@ function PublicOutputSession({ token }: { token: string }) {
               <h1 className="mt-1 text-lg font-black text-slate-950">عرض مخرج موثق</h1>
             </div>
           </div>
-          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700">
-            <ShieldCheck className="h-3.5 w-3.5" /> نسخة ثابتة
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {(data || grantData) && (
+              <span
+                data-testid="public-output-access-badge"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold ${
+                  isPinProtectedVerified
+                    ? "border-amber-200 bg-amber-50 text-amber-900"
+                    : "border-sky-200 bg-sky-50 text-sky-800"
+                }`}
+              >
+                {isPinProtectedVerified ? (
+                  <>
+                    <LockKeyhole className="h-3.5 w-3.5" /> عرض محمي برمز PIN · تم التحقق
+                  </>
+                ) : (
+                  <>
+                    <Globe className="h-3.5 w-3.5" /> عرض عام
+                  </>
+                )}
+              </span>
+            )}
+            {isSupervisorMode && (
+              <span
+                data-testid="public-output-supervisor-badge"
+                className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-[11px] font-bold text-indigo-800"
+              >
+                <Eye className="h-3.5 w-3.5" /> وضع عرض مشرف دعم التميز (للقراءة فقط)
+              </span>
+            )}
+            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700">
+              <ShieldCheck className="h-3.5 w-3.5" /> نسخة ثابتة
+            </span>
+          </div>
         </header>
+
+        {isSupervisorMode && (data || grantData) && (
+          <div
+            role="status"
+            className="mb-5 flex items-center gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-xs font-bold text-indigo-900"
+          >
+            <Eye className="h-4 w-4 shrink-0 text-indigo-700" />
+            <span>وضع عرض مشرف دعم التميز (للقراءة فقط) — يتيح استعراض المخرج الموثق والتحقق منه دون صلاحية تعديل.</span>
+          </div>
+        )}
 
         {(resolvingAny || (!data && !grantData && !unavailable && !requiresPassword)) && (
           <section className="rounded-3xl border border-slate-200 bg-white px-6 py-20 text-center shadow-sm">
@@ -154,9 +208,20 @@ function PublicOutputSession({ token }: { token: string }) {
                 <p className="text-xs font-bold text-teal-700">مشاركة مقيدة لبنود منتقاة فقط (ShareGrant)</p>
                 <h2 className="mt-1 text-xl font-black text-slate-950">{grantData.portfolio.title}</h2>
               </div>
-              <span className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-900">
-                نسخة {grantData.versionNumber} · {grantData.portfolio.items.length} بند مصرح بعرضه
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-900">
+                  نسخة {grantData.versionNumber} · {grantData.portfolio.items.length} بند مصرح بعرضه
+                </span>
+                <span
+                  className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                    verifiedWithPin
+                      ? "border-amber-200 bg-amber-50 text-amber-900"
+                      : "border-sky-200 bg-sky-50 text-sky-800"
+                  }`}
+                >
+                  {verifiedWithPin ? "عرض محمي برمز PIN · تم التحقق" : "عرض عام"}
+                </span>
+              </div>
             </div>
             <ul className="space-y-3">
               {grantData.portfolio.items.map(item => (
@@ -176,8 +241,8 @@ function PublicOutputSession({ token }: { token: string }) {
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
               <LockKeyhole className="h-6 w-6" />
             </div>
-            <h2 className="mt-5 text-center text-xl font-black text-slate-950">هذا المخرج محمي</h2>
-            <p className="mt-2 text-center text-sm leading-7 text-slate-600">أدخل كلمة المرور التي زودك بها صاحب المخرج. لا تُحفظ كلمة المرور داخل الصفحة.</p>
+            <h2 className="mt-5 text-center text-xl font-black text-slate-950">هذا المخرج محمي برمز PIN / كلمة مرور</h2>
+            <p className="mt-2 text-center text-sm leading-7 text-slate-600">أدخل كلمة المرور أو رمز PIN الذي زودك بها صاحب المخرج. لا تُحفظ كلمة المرور داخل الصفحة.</p>
             <form onSubmit={submitPassword} className="mt-6">
               <label className="block text-xs font-bold text-slate-700" htmlFor="output-password">كلمة المرور</label>
               <div className="relative mt-2">
@@ -250,8 +315,21 @@ function PublicOutputSession({ token }: { token: string }) {
                   <h2 className="mt-2 text-2xl font-black leading-relaxed text-slate-950 sm:text-3xl">{data.report.title}</h2>
                   <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                     <span className="rounded-full bg-slate-100 px-3 py-1.5 font-bold">نسخة {data.versionNumber}</span>
-                    <span className="rounded-full bg-slate-100 px-3 py-1.5 font-bold">{data.visibility === "protected" ? "محمي" : "عام"}</span>
+                    <span
+                      className={`rounded-full px-3 py-1.5 font-bold ${
+                        data.visibility === "protected"
+                          ? "bg-amber-50 text-amber-900 border border-amber-200"
+                          : "bg-sky-50 text-sky-800 border border-sky-200"
+                      }`}
+                    >
+                      {data.visibility === "protected" ? "عرض محمي برمز PIN · تم التحقق" : "عرض عام"}
+                    </span>
                     <span className="rounded-full bg-slate-100 px-3 py-1.5 font-bold">{data.type === "qr" ? "QR" : "رابط"}</span>
+                    {isSupervisorMode && (
+                      <span className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-800">
+                        وضع مشرف دعم التميز (للقراءة فقط)
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="flex flex-col items-start gap-2 sm:items-end">
