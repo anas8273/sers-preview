@@ -37,8 +37,8 @@
 - **القاعدة الإلزامية والعزل بالمنفذ:** لا تشغّل الاختبارات على قاعدة إنتاجية؛ استهدف `127.0.0.1:3307` (`sers_test`) افتراضيًا، أو مرّر `SERS_MYSQL_PORT=3308` مع `DATABASE_URL=mysql://root:sers-loopback-test-only@127.0.0.1:3308/sers_test` لتشغيل نسخة MySQL 8.4.7 المعزولة. **تحذير صريح:** عند استخدام المنفذ `:3308`، يُحظر تمامًا الاتصال بالمنفذ `:3307` أو الاستعلام منه أو إيقاف عملياته.
 - **النسخ الاحتياطي والاستعادة على Windows (`mysql-8.4.7-winx64\bin\{mysqldump.exe,mysql.exe}`):**
   ```powershell
-  # 1) النسخ الاحتياطي المنطقي (مثال على المنفذ المعزول 3308)
-  & "<mysql-8.4.7-winx64>\bin\mysqldump.exe" --no-defaults --protocol=TCP -h 127.0.0.1 -P 3308 -u root "-psers-loopback-test-only" --single-transaction --routines --triggers sers_test > backup-sers.sql
+  # 1) النسخ الاحتياطي المنطقي (مثال على المنفذ المعزول 3308 — استخدم --result-file لتفادي ترميز UTF-16LE في PowerShell 5.1)
+  & "<mysql-8.4.7-winx64>\bin\mysqldump.exe" --no-defaults --protocol=TCP -h 127.0.0.1 -P 3308 -u root "-psers-loopback-test-only" --single-transaction --routines --triggers --result-file=backup-sers.sql sers_test
 
   # 2) إنشاء قاعدة استعادة معزولة والتحقق من التطابق (O005)
   & "<mysql-8.4.7-winx64>\bin\mysql.exe" --no-defaults --protocol=TCP -h 127.0.0.1 -P 3308 -u root "-psers-loopback-test-only" -e "DROP DATABASE IF EXISTS sers_restore_drill; CREATE DATABASE sers_restore_drill CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"

@@ -2,7 +2,7 @@
 
 SERS (Smart Educational Records System) هو مشروع لإدارة الأعمال والتقارير والشواهد التعليمية. هذا المستودع `anas8273/sers-preview` هو مسار التنفيذ الحالي وفق [قرار المستودع والترحيل](docs/adr/0001-canonical-repository-and-migration-strategy.md).
 
-آخر تحديث: 24 نوفمبر 2026 (`origin/main` عند `6a9954d` بعد دمج [PR #43](https://github.com/anas8273/sers-preview/pull/43)، مع متابعة المراجعة والمعالجة الأمنية/الوظيفية على فرع `chore/sync-audit-2026-11-24`). المشروع قيد التطوير؛ نجاح الاختبارات لا يعني إغلاق Pilot أو الجاهزية لاستخدام بيانات مدارس حقيقية.
+آخر تحديث: 8 ديسمبر 2026 (`origin/main` عند `1df2ec6` بعد دمج [PR #51](https://github.com/anas8273/sers-preview/pull/51) بنجاح `6/6` فحوص Linux CI، شاملاً استكمال المراحل `M5a–M9`، والتحصين الأمني `Tier 5`، والفحص البصري الحي على الحاسوب والجوال، وتدقيق الاعتماديات `0` ثغرات عالية/حرجة، مع إبقاء الدفع الحي `SERS_LIVE_PAYMENTS_ALLOWED=false` والذكاء الاصطناعي `SERS_AI_ENABLED=0` مغلقَين افتراضياً لحين تهيئة بيئة الإنتاج وقرارات `O001–O012`). راجع [دليل المرشح المحلي](docs/operations/LOCAL_CANDIDATE_RUNBOOK.md) و[لقطة التتبع](traceability-snapshot.json) و[وثائق التدقيق وبحث المنافسين](docs/audit-and-research/).
 
 ## الرحلة المنفذة
 

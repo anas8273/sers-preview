@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-07T20:00:47.391Z",
-  "gitSha": "9cd9cc8db38436af0a8712b090d790f3bbf6ecbc",
-  "gitShaNote": "Verified M9-T5 code baseline SHA; final M9-Release commit SHA is recorded in MANIFEST.json#gitSha",
+  "generatedAt": "2026-12-08T13:54:14.453Z",
+  "gitSha": "1df2ec623f32df469acc92e300f74b06392f0102",
+  "gitShaNote": "Synced to merged main commit (PR #51, 6/6 Linux CI green) + authoritative R01-R22 and O001-O012 alignment.",
   "releaseTarget": "M9-local-candidate",
   "denominators": {
     "r01_r22": 22,
@@ -28,229 +28,231 @@
     "tier5MysqlRegressions": 15,
     "nonMysqlUnitUiPdf": 93,
     "remainingGaps": 0,
-    "verifiedCommit": "9cd9cc8db38436af0a8712b090d790f3bbf6ecbc"
+    "verifiedCommit": "1df2ec623f32df469acc92e300f74b06392f0102"
   },
   "r01_r22": [
     {
       "id": "R01",
-      "title": "R01: الهوية التعليمية واللغوية (RTL العربي) ومنع الادعاء الوزاري المضلل",
+      "title": "R01: منصة أعمال مدرسية + متجر + AI مترابطة؛ لا LMS (S-INTEGRATED / D001-D004)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "client/src/pages/Home.tsx",
+        "client/src/pages/CatalogPage.tsx",
+        "shared/scope-boundaries.ts"
       ]
     },
     {
       "id": "R02",
-      "title": "R02: نماذج الملكية الثلاثية (شخصي/مدرسي/قالب مرخص) والفصل الصارم للبيانات",
+      "title": "R02: حساب فردي لا يشترط مدرسة (S-INTEGRATED / D014)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "client/src/pages/WorkHub.tsx",
+        "server/domain-router.ts",
+        "tests/browser/auth-mysql.mts"
       ]
     },
     {
       "id": "R03",
-      "title": "R03: تكامل الحسابات الشخصية مع دعوات المدرسة وحفظ الحقوق بعد المغادرة",
+      "title": "R03: عضويات مدرسية وأدوار وتكليفات متعددة مؤقتة (ORD-ASSIGN / D015)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/assignment-db.ts",
+        "server/assignment-router.ts",
+        "server/m5b-integration.test.ts"
       ]
     },
     {
       "id": "R04",
-      "title": "R04: دورة مراجعة واعتماد المخرجات ومشاركتها بـ QR موثوق",
+      "title": "R04: إدخال/رفع الأصل مرة وإعادة استخدامه (Used-in / F18)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/domain-db.ts",
+        "server/asset-usage.test.ts",
+        "client/src/pages/EvidenceLibrary.tsx"
       ]
     },
     {
       "id": "R05",
-      "title": "R05: التقويم الدراسي المرن والربط الاختياري للأعمال بالسنة والفصل",
+      "title": "R05: شواهد صور/فيديو/مستند/رابط/نص بفحص ClamAV وحجر معزول (F11)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/upload-scanner.ts",
+        "server/private-upload-storage.ts",
+        "server/upload-scanner-integration.test.ts"
       ]
     },
     {
       "id": "R06",
-      "title": "R06: التكليفات المدرسية المرتبطة بحزم الأدوار والصلاحيات المؤقتة",
+      "title": "R06: إنشاء/اقتراح شاهد ذكي مرتبط بالسياق والمعيار (D006/D007)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "client/src/components/SmartEvidenceWizard.tsx",
+        "server/smart-evidence-router.ts",
+        "server/m6-integration.test.ts"
       ]
     },
     {
       "id": "R07",
-      "title": "R07: منشئ التقارير الموحد والهوية المؤسسية وتصدير PDF/DOCX الحتمي",
+      "title": "R07: تقرير من البيانات والشواهد بهوية منفصلة (D008 / WorkReportEditor)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "shared/report-projection.ts",
+        "client/src/pages/WorkReportEditor.tsx",
+        "server/work-report-draft-integration.test.ts"
       ]
     },
     {
       "id": "R08",
-      "title": "R08: ملف الإنجاز التجميعي القائم على مراجع الأعمال والشواهد الموثقة",
+      "title": "R08: ملف إنجاز ديناميكي مرجعي بلا نسخ أصول (PORT-ACH / ShareGrant)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "shared/portfolio-projection.ts",
+        "server/share-grant-db.ts",
+        "client/src/components/PortfolioReferencePanel.tsx"
       ]
     },
     {
       "id": "R09",
-      "title": "R09: خط أنابيب رفع الشواهد المعزول والفحص المخبري والتحويل الآمن",
+      "title": "R09: التقويم الذاتي المدرسي وخطة التحسين المجمّدة (SE-CYCLE / O009)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "shared/self-evaluation.ts",
+        "server/self-evaluation-db.ts",
+        "client/src/pages/SelfEvaluationPage.tsx"
       ]
     },
     {
       "id": "R10",
-      "title": "R10: منظومة الشواهد الذكية ومصفوفة التغطية والتمييز بين إثبات التنفيذ والمساند",
+      "title": "R10: مراجعة واعتماد مرتبطان بالنسخة وتفويض المراجع (D009 / BR01)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/review-output-db.ts",
+        "client/src/pages/ReviewsHub.tsx",
+        "server/m5b-integration.test.ts"
       ]
     },
     {
       "id": "R11",
-      "title": "R11: مساعد التقارير المحوكم مع إزالة البيانات الحساسة (PII Stripping)",
+      "title": "R11: PDF وDOCX قابل للتحرير وXLSX/PPTX وروابط وQR من WorkVersion",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/pdf-renderer.ts",
+        "server/work-version-docx-renderer.ts",
+        "server/xlsx-exporter.ts",
+        "server/pptx-exporter.ts"
       ]
     },
     {
       "id": "R12",
-      "title": "R12: سجلات الإدارة والقيادة والتقويم الذاتي المدرسي وخطط التحسين",
+      "title": "R12: استقلال القالب عن المحتوى وتبديله والتراجع (D010)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/report-draft-router.ts",
+        "client/src/components/TemplateSwitchDialog.tsx",
+        "server/template-switch.test.ts"
       ]
     },
     {
       "id": "R13",
-      "title": "R13: المتجر الرقمي وتراخيص القوالب بوضع العرض والتجريب الآمن (O001/O003)",
+      "title": "R13: المتجر: شراء واستحقاق وتطبيق واسترداد (Sandbox / O001)",
       "classification": "إصدار جزئي",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/commerce-sandbox.ts",
+        "server/commerce-router.ts",
+        "client/src/pages/Store.tsx"
       ],
-      "impactAndResumeCondition": "مفعل في وضع العرض/التجريب (O001 Sandbox)؛ يستأنف الدفع الحي عند اعتماد مزود الدفع والربط الضريبي."
+      "impactAndResumeCondition": "مفعل في وضع العرض والتجريب الآمن (livePaymentsAllowed=false)؛ يُفعّل الدفع الحي عند ربط مزود الدفع السعودي واعتماد الفوترة (O001)."
     },
     {
       "id": "R14",
-      "title": "R14: حزم المعايير السعودية الرسمية وإصداراتها المتعاقبة (O004)",
+      "title": "R14: سجل المعايير الرسمي بإصدارات ومصادر مؤرخة (D016 / check:standards-diff)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "shared/teacher-performance-model.ts",
+        "shared/saudi-standards-packs.ts",
+        "scripts/check-standards-diff.ts"
       ]
     },
     {
       "id": "R15",
-      "title": "R15: نماذج المعلمين والمشرفين واختبارات التشخيص والتطوير المهني",
+      "title": "R15: السنة الدراسية والأرشفة وانتقال الموظف (copyToPersonal / O003)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/domain-db.ts",
+        "server/account-integration.test.ts",
+        "tests/browser/account-mysql.mts"
       ]
     },
     {
       "id": "R16",
-      "title": "R16: وحدات الإرشاد الطلابي والصحي والنشاط والموهوبين والطفولة والتربية الخاصة (PDPL)",
+      "title": "R16: توسع الوحدات القيادية والتخصصية والدعم دون تكرار المحركات (M7a/M7b)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/school-modules-db.ts",
+        "server/m7a-diagnostics-db.ts",
+        "server/m7b-specialist-db.ts",
+        "server/m7b-support-db.ts"
       ]
     },
     {
       "id": "R17",
-      "title": "R17: وحدات المساعد الإداري والمختبر ومصادر التعلم وسجلات الأمن والسلامة",
+      "title": "R17: حالات الفشل والاسترداد لكل مسار (F01-F20 / Tier 5 Adversarial)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/tier5-adversarial-mysql.test.ts",
+        "tests/e2e-opaque/tier2-boundary-negative.mts"
       ]
     },
     {
       "id": "R18",
-      "title": "R18: اكتشاف المهام واللوحة القائمة على الدور الوظيفي العربي",
+      "title": "R18: حماية البيانات وعزل القُصّر (PDPL) والاحتفاظ والتصدير (O004)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/specialist-privacy.ts",
+        "server/m7b-specialist-db.ts",
+        "server/m2-security-remediation.test.ts"
       ]
     },
     {
       "id": "R19",
-      "title": "R19: التصدير المتعدد (PDF / DOCX / XLSX / PPTX) وترويسة الصفحة",
+      "title": "R19: RTL العربي والجوال (360/390/1440px) والوصول والطباعة (O012)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "client/src/pages/Home.tsx",
+        "client/src/pages/SelfEvaluationPage.tsx",
+        "tests/browser/m8-journeys.mts"
       ]
     },
     {
       "id": "R20",
-      "title": "R20: حوكمة الذكاء الاصطناعي ومنع تسرب بيانات الطلاب والمدارس",
+      "title": "R20: AI متعدد المزودين وحصص وحوكمة PII (D020 / O007)",
       "classification": "إصدار جزئي",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "server/report-assistant-service.ts",
+        "server/ai-data-policy.ts",
+        "server/ai-admission-integration.test.ts"
       ],
-      "impactAndResumeCondition": "الذكاء الاصطناعي معطل افتراضياً (SERS_AI_ENABLED=0) لحين تفعيل مفتاح مزود معتمد ومراجعة الضوابط."
+      "impactAndResumeCondition": "المسار اليدوي المنظم مفعّل بالكامل، والذكاء الاصطناعي الحي معطّل افتراضياً (SERS_AI_ENABLED=0) لحين اعتماد مفتاح المزود الإنتاجي (O007)."
     },
     {
       "id": "R21",
-      "title": "R21: التدقيق التشغيلي الجاهزية (/healthz, /readyz) ودعم الأعطال المحجوب",
+      "title": "R21: حفظ وتزامن وتعارض (409 CAS) وإصدارات واستيراد القديم (M5a/M8)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        "client/src/lib/tool-draft-storage.ts",
+        "client/src/components/ConflictRecoveryAlert.tsx",
+        "server/private-browser-storage.test.ts"
       ]
     },
     {
       "id": "R22",
-      "title": "R22: التوافق التشغيلي وحزم الإطلاق المحلي القابلة للتحقق التشفيري",
+      "title": "R22: مراقبة ونسخ احتياطية وتعافٍ وإطلاق وحزم موثّقة SHA-256 (O005)",
       "classification": "تأكد مستقلاً",
       "evidencePaths": [
-        "server/root-router.ts",
-        "tests/e2e-opaque/tier1-feature-coverage.mts",
-        "traceability-snapshot.json"
+        ".github/workflows/ci.yml",
+        ".github/workflows/operations.yml",
+        "scripts/release/build-local-candidate.mjs",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
       ]
     }
   ],
@@ -259,7 +261,7 @@
       "id": "R1",
       "title": "R1 (المراحل 1–4): التدقيق المستقل قبل أي تعديل، دراسة السوق، مواصفات الأدوار، وبوابة ما قبل البرمجة",
       "classification": "تأكد مستقلاً",
-      "verificationRef": "Phase 1-4 / traceability_matrix_r01_r22.md"
+      "verificationRef": "docs/audit-and-research/traceability_matrix_r01_r22.md"
     },
     {
       "id": "R2",
@@ -1233,75 +1235,123 @@
   "openDecisions": [
     {
       "id": "O001",
-      "titleAr": "بوابة الدفع الحي والفوترة التجارية",
+      "title": "O001: مزود الدفع والعملات والضرائب وأهلية الحساب التجاري (SAR / 15% VAT)",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "يعمل بوضع العرض وSandbox مع livePaymentsAllowed=false؛ يستأنف التفعيل الحي بتوفير مفاتيح التاجر والموافقة التجارية."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "مفعل في وضع العرض/التجريب (livePaymentsAllowed=false)؛ يُفعّل الدفع الحي عند ربط بيانات التاجر الرسمية."
     },
     {
       "id": "O002",
-      "titleAr": "بيئة الاستضافة الإنتاجية Linux POSIX وعامل الخلفية",
+      "title": "O002: ترتيب وعدد المراجعين وسياسة التفويض (Multi-Reviewer vs Single)",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "مهيأ عبر نقاط الفحص وحراس الرفع؛ يكتمل التشغيل على خادم Linux الإنتاجي المجهز."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "النموذج الافتراضي (مراجع واحد + تفويض reassign ومنع المراجعة الذاتية BR01) منفّذ؛ سلاسل المراجعة المتعددة قرار منتج لاحق."
     },
     {
       "id": "O003",
-      "titleAr": "سياسة انتهاء الاشتراك والتراخيص المدرسية",
+      "title": "O003: ملكية أعمال الموظف عند انتقاله بين المدارس وسياسة انتهاء الاشتراك",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "مطبّقة برمجياً في checkExpiryPolicy وcreateFromLicensedTemplate؛ تعتمد نهائياً عند إطلاق الباقات التجارية."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "النسخ الشخصي للهيكل (copyToPersonal) وحماية الأعمال القديمة منفّذان؛ الاعتماد النهائي لسياسة الانتقال قرار تشغيلي."
     },
     {
       "id": "O004",
-      "titleAr": "تحديث إصدارات حزم المعايير المتعاقبة",
+      "title": "O004: مدة الاحتفاظ والإتلاف القانوني والنسخ الاحتياطية",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "مفعّل عبر standards.publishVersion مع حفظ التجميد التاريخي؛ يُستكمل مع دورة التحديث السنوية الرسمية."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "تصدير الحساب والحذف الناعم المحمي منفّذان؛ تحديد المدد القانونية يرتبط بسياسة الجهة المشغلة."
     },
     {
       "id": "O005",
-      "titleAr": "ربط SSO / النفاذ الوطني الموحد",
+      "title": "O005: RTO/RPO وSLOs النهائية على خادم الاستضافة الإنتاجي",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "يعتمد حالياً موفر الجلسة المحلي الآمن؛ يُستكمل ببيانات اعتماد OIDC/SAML المؤسسية."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "تمارين النسخ والاستعادة والأعطال نجحت في Linux CI؛ قياس RTO/RPO الفعلي يتم على خادم الإنتاج."
     },
     {
       "id": "O006",
-      "titleAr": "أرشفة الوسائط طويلة الأجل وتخزين S3 المؤسسي",
+      "title": "O006: مزود التخزين ومنطقة إقامة البيانات (S3 داخل المملكة)",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "مهيأ عبر تجريد التخزين المحلي؛ يستكمل عند ربط حاوية تخزين كائنية معتمدة."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "طبقة التخزين الخاص معزولة خلف محوّل موحّد؛ اختيار مزود S3 داخل المملكة يتم عند إعداد الاستضافة."
     },
     {
       "id": "O007",
-      "titleAr": "حصة الذكاء الاصطناعي ومفاتيح المزودين",
+      "title": "O007: مزودو الذكاء الاصطناعي وسياسة PII والإقامة ومفاتيح الإنتاج",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "معطل افتراضياً (SERS_AI_ENABLED=0) مع حواجز PII؛ يفعّل بمفتاح تشغيلي معتمد."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "تنقية PII وبوابة الموافقة والمسار اليدوي منفّذة؛ تفعيل مفتاح مزود AI حي قرار إنتاجي (SERS_AI_ENABLED=0 افتراضياً)."
     },
     {
       "id": "O008",
-      "titleAr": "مكافحة الفيروسات الميدانية (ClamAV Daemon)",
+      "title": "O008: اعتماد مؤسسي داخلي مقابل توقيع إلكتروني نظامي ومشاركة شخصية عامة",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "موثق عقدياً في خطوط الرفع؛ يكتمل ربطه بخدمة الفحص على Linux."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "الاعتماد موثّق داخلياً ومرتبط بنسخة ثابتة وQR؛ أي توقيع إلكتروني نظامي خارجي يتطلب تكاملاً وقراراً لاحقاً."
     },
     {
       "id": "O009",
-      "titleAr": "بريد التنبيهات SMTP الرسمي",
+      "title": "O009: نطاق أول دورة تقويم ذاتي ومرجع وثيقة الهيئة (48/51 مقابل 49/52)",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "تعمل الإشعارات الداخلية الكاملة؛ يُستكمل SMTP عند توفير نطاق إرسال موثق."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "النموذج الداخلي يعمل بوضوح مع وسم reference_unverified؛ مطابقة الأوزان والعتبات الرسمية تنتظر وثيقة أولية مؤرخة."
     },
     {
       "id": "O010",
-      "titleAr": "جدول الاحتفاظ بالسجلات والتطهير الآلي",
+      "title": "O010: سياسة ShareGrant بين المدارس المختلفة (مؤجل)",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "التدقيق والتصدير متاحان؛ جدولة التطهير الدورية تفعل على خادم الإنتاج."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "تُمنع المشاركة العابرة للمدارس افتراضيًا حفاظًا على عزل المستأجرين في الإصدار الحالي."
     },
     {
       "id": "O011",
-      "titleAr": "نسخ احتياطي مجدول خارجي للقاعدة",
+      "title": "O011: الباقات التجارية والحصص والتخزين واستحقاقات AI",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "موثق في Runbook التشغيل؛ تؤتمت المهمة عند النشر النهائي."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "جداول products/purchases/entitlements جاهزة برمجياً؛ تحديد التسعير والباقات قرار تجاري عند الإطلاق."
     },
     {
       "id": "O012",
-      "titleAr": "تدوير مفاتيح التوقيع الدوري (KMS)",
+      "title": "O012: مصفوفة المتصفحات والأجهزة الرسمية وتجربة UAT البشرية",
       "classification": "إصدار جزئي",
-      "impactAndResumeCondition": "المفاتيح معزولة في المتغيرات البيئية فقط؛ يُربط نظام تدوير آلي في الإنتاج."
+      "evidencePaths": [
+        "docs/vnext/03_DECISION_REGISTER.md",
+        "docs/operations/LOCAL_CANDIDATE_RUNBOOK.md"
+      ],
+      "impactAndResumeCondition": "التحقق الآلي يغطي 320/360/390/1440px RTL؛ الفحص البشري على هاتف وطابعة وقارئ شاشة يتم ضمن UAT ما قبل الإطلاق."
     }
   ],
   "e2eOpaque": {
