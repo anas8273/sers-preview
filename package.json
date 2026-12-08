@@ -129,5 +129,16 @@
     "vite-plugin-manus-runtime": "^0.0.57",
     "vitest": "4.1.12"
   },
-  "packageManager": "pnpm@10.34.9"
+  "packageManager": "pnpm@10.34.9",
+  "pnpm": {
+    "overrides": {
+      "ws": ">=8.23.0",
+      "dompurify": ">=3.5.0",
+      "unzipper": ">=0.12.4",
+      "fast-xml-parser": ">=5.5.6",
+      "path-to-regexp@<1.0.0": ">=0.1.13",
+      "image-size": ">=2.0.3",
+      "body-parser@<2.0.0": ">=1.20.9"
+    }
+  }
 }
