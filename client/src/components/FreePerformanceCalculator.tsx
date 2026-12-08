@@ -62,12 +62,12 @@ export default function FreePerformanceCalculator({ onSaveCta }: { onSaveCta: ()
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {RUBRIC_CRITERIA.map(c => (
-          <div key={c.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+          <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5">
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-bold text-slate-800">{c.id}. {c.label}</div>
               <div className="text-[11px] text-slate-500">الوزن النسبي: {c.weight}%</div>
             </div>
-            <div className="flex items-center gap-1" role="group" aria-label={c.label}>
+            <div className="flex shrink-0 items-center gap-1" role="group" aria-label={c.label}>
               {[1, 2, 3, 4, 5].map(val => (
                 <button
                   key={val}

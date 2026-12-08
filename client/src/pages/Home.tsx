@@ -190,7 +190,7 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] pb-24 lg:pb-10" dir="rtl">
+    <div className="min-h-screen overflow-x-hidden bg-[#F8FAFC] pb-24 lg:pb-10" dir="rtl">
       <AppSidebar currentPath={location} />
 
       <main className="lg:mr-72">
