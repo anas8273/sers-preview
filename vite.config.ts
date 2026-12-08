@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin, type ViteDevServer } from "vite";
 import { vitePluginManusRuntime } from "vite-plugin-manus-runtime";
+import { VitePWA } from "vite-plugin-pwa";
 
 // =============================================================================
 // Manus Debug Collector - Vite Plugin
@@ -150,7 +151,32 @@ function vitePluginManusDebugCollector(): Plugin {
   };
 }
 
-const plugins = [react(), tailwindcss(), jsxLocPlugin(), vitePluginManusRuntime(), vitePluginManusDebugCollector()];
+const plugins = [
+  react(),
+  tailwindcss(),
+  jsxLocPlugin(),
+  vitePluginManusRuntime(),
+  vitePluginManusDebugCollector(),
+  VitePWA({
+    registerType: "autoUpdate",
+    includeAssets: ["favicon.ico"],
+    manifest: {
+      name: "سيرس SERS — المنصة التعليمية الرقمية السعودية",
+      short_name: "سيرس SERS",
+      description: "منصة سعودية متكاملة للتحضير والشواهد والتقويم الذاتي والأدوار المدرسية الـ 14",
+      theme_color: "#0f766e",
+      background_color: "#f8fafc",
+      display: "standalone",
+      dir: "rtl",
+      lang: "ar",
+      start_url: "/",
+    },
+    workbox: {
+      maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+      globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
+    },
+  }),
+];
 
 export default defineConfig({
   plugins,

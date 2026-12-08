@@ -1,0 +1,337 @@
+import { z } from "zod";
+import { router } from "./_core/trpc";
+import { invokeLLM, type Message } from "./_core/llm";
+import { aiProcedure } from "./ai-admission";
+import { AI_MAX_OUTPUT_TOKENS } from "./ai-provider-policy";
+import { aiResponseContent } from "./ai-contracts";
+import { exportStructuredPptx } from "./pptx-exporter";
+
+const INLINE_IMAGE_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const INLINE_AUDIO_RE = /^data:audio\/(?:mpeg|mp3|wav|webm|mp4|ogg);base64,[A-Za-z0-9+/=]+$/;
+
+const lessonPlanInputSchema = z.object({
+  subject: z.string().trim().min(2).max(120),
+  grade: z.string().trim().min(2).max(120),
+  topic: z.string().trim().min(2).max(200),
+  stage: z.enum(["ابتدائي", "متوسط", "ثانوي", "رياض أطفال"]).default("ابتدائي"),
+  framework: z.enum(["5e", "bloom", "active"]).default("5e"),
+  durationMinutes: z.number().int().min(15).max(180).default(45),
+  notes: z.string().max(2000).optional(),
+  imageDataUrl: z.string().regex(INLINE_IMAGE_RE).max(4_000_000).optional(),
+});
+
+const worksheetInputSchema = z.object({
+  subject: z.string().trim().min(2).max(120),
+  grade: z.string().trim().min(2).max(120),
+  topic: z.string().trim().min(2).max(200),
+  objective: z.string().max(600).optional(),
+});
+
+const slidesInputSchema = z.object({
+  subject: z.string().trim().min(2).max(120),
+  grade: z.string().trim().min(2).max(120),
+  topic: z.string().trim().min(2).max(200),
+  slideCount: z.number().int().min(4).max(15).default(7),
+  schoolName: z.string().max(160).optional(),
+  presenter: z.string().max(160).optional(),
+});
+
+const nafsDrillInputSchema = z.object({
+  subject: z.string().trim().min(2).max(120),
+  grade: z.string().trim().min(2).max(120),
+  topic: z.string().trim().min(2).max(200),
+  examType: z.enum(["nafs", "timss", "diagnostic", "unit"]).default("nafs"),
+  questionCount: z.number().int().min(3).max(20).default(6),
+  sourceText: z.string().max(6000).optional(),
+  imageDataUrl: z.string().regex(INLINE_IMAGE_RE).max(4_000_000).optional(),
+});
+
+const voiceToEvidenceInputSchema = z.object({
+  roleTitle: z.string().trim().min(2).max(120).default("معلم"),
+  criterionHint: z.string().max(200).optional(),
+  transcriptText: z.string().max(6000).optional(),
+  audioDataUrl: z.string().regex(INLINE_AUDIO_RE).max(8_000_000).optional(),
+}).refine(v => Boolean(v.transcriptText?.trim() || v.audioDataUrl), {
+  message: "يرجى إدخال نص الإملاء أو إرفاق تسجيل صوتي",
+});
+
+const copilotInputSchema = z.object({
+  roleTitle: z.string().trim().min(2).max(120).default("معلم"),
+  currentPath: z.string().trim().max(200).default("/"),
+  question: z.string().trim().min(2).max(1500),
+  contextSummary: z.string().max(2000).optional(),
+});
+
+const trainingKitInputSchema = z.object({
+  title: z.string().trim().min(3).max(200),
+  targetAudience: z.string().trim().min(2).max(160),
+  durationHours: z.number().int().min(1).max(30).default(4),
+  objectives: z.string().max(1500).optional(),
+  schoolName: z.string().max(160).optional(),
+  presenter: z.string().max(160).optional(),
+});
+
+function safeParseJsonObject(raw: unknown): Record<string, unknown> {
+  const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? {});
+  const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+  const parsed = JSON.parse(cleaned);
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    return parsed as Record<string, unknown>;
+  }
+  return {};
+}
+
+export const studioRouter = router({
+  generateLessonPlan: aiProcedure("generateLessonPlan", lessonPlanInputSchema).mutation(async ({ input }) => {
+    const frameworkLabel = input.framework === "5e"
+      ? "دورة التعلم الخماسية 5E (التهيئة، الاستكشاف، الشرح، التوسع، التقويم)"
+      : input.framework === "bloom"
+        ? "تصنيف بلوم المعرفي المتدرج"
+        : "التعلم النشط والتمايز";
+
+    const userParts: Message["content"] = [
+      {
+        type: "text",
+        text: `أعد تحضير درس سعودي احترافي متكامل بصيغة JSON فقط للمادة: "${input.subject}"، الصف: "${input.grade}" (${input.stage})، عنوان الدرس: "${input.topic}"، المدة: ${input.durationMinutes} دقيقة، وفق إطار: ${frameworkLabel}.${input.notes ? `\nملاحظات المعلم: ${input.notes}` : ""}
+أرجع JSON دقيق يحتوي على الحقول:
+- title (string)
+- warmup (string)
+- objectives (array of { text: string, bloomLevel: string })
+- stages (array of { name: string, durationMinutes: number, teacherRole: string, studentRole: string, strategy: string })
+- differentiation (object { remedial: string, standard: string, enrichment: string })
+- formativeAssessment (array of string)
+- homework (string)
+- madrasatiFormattedText (string: نص مرتب ومنسق جاهز للنسخ واللصق مباشرة في منصة مدرستي)`,
+      },
+      ...(input.imageDataUrl ? [{ type: "image_url" as const, image_url: { url: input.imageDataUrl, detail: "high" as const } }] : []),
+    ];
+
+    const res = await invokeLLM({
+      messages: [
+        { role: "system", content: "أنت خبير تصميم تعليمي للمناهج السعودية (وزارة التعليم). أجب بـ JSON عربي فصيح وصالح فقط دون أي نص خارجه." },
+        { role: "user", content: userParts },
+      ],
+      maxTokens: AI_MAX_OUTPUT_TOKENS,
+      responseFormat: { type: "json_object" },
+    });
+
+    const data = safeParseJsonObject(aiResponseContent(res));
+    return { success: true as const, plan: data };
+  }),
+
+  generateWorksheet: aiProcedure("generateWorksheet", worksheetInputSchema).mutation(async ({ input }) => {
+    const res = await invokeLLM({
+      messages: [
+        { role: "system", content: "أنت خبير إعداد أوراق عمل متمايزة للمدارس السعودية. أرجع JSON عربي صالح فقط." },
+        {
+          role: "user",
+          content: `أنشئ ورقة عمل متمايزة بـ 3 مستويات لمادة "${input.subject}"، الصف "${input.grade}"، الدرس "${input.topic}".${input.objective ? ` الهدف: ${input.objective}` : ""}
+أرجع JSON يحتوي على:
+- title (string)
+- keyVocabulary (array of { term: string, definition: string })
+- levels (object):
+  - remedial ({ label: "المستوى العلاجي", instructions: string, questions: array of { q: string, answer: string } })
+  - standard ({ label: "المستوى المتوسط", instructions: string, questions: array of { q: string, answer: string } })
+  - enrichment ({ label: "المستوى الإثرائي", instructions: string, questions: array of { q: string, answer: string } })`,
+        },
+      ],
+      maxTokens: AI_MAX_OUTPUT_TOKENS,
+      responseFormat: { type: "json_object" },
+    });
+
+    return { success: true as const, worksheet: safeParseJsonObject(aiResponseContent(res)) };
+  }),
+
+  generateSlides: aiProcedure("generateSlides", slidesInputSchema).mutation(async ({ input }) => {
+    const res = await invokeLLM({
+      messages: [
+        { role: "system", content: "أنت مصمم عروض تقديمية تعليمية عربية RTL للمناهج السعودية. أرجع JSON عربي صالح فقط دون أي مفاتيح إجابة." },
+        {
+          role: "user",
+          content: `صمّم عرضاً تقديمياً تعليمياً من ${input.slideCount} شرائح لمادة "${input.subject}"، الصف "${input.grade}"، موضوع "${input.topic}".
+أرجع JSON يحتوي على:
+- title (string)
+- subtitle (string)
+- slides (array of { title: string, bullets: array of string, notes: string })`,
+        },
+      ],
+      maxTokens: AI_MAX_OUTPUT_TOKENS,
+      responseFormat: { type: "json_object" },
+    });
+
+    const data = safeParseJsonObject(aiResponseContent(res));
+    const rawSlides = Array.isArray(data.slides) ? data.slides : [];
+    const slides = rawSlides
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+      .slice(0, 15)
+      .map(s => ({
+        title: String(s.title ?? "شريحة تعليمية"),
+        bullets: Array.isArray(s.bullets) ? s.bullets.map(b => String(b)).slice(0, 6) : [],
+        notes: typeof s.notes === "string" ? s.notes : undefined,
+      }));
+
+    const pptx = await exportStructuredPptx({
+      title: typeof data.title === "string" ? data.title : input.topic,
+      subtitle: typeof data.subtitle === "string" ? data.subtitle : `${input.subject} — ${input.grade}`,
+      schoolName: input.schoolName,
+      presenter: input.presenter,
+      kind: "workshop",
+      slides,
+      filename: `lesson-${input.topic.slice(0, 40)}`,
+    });
+
+    return {
+      success: true as const,
+      title: typeof data.title === "string" ? data.title : input.topic,
+      subtitle: typeof data.subtitle === "string" ? data.subtitle : `${input.subject} — ${input.grade}`,
+      slides,
+      pptxBase64: pptx.base64,
+      filename: pptx.filename,
+      sha256: pptx.sha256,
+      slideCount: pptx.slideCount,
+    };
+  }),
+
+  generateNafsDrill: aiProcedure("generateNafsDrill", nafsDrillInputSchema).mutation(async ({ input }) => {
+    const typeLabel = input.examType === "nafs"
+      ? "اختبار نافس الوطني السعودي (هيئة تقويم التعليم والتدريب)"
+      : input.examType === "timss"
+        ? "اختبار TIMSS الدولي"
+        : input.examType === "diagnostic"
+          ? "اختبار تشخيصي قبلي لتحديد الفاقد التعليمي"
+          : "اختبار وحدة شامل";
+
+    const userParts: Message["content"] = [
+      {
+        type: "text",
+        text: `أنشئ ${typeLabel} لمادة "${input.subject}"، الصف "${input.grade}"، موضوع "${input.topic}" بعدد ${input.questionCount} أسئلة متنوعة المهارات.${input.sourceText ? `\nالنص المرجعي: ${input.sourceText}` : ""}
+أرجع JSON يحتوي على:
+- title (string)
+- instructions (string)
+- specTable (array of { skill: string, cognitiveLevel: string, weightPercent: number, questionNumbers: array of number })
+- questions (array of { number: number, type: "mcq"|"short"|"tf", cognitiveLevel: string, stem: string, options: array of string, correctAnswer: string, rationale: string, marks: number })`,
+      },
+      ...(input.imageDataUrl ? [{ type: "image_url" as const, image_url: { url: input.imageDataUrl, detail: "high" as const } }] : []),
+    ];
+
+    const res = await invokeLLM({
+      messages: [
+        { role: "system", content: "أنت خبير قياس وتقويم تربوي سعودي متخصص في نافس وTIMSS وجداول المواصفات. أرجع JSON عربي صالح فقط." },
+        { role: "user", content: userParts },
+      ],
+      maxTokens: AI_MAX_OUTPUT_TOKENS,
+      responseFormat: { type: "json_object" },
+    });
+
+    return { success: true as const, drill: safeParseJsonObject(aiResponseContent(res)) };
+  }),
+
+  voiceToEvidence: aiProcedure("voiceToEvidence", voiceToEvidenceInputSchema).mutation(async ({ input }) => {
+    const userParts: Message["content"] = [
+      {
+        type: "text",
+        text: `حوّل الإملاء الصوتي/النصي التالي إلى بطاقة تقرير وشاهد توثيق رسمي لدور "${input.roleTitle}"${input.criterionHint ? ` (المعيار المقترح: ${input.criterionHint})` : ""}.
+قواعد مانعة للهلوسة (إلزامية 100%):
+1. لا تختلق أي تاريخ، أو عدد مستفيدين، أو اسم مدرسة، أو مكان، أو نتائج رقمية لم ترد صراحة في الكلام.
+2. أي حقل غير مذكور يُكتب فيه حرفياً: "[غير مذكور — يُكمَل يدوياً]".
+3. استخرج النص المفرّغ أولاً ثم صُغ التقرير بلغة عربية رسمية رشيقة.
+${input.transcriptText ? `\nالنص المُملَى:\n${input.transcriptText}` : ""}
+أرجع JSON يحتوي على:
+- transcript (string)
+- title (string)
+- suggestedCriterion (string)
+- executionDate (string)
+- beneficiariesCount (string)
+- objectives (array of string)
+- summary (string)
+- impactEvidence (string)
+- missingFields (array of string)`,
+      },
+      ...(input.audioDataUrl ? [{ type: "file_url" as const, file_url: { url: input.audioDataUrl } }] : []),
+    ];
+
+    const res = await invokeLLM({
+      messages: [
+        { role: "system", content: "أنت موثّق تقارير مدرسية سعودي صارم الدقة تمنع الاختلاق والهلوسة تماماً. أرجع JSON عربي صالح فقط." },
+        { role: "user", content: userParts },
+      ],
+      maxTokens: AI_MAX_OUTPUT_TOKENS,
+      responseFormat: { type: "json_object" },
+    });
+
+    return { success: true as const, evidenceReport: safeParseJsonObject(aiResponseContent(res)) };
+  }),
+
+  copilotAssist: aiProcedure("copilotAssist", copilotInputSchema).mutation(async ({ input }) => {
+    const res = await invokeLLM({
+      messages: [
+        {
+          role: "system",
+          content: `أنت "مساعد سيرس الذكي (SERS Copilot)" المتخصص في النظام التعليمي السعودي (وزارة التعليم وهيئة تقويم التعليم والتدريب ETEC ونظام الأداء الوظيفي).
+لا تطلب أبداً بيانات شخصية لطلاب أو كلمات مرور، ولا تشجع على سحب بيانات من نور أو مدرستي عبر إضافات متصفح.
+أرجع JSON عربي صالح يحتوي على:
+- answer (string: إجابة عملية مختصرة وواضحة)
+- actionSteps (array of string: 2-4 خطوات فورية)
+- suggestedRoutes (array of { label: string, path: string }: مسارات داخلية من المنصة مثل /studio أو /self-evaluation أو /evidence أو /portfolio أو /modules/leadership أو /modules/diagnostics)`,
+        },
+        {
+          role: "user",
+          content: `الدور الوظيفي: ${input.roleTitle}\nالصفحة الحالية: ${input.currentPath}${input.contextSummary ? `\nسياق إضافي: ${input.contextSummary}` : ""}\nسؤال المستخدم: ${input.question}`,
+        },
+      ],
+      maxTokens: 1536,
+      responseFormat: { type: "json_object" },
+    });
+
+    return { success: true as const, reply: safeParseJsonObject(aiResponseContent(res)) };
+  }),
+
+  generateTrainingKit: aiProcedure("generateTrainingKit", trainingKitInputSchema).mutation(async ({ input }) => {
+    const res = await invokeLLM({
+      messages: [
+        { role: "system", content: "أنت مصمم حقائب تدريبية معتمدة للتطوير المهني التعليمي في السعودية. أرجع JSON عربي صالح فقط." },
+        {
+          role: "user",
+          content: `صمّم حقيبة تدريبية متكاملة بعنوان "${input.title}" للفئة المستهدفة "${input.targetAudience}" بمدة ${input.durationHours} ساعات.${input.objectives ? `\nالأهداف: ${input.objectives}` : ""}
+أرجع JSON يحتوي على:
+- title (string)
+- generalGoal (string)
+- detailedObjectives (array of string)
+- sessions (array of { number: number, title: string, durationMinutes: number, activities: array of string, trainerNotes: string, traineeTasks: array of string })
+- slides (array of { title: string, bullets: array of string, notes: string })`,
+        },
+      ],
+      maxTokens: AI_MAX_OUTPUT_TOKENS,
+      responseFormat: { type: "json_object" },
+    });
+
+    const kit = safeParseJsonObject(aiResponseContent(res));
+    const rawSlides = Array.isArray(kit.slides) ? kit.slides : [];
+    const slides = rawSlides
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+      .slice(0, 15)
+      .map(s => ({
+        title: String(s.title ?? "جلسة تدريبية"),
+        bullets: Array.isArray(s.bullets) ? s.bullets.map(b => String(b)).slice(0, 6) : [],
+        notes: typeof s.notes === "string" ? s.notes : undefined,
+      }));
+
+    const pptx = await exportStructuredPptx({
+      title: typeof kit.title === "string" ? kit.title : input.title,
+      subtitle: `حقيبة تدريبية — ${input.targetAudience}`,
+      schoolName: input.schoolName,
+      presenter: input.presenter,
+      kind: "TRN-DECK",
+      slides: slides.length > 0 ? slides : [{ title: input.title, bullets: [input.targetAudience] }],
+      filename: `trn-kit-${input.title.slice(0, 35)}`,
+    });
+
+    return {
+      success: true as const,
+      kit,
+      pptxBase64: pptx.base64,
+      filename: pptx.filename,
+      slideCount: pptx.slideCount,
+    };
+  }),
+});

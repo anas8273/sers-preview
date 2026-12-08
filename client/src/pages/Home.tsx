@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
+import AcademicWeekWidget from "@/components/AcademicWeekWidget";
+import FreePerformanceCalculator from "@/components/FreePerformanceCalculator";
 import {
   Accessibility,
   ArrowLeft,
@@ -111,16 +113,17 @@ const coreWorkspaceActions: ActionCard[] = [
 ];
 
 const interactiveQuickTools = [
-  { route: "/performance-evidence", title: "شواهد الأداء الوظيفي", desc: "تصنيف ذكي ومعاينة وPDF", badge: "أداة محلية · مرتبط جزئياً", color: "#059669", icon: Award },
-  { route: "/certificates", title: "صانع الشهادات", desc: "6 أنواع × 5 ثيمات + PDF", badge: "أداة محلية", color: "#D97706", icon: Medal },
-  { route: "/portfolio", title: "ملف الإنجاز التفاعلي", desc: "تنظيم السجل المهني وPDF", badge: "أداة محلية", color: "#7C3AED", icon: FolderOpen },
-  { route: "/grade-analysis", title: "تحليل النتائج", desc: "رسوم بيانية وتقارير فورية", badge: "أداة محلية · مرتبط جزئياً", color: "#EA580C", icon: TrendingUp },
-  { route: "/treatment-plans", title: "الخطط العلاجية", desc: "خطط علاجية وإثرائية جاهزة", badge: "أداة محلية", color: "#DC2626", icon: HeartPulse },
-  { route: "/exams", title: "منصة الاختبارات", desc: "بنك أسئلة وتصحيح إلكتروني", badge: "أداة محلية", color: "#9333EA", icon: ClipboardCheck },
-  { route: "/school-radio", title: "الإذاعة المدرسية", desc: "توليد إذاعات وطباعة A4", badge: "أداة محلية", color: "#F59E0B", icon: Radio },
-  { route: "/smart-cv", title: "السيرة الذاتية الذكية", desc: "سيرة احترافية + QR مرفقات", badge: "أداة محلية", color: "#0891B2", icon: UserCircle },
-  { route: "/covers", title: "أغلفة وفواصل", desc: "6 تصاميم × 5 ألوان جاهزة", badge: "أداة محلية", color: "#6366F1", icon: BookOpen },
-  { route: "/catalog", title: "كل الخدمات (87)", desc: "بحث شامل وفلاتر التصنيف", badge: "سحابي محفوظ / محلي", color: "#475569", icon: Wrench },
+  { route: "/studio", title: "استوديو المعلم الذكي", desc: "تحضير، أوراق عمل، PPTX، نافس، صوت", badge: "سحابي + AI متكامل", color: "#0F766E", icon: Sparkles },
+  { route: "/performance-evidence", title: "شواهد الأداء الوظيفي", desc: "تصنيف ذكي ومعاينة وPDF", badge: "سحابي محفوظ", color: "#059669", icon: Award },
+  { route: "/certificates", title: "صانع الشهادات", desc: "6 أنواع × 5 ثيمات + PDF", badge: "سحابي محفوظ", color: "#D97706", icon: Medal },
+  { route: "/portfolio", title: "ملف الإنجاز التفاعلي", desc: "فهرس + QR لكل معيار + PIN", badge: "سحابي محفوظ", color: "#7C3AED", icon: FolderOpen },
+  { route: "/grade-analysis", title: "تحليل النتائج", desc: "رسوم بيانية وتقارير فورية", badge: "سحابي محفوظ", color: "#EA580C", icon: TrendingUp },
+  { route: "/treatment-plans", title: "الخطط العلاجية", desc: "خطط علاجية وإثرائية جاهزة", badge: "سحابي محفوظ", color: "#DC2626", icon: HeartPulse },
+  { route: "/exams", title: "منصة الاختبارات", desc: "بنك أسئلة وتصحيح إلكتروني", badge: "سحابي محفوظ", color: "#9333EA", icon: ClipboardCheck },
+  { route: "/school-radio", title: "الإذاعة المدرسية", desc: "توليد إذاعات وطباعة A4", badge: "سحابي محفوظ", color: "#F59E0B", icon: Radio },
+  { route: "/smart-cv", title: "السيرة الذاتية الذكية", desc: "سيرة احترافية + QR مرفقات", badge: "سحابي محفوظ", color: "#0891B2", icon: UserCircle },
+  { route: "/covers", title: "أغلفة وفواصل", desc: "6 تصاميم × 5 ألوان جاهزة", badge: "سحابي محفوظ", color: "#6366F1", icon: BookOpen },
+  { route: "/catalog", title: "كل الخدمات (87)", desc: "بحث شامل وفلاتر التصنيف", badge: "سحابي محفوظ", color: "#475569", icon: Wrench },
 ] as const;
 
 const sectionIconMap: Record<string, React.ComponentType<{ className?: string; style?: React.CSSProperties }>> = {
@@ -215,19 +218,19 @@ export default function Home() {
                 <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:gap-2">
                   <button
                     type="button"
+                    onClick={() => navigate("/studio")}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-300 px-3.5 py-2.5 text-xs font-black text-slate-950 shadow-sm transition hover:bg-amber-200 sm:text-sm"
+                  >
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    استوديو المعلم الذكي
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => navigate("/work")}
                     className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-3.5 py-2.5 text-xs font-bold text-teal-900 shadow-sm transition hover:bg-teal-50 sm:text-sm"
                   >
                     <Plus className="h-4 w-4 shrink-0" />
                     ابدأ عملًا جديدًا
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate("/assistant")}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/15 px-3.5 py-2.5 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25 sm:text-sm"
-                  >
-                    <Sparkles className="h-4 w-4 shrink-0" />
-                    مساعد التقارير الذكي
                   </button>
                   <button
                     type="button"
@@ -237,14 +240,16 @@ export default function Home() {
                     <ClipboardCheck className="h-4 w-4 shrink-0" />
                     التقويم الذاتي المدرسي
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate("/evidence")}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/25 bg-teal-950/30 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-teal-950/45 sm:text-sm"
-                  >
-                    <UploadCloud className="h-4 w-4 shrink-0" />
-                    إضافة شاهد
-                  </button>
+                  {!isAuthenticated && (
+                    <button
+                      type="button"
+                      onClick={() => navigate("/register")}
+                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-teal-950/35 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-teal-950/50 sm:text-sm"
+                    >
+                      <UserCircle className="h-4 w-4 shrink-0" />
+                      تسجيل مجاني / دخول
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -294,6 +299,16 @@ export default function Home() {
               </div>
             </div>
           </section>
+
+          <div className="mt-4">
+            <AcademicWeekWidget />
+          </div>
+
+          {!isSearching && (
+            <div className="mt-6">
+              <FreePerformanceCalculator onSaveCta={() => navigate(isAuthenticated ? "/performance-evidence" : "/register")} />
+            </div>
+          )}
 
           {/* ═══ Live Search Results Overlay ═══ */}
           {isSearching ? (

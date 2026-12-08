@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   TrendingUp,
 } from "lucide-react";
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import AppSidebar from "@/components/AppSidebar";
 import { ConflictRecoveryAlert } from "@/components/ConflictRecoveryAlert";
 import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
@@ -592,8 +593,26 @@ export default function DiagnosticsModulesPage() {
                   />
                 </label>
               </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700">بيانات الدرجات (ملف CSV أو لصق مباشر)</span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-teal-500 bg-teal-50/50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50">
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span>استيراد ملف CSV من الجهاز</span>
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={e => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => setDiagCsv(String(reader.result ?? ""));
+                      reader.readAsText(file, "utf-8");
+                    }}
+                  />
+                </label>
+              </div>
               <label className="block text-xs font-bold text-slate-700">
-                بيانات CSV (studentCode,preScore,postScore,note)
                 <textarea
                   rows={5}
                   value={diagCsv}
@@ -619,12 +638,24 @@ export default function DiagnosticsModulesPage() {
                 </button>
               </div>
               {diagResult && (
-                <div className="rounded-xl bg-slate-50 p-4 text-xs space-y-2">
+                <div className="rounded-xl bg-slate-50 p-4 text-xs space-y-3">
                   <div className="flex flex-wrap gap-3 font-bold">
                     <span>المقترنون: {diagResult.pairedCount}</span>
                     <span>متوسط القبلي: {diagResult.preMean}</span>
                     <span>متوسط البعدي: {diagResult.postMean}</span>
                     <span>الفرق: {diagResult.delta >= 0 ? `+${diagResult.delta}` : diagResult.delta}</span>
+                  </div>
+                  <div className="h-48 w-full rounded-xl bg-white p-2 border border-slate-200" dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={[{ name: "متوسط القياس", pre: Number(diagResult.preMean ?? 0), post: Number(diagResult.postMean ?? 0) }]}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="name" />
+                        <YAxis domain={[0, diagScaleMax]} />
+                        <Tooltip />
+                        <Bar dataKey="pre" name="القبلي" fill="#94a3b8" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="post" name="البعدي" fill="#0f766e" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
                   </div>
                   {(diagResult.excluded ?? []).length > 0 && (
                     <ul className="list-disc pr-5 text-slate-600">

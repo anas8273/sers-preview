@@ -12,6 +12,8 @@ import { aiAccessRouter } from "./ai-admission";
 import { assignmentRouter } from "./assignment-router";
 import { shareGrantRouter } from "./share-grant-router";
 import { supportRouter } from "./support-router";
+import { studioRouter } from "./studio-router";
+import { etecPlanRouter } from "./etec-plan-generator";
 
 const domainRootRouter = router({ domain: domainRouter });
 const publicOutputRootRouter = router({ publicOutput: publicOutputRouter });
@@ -33,6 +35,8 @@ export const appRouter = mergeRouters(
     assignment: assignmentRouter,
     shareGrant: shareGrantRouter,
     support: supportRouter,
+    studio: studioRouter,
+    etecPlan: etecPlanRouter,
   }),
 );
 export type AppRouter = typeof appRouter;

@@ -9,8 +9,14 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import { lazy, Suspense, useEffect } from "react";
 import BottomNav from "./components/BottomNav";
 import PrivateWorkspace from "./components/PrivateWorkspace";
+import SersCopilotDrawer from "./components/SersCopilotDrawer";
+import CommandPalette from "./components/CommandPalette";
+import RoleOnboardingModal from "./components/RoleOnboardingModal";
 
 const Home = lazy(() => import("./pages/Home"));
+const LoginPage = lazy(() => import("./pages/LoginPage"));
+const RegisterPage = lazy(() => import("./pages/RegisterPage"));
+const TeacherStudioPage = lazy(() => import("./pages/TeacherStudioPage"));
 const PublicOutput = lazy(() => import("./pages/PublicOutput"));
 const WorkHub = lazy(() => import("./pages/WorkHub"));
 const WorkDetail = lazy(() => import("./pages/WorkDetail"));
@@ -63,6 +69,9 @@ function Router() {
       <Switch>
         <Route path={"/output/:token"} component={PublicOutput} />
         <Route path={"/"} component={Home} />
+        <Route path={"/login"} component={LoginPage} />
+        <Route path={"/register"} component={RegisterPage} />
+        <Route path={"/studio"} component={TeacherStudioPage} />
         <Route path={"/discovery"} component={RoleDiscoveryHub} />
         <Route path={"/work/:id/report"} component={WorkReportEditor} />
         <Route path={"/work/:id"} component={WorkDetail} />
@@ -116,6 +125,9 @@ function AppChrome() {
   if (location.startsWith("/output/")) return null;
   return (
     <div className="no-print">
+      <CommandPalette />
+      <RoleOnboardingModal />
+      <SersCopilotDrawer />
       <ReportShareActions />
       <ReportPdfActions />
       <BottomNav />

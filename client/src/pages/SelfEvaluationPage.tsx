@@ -26,6 +26,7 @@ import {
 import { useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
 import { ConflictRecoveryAlert } from "@/components/ConflictRecoveryAlert";
+import EtecReportImporterCard from "@/components/EtecReportImporterCard";
 import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
 import { privateLocalStorage as localStorage } from "@/lib/private-browser-storage";
 import { trpc } from "@/lib/trpc";
@@ -840,6 +841,8 @@ export default function SelfEvaluationPage() {
               دورة تقويم جديدة
             </button>
           </header>
+
+          <EtecReportImporterCard />
 
           <div
             role="note"

@@ -55,7 +55,7 @@ export async function consumeOAuthAttempt(input: { state: string; browser: strin
 
 export async function createAuthSession(input: { id: string; userId: number; appId: string; expiresAt: Date }) {
   if (!validAuthCredential(input.id)) throw new Error("Invalid session identifier");
-  await (await database()).insert(authSessions).values({ idHash: hashAuthCredential(input.id), userId: input.userId, appId: input.appId, expiresAt: input.expiresAt });
+  await (await database()).insert(authSessions).values({ idHash: hashAuthCredential(input.id), userId: input.userId, appId: input.appId, expiresAt: input.expiresAt, revokedAt: null });
 }
 
 export async function getActiveAuthSession(id: string, appId: string) {

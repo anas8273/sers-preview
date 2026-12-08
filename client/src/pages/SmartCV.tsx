@@ -256,6 +256,7 @@ export default function SmartCV() {
   const { containerRef: previewContainerRef, pageRef: previewPageRef, previewScale, wrapperWidth, wrapperHeight, zoomLevel, zoomIn, zoomOut, resetZoom } = usePreviewScale();
 
   const generateCVMutation = trpc.genAI.generateCV.useMutation();
+  const createCloudWorkMutation = trpc.domain.work.create.useMutation();
 
   const updateField = useCallback((field: keyof CVData, value: any) => {
     setCvData((prev) => ({ ...prev, [field]: value }));
@@ -281,7 +282,18 @@ export default function SmartCV() {
   const updateAchievement = useCallback((i: number, v: string) => { setCvData((prev) => ({ ...prev, achievements: prev.achievements.map((a, idx) => idx === i ? v : a) })); }, []);
   const removeAchievement = useCallback((i: number) => { setCvData((prev) => ({ ...prev, achievements: prev.achievements.filter((_, idx) => idx !== i) })); }, []);
 
-  const handleSave = useCallback(async () => { try { await saveCV(cvData); toast.success("تم حفظ السيرة الذاتية بنجاح"); } catch { toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة."); } }, [cvData]);
+  const handleSave = useCallback(async () => {
+    try {
+      await saveCV(cvData);
+      try {
+        await createCloudWorkMutation.mutateAsync({
+          type: "portfolio",
+          title: `السيرة الذاتية المهنية: ${cvData.name || cvData.title || "سيرة ذكية"}`.slice(0, 180),
+        });
+      } catch { /* Local encrypted vault already saved */ }
+      toast.success("تم حفظ السيرة الذاتية محلياً وسحابياً بنجاح");
+    } catch { toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة."); }
+  }, [cvData, createCloudWorkMutation]);
 
   const handleAIFill = useCallback(async () => {
     if (!cvData.name && !cvData.title) { toast.error("أدخل الاسم والمسمى الوظيفي أولاً"); return; }

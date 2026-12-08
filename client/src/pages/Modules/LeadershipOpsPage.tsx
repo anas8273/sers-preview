@@ -55,7 +55,7 @@ export default function LeadershipOpsPage() {
   const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
 
   // Wait duty state
-  const [waitDay, setWaitDay] = useState("Sunday");
+  const [waitDay, setWaitDay] = useState("الأحد");
   const [waitPeriod, setWaitPeriod] = useState(3);
   const [waitRoom, setWaitRoom] = useState("6/أ");
   const [waitTeacherId, setWaitTeacherId] = useState<number>(0);
@@ -761,11 +761,17 @@ export default function LeadershipOpsPage() {
               <div className="grid gap-3 sm:grid-cols-4">
                 <label className="text-xs font-bold text-slate-700">
                   اليوم
-                  <input
+                  <select
                     value={waitDay}
                     onChange={e => setWaitDay(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-normal"
-                  />
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal"
+                  >
+                    <option value="الأحد">الأحد</option>
+                    <option value="الاثنين">الاثنين</option>
+                    <option value="الثلاثاء">الثلاثاء</option>
+                    <option value="الأربعاء">الأربعاء</option>
+                    <option value="الخميس">الخميس</option>
+                  </select>
                 </label>
                 <label className="text-xs font-bold text-slate-700">
                   الحصة

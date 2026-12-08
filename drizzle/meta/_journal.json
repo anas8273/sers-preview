@@ -197,6 +197,13 @@
       "when": 1796263711870,
       "tag": "0027_org_invitation_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "5",
+      "when": 1796750000000,
+      "tag": "0028_standalone_auth_credentials",
+      "breakpoints": true
     }
   ]
 }

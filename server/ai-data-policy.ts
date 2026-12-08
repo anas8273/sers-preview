@@ -115,7 +115,7 @@ export function safeExternalLinkOrigin(value: string): string {
 /** Clone and minimize provider-bound text without mutating the caller's local evidence. */
 export function sanitizeAiTextInput(value: unknown, key?: string): unknown {
   if (typeof value === "string") {
-    if (key === "fileUrl") return value;
+    if (key === "fileUrl" || key === "audioDataUrl" || key === "fileDataUrl" || key === "imageDataUrl") return value;
     if (key === "linkUrl") return safeExternalLinkOrigin(value);
     if (isProtocolValueKey(key)) return value;
     return redactAiSensitiveText(value) ?? value;
@@ -405,7 +405,7 @@ export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env
   }
 
   const prepared = sanitizeAiTextInput(input);
-  const tooLarge = preparedTextBytes(prepared) > MAX_PREPARED_TEXT_BYTES;
+  const tooLarge = preparedTextBytes(prepared, ["audioDataUrl", "fileDataUrl", "imageDataUrl"]) > MAX_PREPARED_TEXT_BYTES;
   const allowed = !tooLarge;
   return {
     allowed,

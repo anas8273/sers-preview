@@ -1,6 +1,8 @@
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
+import { AUTH_SESSION_TTL_MS, isOAuthConfigured } from "./_core/env";
 import { sdk } from "./_core/sdk";
+import { authenticateStandaloneUser, registerStandaloneUser } from "./auth-standalone";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, adminProcedure, router } from "./_core/trpc";
 import { invokeLLM, type Message } from "./_core/llm";
@@ -102,6 +104,73 @@ export const appRouter = router({
   system: systemRouter,
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
+    providers: publicProcedure.query(() => ({
+      standalone: true,
+      oauth: isOAuthConfigured(),
+    })),
+    register: publicProcedure
+      .input(z.object({
+        name: z.string().trim().min(2).max(120),
+        email: z.string().trim().email().max(320),
+        password: z.string().min(6).max(128),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const result = await registerStandaloneUser(input);
+        if (!result.success) return result;
+        const token = await sdk.createSessionToken(result.user.openId, {
+          name: result.user.name ?? "",
+          expiresInMs: AUTH_SESSION_TTL_MS,
+        });
+        ctx.res.cookie(COOKIE_NAME, token, {
+          ...getSessionCookieOptions(ctx.req),
+          maxAge: AUTH_SESSION_TTL_MS,
+        });
+        await recordAudit({
+          actorUserId: result.user.id,
+          action: "auth.standalone.register",
+          resourceType: "user",
+          resourceId: result.user.id,
+        });
+        return {
+          success: true as const,
+          user: { id: result.user.id, name: result.user.name, email: result.user.email, role: result.user.role },
+        };
+      }),
+    login: publicProcedure
+      .input(z.object({
+        email: z.string().trim().email().max(320),
+        password: z.string().min(1).max(128),
+        rememberMe: z.boolean().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const result = await authenticateStandaloneUser(input);
+        if (!result.success) return result;
+        const ttl = input.rememberMe ? AUTH_SESSION_TTL_MS : 24 * 60 * 60 * 1000;
+        const token = await sdk.createSessionToken(result.user.openId, {
+          name: result.user.name ?? "",
+          expiresInMs: ttl,
+        });
+        ctx.res.cookie(COOKIE_NAME, token, {
+          ...getSessionCookieOptions(ctx.req),
+          maxAge: ttl,
+        });
+        await recordAudit({
+          actorUserId: result.user.id,
+          action: "auth.standalone.login",
+          resourceType: "user",
+          resourceId: result.user.id,
+        });
+        return {
+          success: true as const,
+          user: { id: result.user.id, name: result.user.name, email: result.user.email, role: result.user.role },
+        };
+      }),
+    forgotPassword: publicProcedure
+      .input(z.object({ email: z.string().trim().email().max(320) }))
+      .mutation(async () => ({
+        success: true as const,
+        message: "إذا كان البريد الإلكتروني مسجلاً لدينا، فسيتم تزويدك بتعليمات إعادة التعيين عبر مدير النظام أو البريد المعتمد.",
+      })),
     browserStorageKey: protectedProcedure.query(async ({ ctx }) => {
       ctx.res.setHeader("Cache-Control", "private, no-store");
       ctx.res.setHeader("Vary", "Cookie");

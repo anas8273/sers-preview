@@ -8,7 +8,7 @@ import { onRemoteAuthChange, privateLocalStorage } from "@/lib/private-browser-s
 import { resetUserStoreForAuthTransition, useUserStore } from "@/stores/userStore";
 
 export function isPrivateWorkspacePath(path: string) {
-  return !(path === "/" || path === "/store" || path === "/404" || /^\/(output|share|exam|shared-template)\//.test(path));
+  return !(path === "/" || path === "/store" || path === "/login" || path === "/register" || path === "/404" || /^\/(output|share|exam|shared-template)\//.test(path));
 }
 
 function StorageNotice() {
@@ -81,10 +81,16 @@ function AuthenticatedWorkspace({ children, required }: { children: ReactNode; r
         </p>
         <div className="mt-2 flex w-full flex-col gap-2.5 sm:flex-row sm:justify-center">
           <a
-            href={getLoginUrl()}
+            href="/login"
             className="inline-flex min-h-11 items-center justify-center rounded-xl bg-teal-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800"
           >
             تسجيل الدخول
+          </a>
+          <a
+            href="/register"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-teal-200 bg-teal-50 px-5 py-3 text-sm font-bold text-teal-800 transition hover:bg-teal-100"
+          >
+            إنشاء حساب مجاني
           </a>
           <a
             href="/"

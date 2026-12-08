@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { CheckCircle2, Clock3, Loader2, MessageSquareText, RefreshCcw, UserCheck, XCircle } from "lucide-react";
 import { useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
+import PrincipalPreReviewPanel from "@/components/PrincipalPreReviewPanel";
 import { trpc } from "@/lib/trpc";
 import {
   formatScanStatusAr,
@@ -287,6 +288,15 @@ export default function ReviewsHub() {
                       )}
                     </section>
                   )}
+
+                  <div className="mt-4">
+                    <PrincipalPreReviewPanel
+                      workTitle={reviewQuery.data.workTitle ?? `عمل #${reviewQuery.data.workId}`}
+                      workType="evidence"
+                      contentSummary={reviewQuery.data.portfolio?.introduction || reviewQuery.data.workTitle || "شاهد مقدم للمراجعة"}
+                      onUseNote={note => setDecisionNote(note)}
+                    />
+                  </div>
 
                   {reviewQuery.data.portfolio && (
                     <section aria-label="محتوى ملف الإنجاز المرسل" className="mt-5 space-y-3 border-t border-slate-100 pt-5">

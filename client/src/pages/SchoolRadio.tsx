@@ -210,6 +210,7 @@ export default function SchoolRadio() {
   const { containerRef: previewContainerRef, pageRef: previewPageRef, previewScale, wrapperWidth, wrapperHeight, zoomLevel, zoomIn, zoomOut, resetZoom } = usePreviewScale();
 
   const generateRadioMutation = trpc.genAI.generateRadio.useMutation();
+  const createCloudWorkMutation = trpc.domain.work.create.useMutation();
 
   const startNew = useCallback(() => {
     setTitle("الإذاعة المدرسية");
@@ -281,6 +282,12 @@ export default function SchoolRadio() {
       setCurrentProgram(newProg);
       toast.success("تم حفظ البرنامج بنجاح");
     }
+    try {
+      await createCloudWorkMutation.mutateAsync({
+        type: "report",
+        title: `إذاعة مدرسية: ${title || radioTheme}`.slice(0, 180),
+      });
+    } catch { /* Local copy is already persisted durably */ }
     if (readiness.score < 100) toast.info(`حُفظ البرنامج كمسودة. أكمل ${readiness.checks.filter((check) => !check.complete).length} عناصر قبل التصدير.`);
     } catch { toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة."); }
   }, [currentProgram, programs, title, date, radioTheme, selectedTheme, selectedFont, segments, readiness]);

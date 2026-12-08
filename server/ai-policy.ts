@@ -1,4 +1,27 @@
-export const AI_OPERATIONS = ["classifyEvidence", "suggestEvidence", "fillFormFields", "improveText", "suggest", "analyzeGaps", "fillReport", "generateRadio", "generateCV", "generateExamQuestions", "extractGradesFromImage", "generatePortfolioContent", "specialistSuggestion"] as const;
+export const AI_OPERATIONS = [
+  "classifyEvidence",
+  "suggestEvidence",
+  "fillFormFields",
+  "improveText",
+  "suggest",
+  "analyzeGaps",
+  "fillReport",
+  "generateRadio",
+  "generateCV",
+  "generateExamQuestions",
+  "extractGradesFromImage",
+  "generatePortfolioContent",
+  "specialistSuggestion",
+  "generateLessonPlan",
+  "generateWorksheet",
+  "generateSlides",
+  "generateNafsDrill",
+  "voiceToEvidence",
+  "copilotAssist",
+  "extractEtecReport",
+  "principalPreReview",
+  "generateTrainingKit",
+] as const;
 export type AiOperation = typeof AI_OPERATIONS[number];
 export const AI_PROVIDER = "manus-forge";
 export const AI_CONFIGURED_MODEL = "gemini-2.5-flash";
@@ -24,7 +47,9 @@ export function getAiLimits(env: NodeJS.ProcessEnv = process.env): AiLimits {
 }
 export function aiAvailability(authenticated: boolean) {
   const enabled = process.env.SERS_AI_ENABLED === "1";
-  const configured = Boolean(process.env.BUILT_IN_FORGE_API_URL && process.env.BUILT_IN_FORGE_API_KEY && process.env.APP_PUBLIC_ORIGIN);
+  const hasForge = Boolean(process.env.BUILT_IN_FORGE_API_URL && process.env.BUILT_IN_FORGE_API_KEY);
+  const hasGemini = Boolean((process.env.GEMINI_API_KEY ?? "").trim());
+  const configured = Boolean((hasForge || hasGemini) && process.env.APP_PUBLIC_ORIGIN);
   let limits: AiLimits;
   try { limits = getAiLimits(); } catch { return { enabled, authenticated, available: false, requiresSignIn: !authenticated, reason: "not_configured" as const, limits: { dailyRequests: 0, minuteRequests: 0 } }; }
   return { enabled, authenticated, available: enabled && configured && authenticated, requiresSignIn: !authenticated,

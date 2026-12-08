@@ -3,6 +3,7 @@ import { ENV } from "./env";
 import { normalizeAiInlineImage } from "../ai-inline-image";
 import { markAiProviderStarted, recordAiProviderResult, remainingAiExecutionTimeMs } from "../ai-execution-context";
 import { AI_DEFAULT_OUTPUT_TOKENS, AI_MAX_OUTPUT_TOKENS, AI_MAX_REQUEST_BYTES, AI_MAX_RESPONSE_BYTES, AI_MODEL, AI_PROVIDER_TIMEOUT_MS, AIProviderError } from "../ai-provider-policy";
+import { invokeGeminiProvider, shouldUseGeminiAdapter } from "../ai-provider-adapter";
 export { AI_PROVIDER_ID, AI_MODEL, AI_MAX_OUTPUT_TOKENS, AI_PROVIDER_TIMEOUT_MS, AIProviderError } from "../ai-provider-policy";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
@@ -24,7 +25,7 @@ export type FileContent = {
   type: "file_url";
   file_url: {
     url: string;
-    mime_type?: "audio/mpeg" | "audio/wav" | "application/pdf" | "audio/mp4" | "video/mp4" ;
+    mime_type?: "audio/mpeg" | "audio/wav" | "audio/webm" | "audio/ogg" | "application/pdf" | "audio/mp4" | "video/mp4";
   };
 };
 
@@ -128,7 +129,7 @@ async function normalizeMessages(messages: Message[], signal: AbortSignal) {
     for (const value of [message.name, message.tool_call_id]) if (value !== undefined && (typeof value !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(value))) throw new AIProviderError("invalid_request");
     const parts = ensureArray(message.content);
     if (!parts.length || parts.length > 16) throw new AIProviderError("invalid_request");
-    const contentParts: Array<TextContent | ImageContent> = [];
+    const contentParts: Array<TextContent | ImageContent | FileContent> = [];
     for (const part of parts) {
       if (typeof part === "string" || part?.type === "text") {
         const text = typeof part === "string" ? part : part.text;
@@ -138,6 +139,10 @@ async function normalizeMessages(messages: Message[], signal: AbortSignal) {
         if (++images > 2 || !part.image_url || ![undefined, "auto", "low", "high"].includes(part.image_url.detail)) throw new AIProviderError("invalid_request");
         const url = await normalizeAiInlineImage(part.image_url.url, signal);
         contentParts.push({ type: "image_url", image_url: { url, ...(part.image_url.detail ? { detail: part.image_url.detail } : {}) } });
+      } else if (part?.type === "file_url" && message.role === "user" && typeof part.file_url?.url === "string" && /^data:(?:audio\/(?:mpeg|mp3|wav|webm|mp4|ogg)|application\/pdf);base64,[A-Za-z0-9+/=]+$/.test(part.file_url.url)) {
+        // Inline base64 audio/PDF only — never delegate remote URLs to providers.
+        if (Buffer.byteLength(part.file_url.url, "utf8") > AI_MAX_REQUEST_BYTES) throw new AIProviderError("invalid_request");
+        contentParts.push({ type: "file_url", file_url: { url: part.file_url.url, ...(part.file_url.mime_type ? { mime_type: part.file_url.mime_type } : {}) } });
       } else {
         // Remote files/images are never delegated to the provider for fetching.
         throw new AIProviderError("invalid_request");
@@ -296,11 +301,30 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const timer = setTimeout(() => controller.abort(), remainingMs);
   let response: Response | undefined;
   try {
-    const config = providerConfiguration();
     const maxTokens = params.maxTokens ?? params.max_tokens ?? AI_DEFAULT_OUTPUT_TOKENS;
     if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > AI_MAX_OUTPUT_TOKENS || (params.maxTokens !== undefined && params.max_tokens !== undefined && params.maxTokens !== params.max_tokens)) throw new AIProviderError("invalid_request");
+    const normalizedMessages = await normalizeMessages(params.messages, controller.signal);
+
+    // Hybrid provider routing: use official @google/genai when GEMINI_API_KEY is configured
+    // without an overriding Forge transport (preserves 100% of existing Forge mock tests).
+    if (shouldUseGeminiAdapter()) {
+      let responseFormat: ReturnType<typeof normalizeResponseFormat>;
+      try {
+        responseFormat = normalizeResponseFormat(params);
+      } catch {
+        throw new AIProviderError("invalid_request");
+      }
+      return await invokeGeminiProvider({
+        messages: normalizedMessages,
+        maxTokens,
+        responseFormat,
+        signal: controller.signal,
+      });
+    }
+
+    const config = providerConfiguration();
     const payload: Record<string, unknown> = {
-      model: AI_MODEL, messages: await normalizeMessages(params.messages, controller.signal), max_tokens: maxTokens, thinking: { budget_tokens: 128 },
+      model: AI_MODEL, messages: normalizedMessages, max_tokens: maxTokens, thinking: { budget_tokens: 128 },
     };
     if (params.tools?.length) {
       if (params.tools.length > 8) throw new AIProviderError("invalid_request");

@@ -36,3 +36,14 @@ export const browserStorageKeys = mysqlTable("browser_storage_keys", {
   keyHex: varchar("keyHex", { length: 64 }).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
+
+// Standalone Saudi email/password credentials (scrypt-v1 hashed with unique salt).
+export const authLocalCredentials = mysqlTable("auth_local_credentials", {
+  userId: int("userId").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  emailNormalized: varchar("emailNormalized", { length: 320 }).notNull().unique(),
+  passwordHash: varchar("passwordHash", { length: 256 }).notNull(),
+  failedAttempts: int("failedAttempts").default(0).notNull(),
+  lockedUntil: timestamp("lockedUntil"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({ emailIdx: index("auth_local_email_idx").on(table.emailNormalized) }));

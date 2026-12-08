@@ -263,6 +263,10 @@ export async function startServer() {
   const exportPptxTrpcBodyParser = boundedJsonBodyParser(EXPORT_PPTX_TRPC_BODY_MAX_BYTES);
   const trpcBodyParser = boundedJsonBodyParser(GLOBAL_JSON_BODY_MAX_BYTES);
   app.use("/api/trpc/genAI.extractGradesFromImage", aiTrpcBodyParser);
+  app.use("/api/trpc/studio.generateLessonPlan", aiTrpcBodyParser);
+  app.use("/api/trpc/studio.generateNafsDrill", aiTrpcBodyParser);
+  app.use("/api/trpc/studio.voiceToEvidence", aiTrpcBodyParser);
+  app.use("/api/trpc/etecPlan.extractFromReport", aiTrpcBodyParser);
   app.use("/api/trpc/domain.pdfImport.extractProvenance", pdfImportTrpcBodyParser);
   app.use("/api/trpc/domain.reportAssistant.prepareDraft", pdfImportTrpcBodyParser);
   app.use("/api/trpc/domain.reportAssistant.fillSchoolForm", pdfImportTrpcBodyParser);
