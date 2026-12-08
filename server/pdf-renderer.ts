@@ -254,7 +254,7 @@ async function renderPdf(
     await verifyPdfPages(buffer, maximumPages, signal);
     const t5 = Date.now();
     requireActive(signal);
-    console.info(
+    console.error(
       JSON.stringify({
         event: "pdf_render_timing",
         embedOnlyFonts,
