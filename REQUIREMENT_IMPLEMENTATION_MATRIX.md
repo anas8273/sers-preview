@@ -1,5 +1,7 @@
 # REQUIREMENT_IMPLEMENTATION_MATRIX — SERS (`anas8273/sers-preview`)
 
+> **تحديث الحالة الراهنة (8 ديسمبر 2026 — `main` @ `1df2ec6` / PR #51):** أُغلقت مراحل التنفيذ `M5a–M9` بالكامل ودُمج [PR #51](https://github.com/anas8273/sers-preview/pull/51) بنجاح `6/6` Linux CI (`repository-safety`, `quality`, `mysql-legacy`, `mysql-domain-integration`, `compose-backup-restore`, `candidate-portability`) + `209/212` E2E محلياً (`3` مقيّدة بـ Linux POSIX) + `0` ثغرات `Tier 5`. المرجع الآلي المحدّث للتتبع الكامل هو [traceability-snapshot.json](traceability-snapshot.json) ووثائق المراحل 1–4 في [docs/audit-and-research/](docs/audit-and-research/).
+
 **Historical reconciliation snapshot** of 26 November 2026 at 01:45 Riyadh time. The local corrective batch for evidence and school evaluation is based on `571ef663` later that day.
 **Historical basis.** PRs #43–#48 at `5ac237f`, the school framework change in [PR #49](https://github.com/anas8273/sers-preview/pull/49), the 23 November handoff and `docs/vnext` describe the earlier implementation. The corrective findings in R06, R09, R14 and R15 are from the local batch. [School framework comparison](docs/vnext/13_CORE_JOURNEYS.md#مطابقة-مرجع-التقويم-المدرسي).
 **Namespace Rule (`REQUIREMENTS_STATUS.json`):** Every identifier is strictly qualified by its source namespace (`Reconciliation:*`, `Blueprint:*`, `September:*`, `Journey:*`, `Harvest:*`, `WhatsApp:*`, `vNext:*`, `Drive-2025:*`). Never merge IDs by label alone (e.g., `Blueprint:R01` ≠ `Reconciliation:R01`).

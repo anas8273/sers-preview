@@ -1,6 +1,15 @@
 # SERS — نقطة الاستئناف (RESUME)
 
-## متابعة Linux على فرع قبول النواة في 27 نوفمبر 2026 بتوقيت الرياض
+## الحالة المحدّثة على `main` في 8 ديسمبر 2026 (`1df2ec6` — PR #51)
+
+- **المرجع الحالي في المستودع:** `origin/main` @ `1df2ec623f32df469acc92e300f74b06392f0102` بعد دمج [PR #51](https://github.com/anas8273/sers-preview/pull/51) بنجاح **`6 / 6` فحوص Linux CI** (`repository-safety`، `quality`، `mysql-legacy`، `mysql-domain-integration` مع ClamAV وPOSIX، `compose-backup-restore`، و`candidate-portability`).
+- **ما تم استكماله فوق خط أساس 27 نوفمبر (`3d6177c` / `20c35d8`):** مراحل `M5a`، `M5b`، `M6`، `M7a`، `M7b`، `M8`، و`M9` (`57` جدولاً بـ `0` انحراف، `15/15` اختبارات `Tier 5` العدائية، `209/212` E2E محلياً + Linux POSIX CI، إصلاحات الفحص البصري الحي على الحاسوب والجوال، وإغلاق 7 ثغرات `high` في حزم الإنتاج).
+- **وثائق المراحل 1–4 المودَعة في المستودع:** [docs/audit-and-research/](../audit-and-research/)، ولقطة التتبع المحدّثة [traceability-snapshot.json](../../traceability-snapshot.json)، ودليل المرشح المحلي [LOCAL_CANDIDATE_RUNBOOK.md](../operations/LOCAL_CANDIDATE_RUNBOOK.md).
+- **المتبقي خارج المستودع قبل النشر العام للشركة:** تهيئة بيئة الإنتاج (`HTTPS`، مزوّد الهوية `OAuth/SSO`، الاستضافة السحابية)، حسم قرارات `O001–O012` الموثقة في [03_DECISION_REGISTER.md](../vnext/03_DECISION_REGISTER.md)، وتجربة UAT البشرية (`CONV-12`).
+
+---
+
+## متابعة Linux على فرع قبول النواة في 27 نوفمبر 2026 بتوقيت الرياض (أرشيف خط الأساس)
 
 هذا القسم مرجع الحالة الحالي. مصدر التطبيق المختبر هو الالتزام المحلي `20c35d8c2a260864ea944bb2760de1ab5fbe1f48` على `codex/sers-core-acceptance-20261126`. أضاف هذا الالتزام تحققًا من تنزيل الملفين في المتصفح ومقارنتهما بالاستجابة الأصلية ومن إعادة إرسال طلب الزائر الناجح بعد الإبطال. يسجل `MANIFEST.json` رأس التسليم الذي يتضمن توثيق النتائج. [اختبار رحلة المشاركة](../../tests/browser/share-mysql.mts)
 
