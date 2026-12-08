@@ -1,5 +1,8 @@
+import { LEGACY_TEACHER_PERFORMANCE_LINKS } from "@shared/saudi-standards-packs";
+import { TEACHER_PERFORMANCE_MODEL } from "@shared/teacher-performance-model";
+import { formatScanStatusAr, formatVerificationStatusAr } from "@shared/evidence-readiness";
 import { useRef, useState, type MouseEvent } from "react";
-import { Award, Building2, ChevronDown, ChevronUp, ExternalLink, FileText, Library, Link2, Loader2, Plus, RefreshCw, ShieldCheck, Trash2, UserRound, X } from "lucide-react";
+import { Award, Building2, ChevronDown, ChevronUp, ExternalLink, FileText, Library, Link2, Loader2, Plus, RefreshCw, Paperclip, Trash2, UserRound, X } from "lucide-react";
 import AppSidebar from "@/components/AppSidebar";
 import AssetDeleteDialog from "@/components/AssetDeleteDialog";
 import SmartEvidenceMatrixPanel from "@/components/SmartEvidenceMatrixPanel";
@@ -60,14 +63,18 @@ type StandardVersionOption = {
   title: string;
 };
 
-function AssetStandardsPanel({
+export function AssetStandardsPanel({
   assetId,
   standards,
   standardsLoading,
+  standardsError,
+  onRetryStandards,
 }: {
   assetId: number;
   standards: StandardVersionOption[];
   standardsLoading: boolean;
+  standardsError?: string | null;
+  onRetryStandards?: () => void;
 }) {
   const utils = trpc.useUtils();
   const [selectedStandardId, setSelectedStandardId] = useState<number | undefined>();
@@ -109,6 +116,24 @@ function AssetStandardsPanel({
     );
   }
 
+  if (standardsError) {
+    return (
+      <div role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <p>تعذر تحميل حزم المعايير: {standardsError}</p>
+        {onRetryStandards && (
+          <button
+            type="button"
+            onClick={onRetryStandards}
+            className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-[11px] font-bold text-red-800 hover:bg-red-100"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            إعادة المحاولة
+          </button>
+        )}
+      </div>
+    );
+  }
+
   const linked = linkedQuery.data ?? [];
   const linkedIds = new Set(linked.map(item => item.standardVersionId));
   const available = standards.filter(std => !linkedIds.has(std.id));
@@ -116,16 +141,26 @@ function AssetStandardsPanel({
   return (
     <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <p className="font-bold text-slate-900">ربط بمعيار رسمي ({linked.length})</p>
+        <p className="font-bold text-slate-900">الربط ببند أو معيار ({linked.length})</p>
       </div>
 
       {linked.length > 0 && (
         <ul className="space-y-1.5">
-          {linked.map(item => (
+          {linked.map(item => {
+            const currentKey = item.version === "2026.1" ? LEGACY_TEACHER_PERFORMANCE_LINKS[item.standardKey] : undefined;
+            const target = currentKey && available.find(std => std.standardKey === currentKey && std.version === TEACHER_PERFORMANCE_MODEL.version);
+            return (
             <li key={item.linkId} className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2">
               <div className="min-w-0">
                 <p className="font-bold text-slate-900">{item.title} <span className="text-[10px] font-normal text-slate-500">({item.standardKey} · {item.version})</span></p>
+                <p className="mt-0.5 text-[11px] font-semibold text-slate-600">{formatVerificationStatusAr(item.verificationStatus, item.verifiedByName)}</p>
                 {item.note && <p className="mt-0.5 text-[11px] text-slate-600">{item.note}</p>}
+                {currentKey && <p className="text-[11px] text-slate-600">ارتباط من حزمة سيرس السابقة</p>}
+                {target && <button type="button" disabled={linkMutation.isPending}
+                  onClick={() => linkMutation.mutate({ assetId, standardVersionId: target.id, note: item.note ?? undefined, preserveExistingNote: true })}
+                  className="mt-1 underline">
+                  ربط الأصل أيضًا ببند «{target.title}» في الإصدار الثاني
+                </button>}
               </div>
               <button
                 type="button"
@@ -136,13 +171,14 @@ function AssetStandardsPanel({
                 فك الربط
               </button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 
       {standards.length === 0 ? (
         <p className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-2 text-[11px] leading-5 text-slate-600">
-          لم تُفعّل حزم المعايير الرسمية بعد؛ اضغط «تفعيل حزمة المعايير الرسمية» في مصفوفة التغطية أعلى الصفحة لتفعيلها فورًا.
+          لم تُفعّل حزم المعايير بعد؛ اضغط «تفعيل حزم المعايير» في مصفوفة التغطية أعلى الصفحة لتفعيلها فورًا.
         </p>
       ) : available.length === 0 ? (
         <p className="text-[11px] text-slate-600">تم ربط الشاهد بجميع المعايير النشطة المتاحة.</p>
@@ -156,7 +192,7 @@ function AssetStandardsPanel({
           >
             <option value="">اختر معيارًا...</option>
             {available.map(std => (
-              <option key={std.id} value={std.id}>{std.title} ({std.version})</option>
+              <option key={std.id} value={std.id}>{std.title} ({std.standardKey.startsWith("SA-EVAL7-") ? "أرشيف سيرس · " : ""}{std.version})</option>
             ))}
           </select>
           <input
@@ -210,9 +246,13 @@ export default function EvidenceLibrary() {
     setExpandedStandardsIds(current => ({ ...current, [assetId]: !current[assetId] }));
   };
 
+  const hasExpandedStandards = Object.values(expandedStandardsIds).some(Boolean);
   const utils = trpc.useUtils();
   const assetsQuery = trpc.domain.asset.list.useQuery(undefined, { retry: false });
-  const standardsQuery = trpc.domain.standards.list.useQuery({ activeOnly: true }, { retry: false });
+  const standardsQuery = trpc.domain.standards.list.useQuery(
+    { activeOnly: true },
+    { enabled: hasExpandedStandards, retry: false },
+  );
   const organizationsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const organizations = organizationsQuery.data ?? [];
   const createAsset = trpc.domain.asset.createReference.useMutation({
@@ -300,7 +340,7 @@ export default function EvidenceLibrary() {
               {assetsQuery.data.map(asset => {
                 const Icon = asset.kind === "link" ? Link2 : asset.kind === "text" ? FileText : Library;
                 const textPreview = asset.kind === "text" && asset.metadata && typeof asset.metadata === "object" && "text" in asset.metadata ? String((asset.metadata as { text?: unknown }).text ?? "") : "";
-                const isVerifiedFile = asset.kind === "file";
+                const isFile = asset.kind === "file";
                 const safeExternalUrl = asset.kind === "link" && asset.externalUrl ? safeExternalHttpUrl(asset.externalUrl) : null;
                 return (
                   <article key={asset.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-teal-200 hover:shadow-md">
@@ -312,10 +352,15 @@ export default function EvidenceLibrary() {
                           <span className="inline-flex items-center gap-1 text-[11px] text-slate-600">{asset.ownerType === "personal" ? <UserRound className="h-3 w-3" /> : <Building2 className="h-3 w-3" />}{asset.ownerType === "personal" ? "شخصي" : "مدرسي"}</span>
                         </div>
                         <h2 className="mt-2 truncate text-sm font-bold text-slate-900">{asset.title}</h2>
-                        <span className={`mt-2 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${isVerifiedFile ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-slate-200 bg-slate-100 text-slate-700"}`}>
-                          {isVerifiedFile && <ShieldCheck className="h-3 w-3" />}
-                          {isVerifiedFile ? "أصلي موثّق" : "مادة مساعدة"}
-                        </span>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${isFile ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-slate-200 bg-slate-100 text-slate-700"}`}>
+                            {isFile && <Paperclip className="h-3 w-3" />}
+                            {isFile ? "ملف مرفق" : "رابط أو نص"}
+                          </span>
+                          <span className="inline-flex items-center rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-0.5 text-[11px] font-bold text-cyan-800">
+                            {formatScanStatusAr(asset.scanStatus, asset.kind)}
+                          </span>
+                        </div>
                       </div>
                     </div>
                     {safeExternalUrl && <a href={safeExternalUrl} target="_blank" rel="noreferrer" className="mt-4 flex min-h-11 items-center gap-2 truncate rounded-xl bg-slate-50 px-3 py-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-50"><ExternalLink className="h-3.5 w-3.5 shrink-0" /><span className="truncate" dir="ltr">{safeExternalUrl}</span></a>}
@@ -360,7 +405,9 @@ export default function EvidenceLibrary() {
                       <AssetStandardsPanel
                         assetId={asset.id}
                         standards={standardsQuery.data ?? []}
-                        standardsLoading={standardsQuery.isLoading}
+                        standardsLoading={standardsQuery.isPending}
+                        standardsError={standardsQuery.error?.message ?? null}
+                        onRetryStandards={() => void standardsQuery.refetch()}
                       />
                     )}
                   </article>
@@ -397,8 +444,8 @@ export default function EvidenceLibrary() {
 
           <label htmlFor="evidence-content" className="mt-3 block text-xs font-bold text-slate-700">{kind === "link" ? "رابط الشاهد" : "نص الشاهد"}</label>
           {kind === "link"
-            ? <input id="evidence-content" value={externalUrl} onChange={event => setExternalUrl(event.target.value)} placeholder="https://..." dir="ltr" className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-500" />
-            : <textarea id="evidence-content" value={text} onChange={event => setText(event.target.value)} rows={5} maxLength={10000} placeholder="اكتب نص الشاهد..." className="mt-2 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm leading-7 outline-none focus:border-teal-500" />}
+            ? <input id="evidence-content" value={externalUrl} onChange={event => setExternalUrl(event.target.value)} placeholder="https://..." dir="ltr" className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500" />
+            : <textarea id="evidence-content" value={text} onChange={event => setText(event.target.value)} rows={5} maxLength={10000} placeholder="اكتب نص الشاهد..." className="mt-2 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm leading-7 outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500" />}
 
           <p id="evidence-owner-label" className="mt-4 block text-xs font-bold text-slate-700">الملكية</p>
           <div role="group" aria-labelledby="evidence-owner-label" className="mt-2 grid grid-cols-2 gap-2">

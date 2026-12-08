@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
   assets,
   contentBlocks,
@@ -10,6 +10,7 @@ import {
   workVersions,
 } from "../drizzle/domain-core";
 import { uploadIntents } from "../drizzle/upload-intents";
+import { workAssignments } from "../drizzle/school-modules";
 import { getDb } from "./db";
 import { users } from "../drizzle/schema";
 import {
@@ -22,12 +23,20 @@ import {
   type TemplateSwitchPreview,
   ReportDocumentValidationError,
 } from "../shared/report-projection";
-import type { ReportIdentity } from "../shared/report-appearance";
+import { REPORT_IDENTITY_VERSION, type ReportIdentity } from "../shared/report-appearance";
+import { sanitizeModuleReportIdentity } from "../shared/school-modules-contracts";
+import {
+  normalizeWorkAssetRole,
+  type AssetVerificationStatus,
+} from "../shared/evidence-readiness";
 import { downloadReadyAssetForUser } from "./upload-lifecycle-service";
 import { getReadyUploadAssetForUser } from "./upload-intent-db";
 import { getConfiguredPrivateStorage } from "./upload-runtime";
 import { sanitizeEvidenceImage } from "./work-version-inline-image";
 import { sanitizeReportSchoolLogo } from "./work-version-report-assets";
+import { assertActiveAssignmentInTx } from "./assignment-db";
+import { hasActiveShareGrantForAsset, resolveRedactedShareGrantTitle } from "./share-grant-db";
+import { deriveAssetScanStatus } from "./domain-db";
 
 export const REPORT_DOCUMENT_BLOCK = "report_document";
 export const REPORT_TEMPLATE_HISTORY_BLOCK = "report_template_history";
@@ -142,6 +151,13 @@ async function assertWriteAccessInTransaction(tx: any, userId: number, workItemI
   }
   const [work] = await tx.select().from(workItems).where(and(eq(workItems.id, workItemId), isNull(workItems.deletedAt))).limit(1).for("update");
   if (!work || work.ownerType !== hint.ownerType || work.ownerUserId !== hint.ownerUserId || work.ownerOrganizationId !== hint.ownerOrganizationId) return undefined;
+  if (work.assignmentId != null) {
+    await assertActiveAssignmentInTx(tx, userId, {
+      assignmentId: work.assignmentId,
+      organizationId: work.ownerOrganizationId,
+      ownerType: work.ownerType,
+    });
+  }
   return work;
 }
 
@@ -174,6 +190,57 @@ async function assertReadAccess(userId: number, workItemId: number) {
   return memberRow?.membership ? work : undefined;
 }
 
+export function mergeEmptyReportIdentity(
+  existing: ReportIdentity | undefined,
+  orgIdentity: ReportIdentity | undefined,
+): ReportIdentity | undefined {
+  if (!orgIdentity) return existing;
+  const merged: ReportIdentity = existing
+    ? { ...existing, version: REPORT_IDENTITY_VERSION }
+    : { version: REPORT_IDENTITY_VERSION };
+  if (!merged.schoolName?.trim() && orgIdentity.schoolName?.trim()) {
+    merged.schoolName = orgIdentity.schoolName.trim();
+  }
+  if (!merged.reportPreparer?.trim() && orgIdentity.reportPreparer?.trim()) {
+    merged.reportPreparer = orgIdentity.reportPreparer.trim();
+  }
+  if (!merged.schoolPrincipal?.trim() && orgIdentity.schoolPrincipal?.trim()) {
+    merged.schoolPrincipal = orgIdentity.schoolPrincipal.trim();
+  }
+  if (merged.ministryLogo === undefined && orgIdentity.ministryLogo) {
+    merged.ministryLogo = true;
+  }
+  if (!merged.schoolLogoPng && orgIdentity.schoolLogoPng) {
+    merged.schoolLogoPng = orgIdentity.schoolLogoPng;
+  }
+  const hasAny = Boolean(
+    merged.schoolName ||
+    merged.reportPreparer ||
+    merged.schoolPrincipal ||
+    merged.ministryLogo ||
+    merged.schoolLogoPng,
+  );
+  return hasAny ? merged : undefined;
+}
+
+async function loadOrgReportIdentityForWork(
+  dbOrTx: Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select">,
+  work: { ownerType: string; ownerOrganizationId: number | null },
+): Promise<ReportIdentity | undefined> {
+  if (work.ownerType !== "organization" || !work.ownerOrganizationId) return undefined;
+  const [org] = await dbOrTx
+    .select({ name: organizations.name, settings: organizations.settings })
+    .from(organizations)
+    .where(eq(organizations.id, work.ownerOrganizationId))
+    .limit(1);
+  if (!org) return undefined;
+  const rawIdentity = (org.settings as Record<string, unknown> | null | undefined)?.reportIdentity;
+  if (!rawIdentity || typeof rawIdentity !== "object" || Array.isArray(rawIdentity)) {
+    return undefined;
+  }
+  return sanitizeModuleReportIdentity(rawIdentity, org.name).reportIdentity;
+}
+
 export async function getReportDraftForUser(userId: number, workItemId: number) {
   const work = await assertReadAccess(userId, workItemId);
   if (!work) return undefined;
@@ -188,6 +255,17 @@ export async function getReportDraftForUser(userId: number, workItemId: number) 
     .orderBy(asc(contentBlocks.id))
     .limit(1);
 
+  let draft = block ? normalizeDraft(block.data) : normalizeDraft(undefined);
+  if (work.ownerType === "organization" && work.ownerOrganizationId) {
+    const orgIdentity = await loadOrgReportIdentityForWork(db, work);
+    if (orgIdentity) {
+      const mergedIdentity = mergeEmptyReportIdentity(draft.reportIdentity, orgIdentity);
+      if (mergedIdentity) {
+        draft = { ...draft, reportIdentity: mergedIdentity };
+      }
+    }
+  }
+
   return {
     work: {
       id: work.id,
@@ -197,7 +275,7 @@ export async function getReportDraftForUser(userId: number, workItemId: number) 
       ownerOrganizationId: work.ownerOrganizationId,
       currentVersionNumber: work.currentVersionNumber,
     },
-    draft: block ? normalizeDraft(block.data) : normalizeDraft(undefined),
+    draft,
     blockId: block?.id ?? null,
   };
 }
@@ -384,9 +462,19 @@ export async function createReportDraftVersionForUser(userId: number, input: {
   const [hint] = await db.select().from(contentBlocks)
     .where(and(eq(contentBlocks.workItemId, input.workItemId), eq(contentBlocks.blockType, REPORT_DOCUMENT_BLOCK)))
     .orderBy(asc(contentBlocks.id)).limit(1);
-  if (!hint) throw new ReportDraftConflictError("Save the report before creating a version");
-  const preparedDraft = sanitizeDraftIdentityLogo(normalizeDraft(hint.data));
-  if (preparedDraft.revision !== input.expectedRevision) throw new ReportDraftConflictError();
+  let preparedDraft: ReportDraftData;
+  if (hint) {
+    preparedDraft = sanitizeDraftIdentityLogo(normalizeDraft(hint.data));
+    if (preparedDraft.revision !== input.expectedRevision) throw new ReportDraftConflictError();
+  } else {
+    if (input.expectedRevision !== 0 && input.expectedRevision !== 1) {
+      throw new ReportDraftConflictError("Save the report before creating a version");
+    }
+    const readable = await assertReadAccess(userId, input.workItemId);
+    if (!readable) throw new ReportDraftAccessError();
+    if (readable.type !== "report") throw new ReportDraftAccessError("Only report work supports a report draft");
+    preparedDraft = normalizeDraft(undefined);
+  }
   const preparedEvidence = await prepareEvidenceOutsideTransaction(userId, input.workItemId, new Set(preparedDraft.evidenceAssetIds));
 
   return db.transaction(async tx => {
@@ -401,9 +489,40 @@ export async function createReportDraftVersionForUser(userId: number, input: {
       .where(and(eq(contentBlocks.workItemId, input.workItemId), eq(contentBlocks.blockType, REPORT_DOCUMENT_BLOCK)))
       .orderBy(asc(contentBlocks.id))
       .limit(1).for("update");
-    if (!block) throw new ReportDraftConflictError("Save the report before creating a version");
-    const draft = sanitizeDraftIdentityLogo(normalizeDraft(block.data));
-    if (draft.revision !== input.expectedRevision) throw new ReportDraftConflictError();
+    let draft: ReportDraftData;
+    if (!block) {
+      if (input.expectedRevision !== 0 && input.expectedRevision !== 1) {
+        throw new ReportDraftConflictError("Save the report before creating a version");
+      }
+      draft = normalizeDraft({ revision: 1, updatedAt: new Date().toISOString() });
+      if (work.ownerType === "organization" && work.ownerOrganizationId) {
+        const orgIdentity = await loadOrgReportIdentityForWork(tx, work);
+        if (orgIdentity) {
+          const mergedIdentity = mergeEmptyReportIdentity(draft.reportIdentity, orgIdentity);
+          if (mergedIdentity) {
+            draft = sanitizeDraftIdentityLogo({ ...draft, reportIdentity: mergedIdentity });
+          }
+        }
+      }
+      await tx.insert(contentBlocks).values({
+        workItemId: input.workItemId,
+        blockType: REPORT_DOCUMENT_BLOCK,
+        sortOrder: 0,
+        data: draft,
+      });
+    } else {
+      draft = sanitizeDraftIdentityLogo(normalizeDraft(block.data));
+      if (draft.revision !== input.expectedRevision) throw new ReportDraftConflictError();
+      if (work.ownerType === "organization" && work.ownerOrganizationId) {
+        const orgIdentity = await loadOrgReportIdentityForWork(tx, work);
+        if (orgIdentity) {
+          const mergedIdentity = mergeEmptyReportIdentity(draft.reportIdentity, orgIdentity);
+          if (mergedIdentity) {
+            draft = sanitizeDraftIdentityLogo({ ...draft, reportIdentity: mergedIdentity });
+          }
+        }
+      }
+    }
 
     const linkedAssets = await tx
       .select({
@@ -415,6 +534,11 @@ export async function createReportDraftVersionForUser(userId: number, input: {
         metadata: assets.metadata,
         role: workAssetLinks.role,
         caption: workAssetLinks.caption,
+        observedAt: workAssetLinks.observedAt,
+        verificationStatus: workAssetLinks.verificationStatus,
+        verifiedByUserId: workAssetLinks.verifiedByUserId,
+        verifiedAt: workAssetLinks.verifiedAt,
+        verificationNote: workAssetLinks.verificationNote,
         ownerType: assets.ownerType,
         ownerUserId: assets.ownerUserId,
         ownerOrganizationId: assets.ownerOrganizationId,
@@ -434,32 +558,79 @@ export async function createReportDraftVersionForUser(userId: number, input: {
       .leftJoin(uploadIntents, eq(uploadIntents.assetId, assets.id))
       .where(and(eq(workAssetLinks.workItemId, input.workItemId), isNull(assets.deletedAt))).for("update");
 
+    const verifierIds = Array.from(
+      new Set(
+        linkedAssets
+          .map((a: { verifiedByUserId: number | null }) => a.verifiedByUserId)
+          .filter((id: number | null): id is number => typeof id === "number" && id > 0),
+      ),
+    );
+    const verifierRows = verifierIds.length > 0
+      ? await tx.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, verifierIds))
+      : [];
+    const verifierNameById = new Map(verifierRows.map(u => [u.id, u.name]));
+
     const selectedIds = new Set(draft.evidenceAssetIds);
-    if (draft.revision !== input.expectedRevision
+    if ((block && draft.revision !== input.expectedRevision)
       || JSON.stringify(draft.evidenceAssetIds) !== JSON.stringify(preparedDraft.evidenceAssetIds)) {
       throw new ReportDraftConflictError("تغيرت المسودة أو الشواهد أثناء تجهيز النسخة؛ أعد المحاولة");
     }
+    const orderRank = new Map(draft.evidenceAssetIds.map((id, idx) => [id, idx]));
+    const orderedLinkedAssets = [...linkedAssets].sort((a, b) => {
+      const rankA = orderRank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const rankB = orderRank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      return rankA !== rankB ? rankA - rankB : a.id - b.id;
+    });
     const frozenAssets = [] as Array<Record<string, unknown>>;
-    for (const asset of linkedAssets) {
-      // Never carry owner, intent, storage or raw metadata columns into the
-      // immutable report snapshot. They are only recheck inputs for this tx.
-      const base = { id: asset.id, title: asset.title, kind: asset.kind, mimeType: asset.mimeType, role: asset.role, caption: asset.caption };
-      const prepared = preparedEvidence.prepared.get(asset.id);
-      if (selectedIds.has(asset.id)
-        && (asset.ownerType !== work.ownerType || asset.ownerUserId !== work.ownerUserId || asset.ownerOrganizationId !== work.ownerOrganizationId)) {
+    for (const asset of orderedLinkedAssets) {
+      const sameScope =
+        asset.ownerType === work.ownerType &&
+        asset.ownerUserId === work.ownerUserId &&
+        asset.ownerOrganizationId === work.ownerOrganizationId;
+      const shareGrant =
+        !sameScope &&
+        work.ownerType === "personal" &&
+        work.ownerUserId === userId &&
+        asset.ownerType === "organization"
+          ? await hasActiveShareGrantForAsset(tx, userId, asset.id, "personal_performance_reuse")
+          : undefined;
+      if (selectedIds.has(asset.id) && !sameScope && !shareGrant) {
         throw new ReportEvidenceFreezeError("تغير نطاق شاهد التقرير أثناء تجهيز النسخة؛ لم تُنشأ النسخة");
       }
+
+      // Never carry owner, intent, storage or raw metadata columns into the
+      // immutable report snapshot. They are only recheck inputs for this tx.
+      const base: Record<string, unknown> = {
+        id: asset.id,
+        title: shareGrant ? resolveRedactedShareGrantTitle(shareGrant.sanitizedTitle, "شاهد مدرسي مأذون") : asset.title,
+        kind: asset.kind,
+        mimeType: asset.mimeType,
+        role: normalizeWorkAssetRole(asset.role),
+        caption: asset.caption,
+        observedAt: asset.observedAt ? asset.observedAt.toISOString() : null,
+        scanStatus: deriveAssetScanStatus(asset.kind, asset.intentState, asset.intentTombstonedAt),
+        verificationStatus: (asset.verificationStatus ?? "pending_review") as AssetVerificationStatus,
+        verifiedByUserId: asset.verifiedByUserId ?? null,
+        verifiedByName: asset.verifiedByUserId ? (verifierNameById.get(asset.verifiedByUserId) ?? null) : null,
+        verifiedAt: asset.verifiedAt ? asset.verifiedAt.toISOString() : null,
+        verificationNote: asset.verificationNote ?? null,
+        ...(shareGrant ? { viaShareGrantId: shareGrant.id, piiStripped: true } : {}),
+      };
+      const prepared = preparedEvidence.prepared.get(asset.id);
       if (!selectedIds.has(asset.id) || asset.kind !== "file" || !asset.mimeType?.toLowerCase().startsWith("image/")) {
         frozenAssets.push(base);
         continue;
       }
-      if (!prepared || asset.ownerType !== work.ownerType
-        || asset.ownerUserId !== work.ownerUserId || asset.ownerOrganizationId !== work.ownerOrganizationId
+      const expectedIntentScope =
+        asset.ownerType === "personal"
+          ? `personal:${asset.ownerUserId}`
+          : `organization:${asset.ownerOrganizationId}`;
+      if (!prepared || (!sameScope && !shareGrant)
         || asset.intentId !== prepared.intentId || asset.intentRevision !== prepared.intentRevision
         || asset.intentState !== "ready" || asset.intentAssetId !== asset.id || asset.intentTombstonedAt
         || asset.intentVersion !== prepared.version || asset.intentSha256 !== prepared.sha256
         || asset.intentBytes !== prepared.bytes || asset.intentMimeType !== prepared.mimeType
-        || asset.intentScopeKey !== (work.ownerType === "personal" ? `personal:${work.ownerUserId}` : `organization:${work.ownerOrganizationId}`)) {
+        || asset.intentScopeKey !== expectedIntentScope) {
         throw new ReportEvidenceFreezeError("تغيرت صلاحية أو هوية شاهد الصورة أثناء تجهيز النسخة؛ لم تُنشأ النسخة");
       }
       frozenAssets.push({ ...base, frozen: {
@@ -471,6 +642,24 @@ export async function createReportDraftVersionForUser(userId: number, input: {
         sourceUploadIntentId: prepared.intentId,
         preview: prepared.preview,
       } });
+    }
+
+    let assignmentSnapshot: Record<string, unknown> | undefined;
+    if (work.assignmentId != null) {
+      const [assignmentRow] = await tx
+        .select()
+        .from(workAssignments)
+        .where(eq(workAssignments.id, work.assignmentId))
+        .limit(1);
+      if (assignmentRow) {
+        assignmentSnapshot = {
+          id: assignmentRow.id,
+          rolePackId: assignmentRow.rolePackId,
+          title: assignmentRow.title,
+          decisionRef: assignmentRow.decisionRef,
+          assigneeUserId: assignmentRow.assigneeUserId,
+        };
+      }
     }
 
     const nextVersion = work.currentVersionNumber + 1;
@@ -491,6 +680,7 @@ export async function createReportDraftVersionForUser(userId: number, input: {
         ownerType: work.ownerType,
         ownerUserId: work.ownerUserId,
         ownerOrganizationId: work.ownerOrganizationId,
+        ...(assignmentSnapshot ? { assignment: assignmentSnapshot } : {}),
       },
       academicContext: work.academicContext,
       reportDraft: draft,
@@ -505,10 +695,17 @@ export async function createReportDraftVersionForUser(userId: number, input: {
       snapshot,
     });
 
+    const versionId = Number(inserted[0].insertId);
     return {
-      id: Number(inserted[0].insertId),
+      id: versionId,
       versionNumber: nextVersion,
       reportRevision: draft.revision,
+      version: {
+        id: versionId,
+        versionNumber: nextVersion,
+        reportRevision: draft.revision,
+        snapshot,
+      },
     };
   });
 }

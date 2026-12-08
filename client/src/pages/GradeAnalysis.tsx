@@ -3,15 +3,23 @@
  * الهوية البصرية الكاملة: ترويسة رسمية + مربع عنوان بإطار أخضر + جداول بترويسة متدرجة + فوتر منحني
  * المستخدم يدخل بيانات المادة والطلاب → رسوم بيانية تلقائية → تقرير → تصدير PDF
  */
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { ArrowLeft, Download, Printer, Plus, Trash2, BarChart3, PieChart, TrendingUp, Users, Eye, Upload, ScanLine, Loader2, CheckCircle2, AlertCircle, FileImage, FileSpreadsheet, Undo2 } from "lucide-react";
 import { useLocation } from "wouter";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { OfficialHeader } from "@/components/OfficialHeader";
+import { ToolPersistenceBanner } from "@/components/ToolPersistenceBanner";
+import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
+import { clearToolDraft, loadToolDraft, mergeUpdatedReportIdentity, saveToolDraftDurably, saveToolDraftSync, toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
 import { trpc } from "@/lib/trpc";
 import { aiFailureMessage } from "@/lib/ai-feedback";
+import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
 import { toast } from "sonner";
 import { LOCAL_GRADE_CSV_MAX_BYTES, parseLocalGradeCsv } from "@shared/local-csv-helper";
+
+const GRADE_ANALYSIS_DRAFT_KEY = "sers:tool-draft:grade-analysis:v1";
 
 interface Student {
   id: string;
@@ -59,6 +67,220 @@ export default function GradeAnalysis() {
     { id: "4", name: "", score: null },
     { id: "5", name: "", score: null },
   ]);
+  const [cloudWorkId, setCloudWorkId] = useState<number | null>(null);
+  const [cloudRevision, setCloudRevision] = useState<number | null>(null);
+  const [cloudConflictMessage, setCloudConflictMessage] = useState<string | null>(null);
+  const [copiedLocalConflict, setCopiedLocalConflict] = useState(false);
+  const [copyLocalConflictError, setCopyLocalConflictError] = useState(false);
+  const [isReloadingConflict, setIsReloadingConflict] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [isSavingCloud, setIsSavingCloud] = useState(false);
+  const hydratedRef = useRef(false);
+
+  const utils = trpc.useUtils();
+  const { isAuthenticated } = useAuth();
+  const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { enabled: isAuthenticated, retry: false });
+  const didAutoFillRef = useRef(false);
+  const activeOrgId = orgsQuery.data?.[0]?.id;
+  const createWorkMutation = trpc.domain.work.create.useMutation();
+  const saveReportDraftMutation = trpc.domain.reportDraft.save.useMutation();
+  const exportXlsxMutation = trpc.domain.export.xlsx.useMutation();
+  const analyzeDiagPairMutation = trpc.domain.schoolModules.diagPair.analyze.useMutation();
+  const recordDiagPairMutation = trpc.domain.schoolModules.diagPair.record.useMutation();
+  const recordNafsMutation = trpc.domain.schoolModules.nafsPlan.record.useMutation();
+  const nafsPlanQuery = trpc.domain.schoolModules.nafsPlan.get.useQuery(
+    { organizationId: activeOrgId ?? 0, grade: subjectInfo.grade || undefined, subject: subjectInfo.subject || undefined },
+    { enabled: Boolean(activeOrgId), retry: false },
+  );
+
+  const [diagPanelOpen, setDiagPanelOpen] = useState(false);
+  const [diagPairCsv, setDiagPairCsv] = useState("studentCode,preScore,postScore,note\nS1,٠,4,\nS2,6,10,\nS3,,8,\nS4,5,غائب,");
+  const [diagPairSummary, setDiagPairSummary] = useState<any>(null);
+  const [nafsSeries, setNafsSeries] = useState<"official" | "simulation">("official");
+  const [nafsScorePercent, setNafsScorePercent] = useState(55);
+
+  const handleExportXlsx = async () => {
+    const validRows = students
+      .filter(s => s.name.trim() || s.score !== null)
+      .map(s => ({
+        studentCode: s.name.trim() || `طالب-${s.id}`,
+        score: s.score ?? "",
+      }));
+    if (validRows.length === 0) {
+      toast.error("أدخل طالبًا واحدًا على الأقل قبل تصدير Excel");
+      return;
+    }
+    try {
+      const res = await exportXlsxMutation.mutateAsync({
+        source: "grade-analysis",
+        organizationId: activeOrgId,
+        title: subjectInfo.subject.trim() ? `تحليل نتائج ${subjectInfo.subject}` : "تحليل الدرجات",
+        columns: [
+          { header: "الطالب", key: "studentCode", width: 28 },
+          { header: "الدرجة", key: "score", width: 16 },
+        ],
+        rows: validRows,
+      });
+      const bytes = Uint8Array.from(atob(res.base64), c => c.charCodeAt(0));
+      const blob = new Blob([bytes], { type: res.mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = res.filename;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success("تم تصدير ملف Excel (RTL) بنجاح");
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر تصدير Excel");
+    }
+  };
+
+  const handleAnalyzeDiagPair = async (persist: boolean) => {
+    try {
+      const res = persist
+        ? await recordDiagPairMutation.mutateAsync({
+            organizationId: activeOrgId,
+            scaleMax: subjectInfo.maxScore,
+            csvContent: diagPairCsv,
+            subject: subjectInfo.subject || undefined,
+            grade: subjectInfo.grade || undefined,
+          })
+        : await analyzeDiagPairMutation.mutateAsync({
+            organizationId: activeOrgId,
+            scaleMax: subjectInfo.maxScore,
+            csvContent: diagPairCsv,
+          });
+      setDiagPairSummary(res);
+      toast.success(persist ? "تم حفظ القياس القبلي والبعدي" : "تم تحليل القياس المقترن");
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر تحليل القياس المقترن");
+    }
+  };
+
+  const handleRecordNafs = async () => {
+    if (!activeOrgId) {
+      toast.error("اختر أو أنشئ مدرسة أولاً لحفظ بيانات نافس");
+      return;
+    }
+    try {
+      const res = await recordNafsMutation.mutateAsync({
+        organizationId: activeOrgId,
+        series: nafsSeries,
+        scorePercent: nafsScorePercent,
+        grade: subjectInfo.grade || undefined,
+        subject: subjectInfo.subject || undefined,
+      });
+      toast.success(`تم حفظ سلسلة نافس (${res.statusLabel})`);
+      await nafsPlanQuery.refetch();
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر تسجيل نتيجة نافس");
+    }
+  };
+
+  const currentDraftPayload = useMemo(() => ({
+    subjectInfo,
+    students,
+    cloudWorkId,
+    cloudRevision,
+  }), [subjectInfo, students, cloudWorkId, cloudRevision]);
+
+  useEffect(() => {
+    const stored = loadToolDraft<typeof currentDraftPayload>(GRADE_ANALYSIS_DRAFT_KEY);
+    if (stored?.draft) {
+      if (stored.draft.subjectInfo) {
+        setSubjectInfo(prev => ({
+          ...prev,
+          ...stored.draft.subjectInfo,
+          maxScore: normalizeMaxScore(Number(stored.draft.subjectInfo.maxScore)),
+        }));
+      }
+      if (Array.isArray(stored.draft.students) && stored.draft.students.length > 0) {
+        setStudents(stored.draft.students);
+      }
+      if (typeof stored.draft.cloudWorkId === "number") {
+        setCloudWorkId(stored.draft.cloudWorkId);
+      }
+      if (typeof stored.draft.cloudRevision === "number") {
+        setCloudRevision(stored.draft.cloudRevision);
+      }
+      setLastSavedAt(stored.updatedAt);
+    }
+    hydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current || didAutoFillRef.current) return;
+    if (isAuthenticated && orgsQuery.isLoading) return;
+    didAutoFillRef.current = true;
+    const primaryOrg = Array.isArray(orgsQuery.data) ? orgsQuery.data[0] : undefined;
+    const patch = resolveAutoFillIdentity({
+      org: primaryOrg ?? null,
+      current: {
+        schoolName: subjectInfo.school,
+        reportPreparer: subjectInfo.teacher,
+      },
+    });
+    if (!patch.schoolName && !patch.reportPreparer) return;
+    setSubjectInfo(prev => ({
+      ...prev,
+      ...(prev.school.trim() ? {} : patch.schoolName ? { school: patch.schoolName } : {}),
+      ...(prev.teacher.trim() ? {} : patch.reportPreparer ? { teacher: patch.reportPreparer } : {}),
+    }));
+  }, [isAuthenticated, orgsQuery.data, orgsQuery.isLoading, subjectInfo.school, subjectInfo.teacher]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const saved = saveToolDraftSync(GRADE_ANALYSIS_DRAFT_KEY, currentDraftPayload);
+    if (saved) setLastSavedAt(saved.updatedAt);
+  }, [currentDraftPayload]);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (!hydratedRef.current) return;
+      void saveToolDraftDurably(GRADE_ANALYSIS_DRAFT_KEY, currentDraftPayload);
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [currentDraftPayload]);
+
+  const handleSaveLocal = async () => {
+    const saved = await saveToolDraftDurably(GRADE_ANALYSIS_DRAFT_KEY, currentDraftPayload);
+    if (saved) {
+      setLastSavedAt(saved.updatedAt);
+      toast.success("تم حفظ مسودة تحليل الدرجات محليًا (مشفر)");
+    } else {
+      toast.error("تعذر الحفظ المحلي الآن");
+    }
+  };
+
+  const handleResetDraft = () => {
+    clearToolDraft(GRADE_ANALYSIS_DRAFT_KEY);
+    setCloudWorkId(null);
+    setCloudRevision(null);
+    setCloudConflictMessage(null);
+    setLastSavedAt(null);
+    setSubjectInfo({
+      subject: "",
+      teacher: "",
+      grade: "",
+      section: "",
+      semester: "الأول",
+      year: "1446-1447",
+      maxScore: 100,
+      school: "",
+      department: "",
+    });
+    setStudents([
+      { id: "1", name: "", score: null },
+      { id: "2", name: "", score: null },
+      { id: "3", name: "", score: null },
+      { id: "4", name: "", score: null },
+      { id: "5", name: "", score: null },
+    ]);
+    setLastImportedIds([]);
+    setScanNote("");
+    toast.info("تم مسح مسودة تحليل الدرجات");
+  };
 
   const addStudent = () => {
     setStudents((prev) => [...prev, { id: `${Date.now()}`, name: "", score: null }]);
@@ -109,6 +331,141 @@ export default function GradeAnalysis() {
       students: validStudents,
     };
   }, [students, subjectInfo.maxScore]);
+
+  const handleSaveCloudSummary = async () => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      const saved = await saveToolDraftDurably(GRADE_ANALYSIS_DRAFT_KEY, currentDraftPayload);
+      if (saved) setLastSavedAt(saved.updatedAt);
+      toast.info("غير متصل — تم حفظ المسودة محليًا بانتظار المزامنة السحابية");
+      return;
+    }
+    setIsSavingCloud(true);
+    setCloudConflictMessage(null);
+    try {
+      const customTemplate = REPORT_TEMPLATE_DEFINITIONS.custom;
+      const workTitle = `تحليل نتائج ${subjectInfo.subject.trim() || "مادة دراسية"}${subjectInfo.grade.trim() ? ` — ${subjectInfo.grade.trim()}` : ""}`.slice(0, 255);
+      let targetWorkId = cloudWorkId;
+      if (!targetWorkId) {
+        const created = await createWorkMutation.mutateAsync({
+          title: workTitle,
+          type: "report",
+          ownerType: "personal",
+        });
+        targetWorkId = created?.id ?? null;
+      }
+      if (!targetWorkId) {
+        toast.error("تعذر إنشاء سجل التحليل في أعمالي");
+        return;
+      }
+      const aggregateSummary = stats
+        ? [
+            `تحليل إحصائي مجمّع (دون أسماء طلاب لحماية الخصوصية)`,
+            subjectInfo.subject ? `المادة: ${subjectInfo.subject}` : "",
+            subjectInfo.grade ? `الصف: ${subjectInfo.grade} ${subjectInfo.section ? `(${subjectInfo.section})` : ""}` : "",
+            `العدد الكلي المقيم: ${stats.total} طالب/ـة من الدرجة العظمى ${normalizeMaxScore(subjectInfo.maxScore)}`,
+            `المتوسط الحسابي: ${stats.avg} (${stats.avgPct}%)`,
+            `نسبة النجاح: ${stats.passRate}% | أعلى درجة: ${stats.highest} | أقل درجة: ${stats.lowest}`,
+            `التوزيع: ممتاز (${stats.excellent}) · جيد جداً (${stats.veryGood}) · جيد (${stats.good}) · مقبول (${stats.pass}) · بحاجة دعم (${stats.fail})`,
+          ].filter(Boolean).join("\n")
+        : `مسودة تحليل درجات (${subjectInfo.subject || "مادة غير محددة"}) — لم تُكتمل درجات الطلاب بعد.`;
+      const existingDraft = cloudWorkId
+        ? await utils.domain.reportDraft.get.fetch({ workItemId: targetWorkId }).catch(() => null)
+        : null;
+      const activeTemplateId = existingDraft?.draft.templateId ?? "custom";
+      const activeTemplateVersionId = existingDraft?.draft.templateVersionId ?? `${customTemplate.id}@${customTemplate.version}`;
+      const activeFieldDefs = toMutableFieldDefinitions(
+        existingDraft?.draft.fieldDefinitions?.length
+          ? existingDraft.draft.fieldDefinitions
+          : customTemplate.fields,
+      );
+      const savePayload = {
+        workItemId: targetWorkId,
+        expectedRevision: existingDraft?.draft.revision ?? 0,
+        schemaVersion: 2 as const,
+        templateId: activeTemplateId,
+        templateVersionId: activeTemplateVersionId,
+        themeId: existingDraft?.draft.themeId ?? "formal",
+        fontFamily: existingDraft?.draft.fontFamily ?? "Cairo",
+        fieldDefinitions: activeFieldDefs,
+        fields: { ...(existingDraft?.draft.fields ?? {}), summary: aggregateSummary },
+        reportIdentity: mergeUpdatedReportIdentity(existingDraft?.draft.reportIdentity, {
+          schoolName: subjectInfo.school,
+          reportPreparer: subjectInfo.teacher,
+        }),
+        evidenceAssetIds: existingDraft?.draft.evidenceAssetIds ?? [],
+      };
+      if (cloudRevision !== null) {
+        savePayload.expectedRevision = cloudRevision;
+      }
+      const savedCloud = await saveReportDraftMutation.mutateAsync(savePayload);
+      const nextRevision = typeof savedCloud?.revision === "number" ? savedCloud.revision : savePayload.expectedRevision + 1;
+      setCloudWorkId(targetWorkId);
+      setCloudRevision(nextRevision);
+      setCloudConflictMessage(null);
+      const saved = await saveToolDraftDurably(GRADE_ANALYSIS_DRAFT_KEY, {
+        ...currentDraftPayload,
+        cloudWorkId: targetWorkId,
+        cloudRevision: nextRevision,
+      });
+      if (saved) setLastSavedAt(saved.updatedAt);
+      toast.success(`تم حفظ الإحصاءات المجمّعة في أعمالي (#${targetWorkId})`);
+    } catch (error) {
+      if (isTrpcConflictError(error)) {
+        setCloudConflictMessage(
+          extractConflictMessage(
+            error,
+            "تختلف مراجعة الخادم عن مسودتك المحلية في أعمالي السحابية. انسخ تعديلاتك المحلية أو حدّث مراجعة الخادم قبل إعادة الحفظ.",
+          ),
+        );
+        toast.error("تعارض في المراجعة (409) — تم الاحتفاظ بتعديلاتك المحلية");
+      } else {
+        toast.error("تعذر الحفظ في أعمالي السحابية");
+      }
+    } finally {
+      setIsSavingCloud(false);
+    }
+  };
+
+  const handleCopyLocalConflict = async () => {
+    setCopyLocalConflictError(false);
+    const payload = [
+      subjectInfo.subject ? `المادة: ${subjectInfo.subject}` : "",
+      subjectInfo.grade ? `الصف: ${subjectInfo.grade}` : "",
+      subjectInfo.school ? `المدرسة: ${subjectInfo.school}` : "",
+      subjectInfo.teacher ? `المعلم: ${subjectInfo.teacher}` : "",
+      `عدد الطلاب: ${students.filter(s => s.name.trim() || s.score !== null).length}`,
+    ].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(payload || JSON.stringify(currentDraftPayload, null, 2));
+      setCopiedLocalConflict(true);
+      window.setTimeout(() => setCopiedLocalConflict(false), 2500);
+    } catch {
+      setCopyLocalConflictError(true);
+    }
+  };
+
+  const handleReloadServerRevision = async () => {
+    if (!cloudWorkId) return;
+    setIsReloadingConflict(true);
+    try {
+      const fresh = await utils.domain.reportDraft.get.fetch({ workItemId: cloudWorkId });
+      const freshRev = fresh?.draft?.revision;
+      if (typeof freshRev === "number") {
+        setCloudRevision(freshRev);
+        const saved = await saveToolDraftDurably(GRADE_ANALYSIS_DRAFT_KEY, {
+          ...currentDraftPayload,
+          cloudRevision: freshRev,
+        });
+        if (saved) setLastSavedAt(saved.updatedAt);
+      }
+      setCloudConflictMessage(null);
+      toast.success("تم تحديث مراجعة الخادم مع الاحتفاظ بتعديلاتك المحلية — يمكنك إعادة الحفظ الآن.");
+    } catch {
+      toast.error("تعذر تحديث المراجعة من الخادم");
+    } finally {
+      setIsReloadingConflict(false);
+    }
+  };
 
   const getGradeColor = (score: number) => {
     const pct = (score / normalizeMaxScore(subjectInfo.maxScore)) * 100;
@@ -248,7 +605,7 @@ export default function GradeAnalysis() {
 
   return (
     <div className="min-h-screen pb-20 lg:pb-0 bg-[#F8FAFC] p-4 md:p-6" dir="rtl">
-      <div className="max-w-6xl mx-auto">
+      <main className="max-w-6xl mx-auto">
         <button type="button" onClick={() => navigate("/")} className="flex items-center gap-2 text-gray-500 hover:text-gray-700 mb-6">
           <ArrowLeft className="w-4 h-4" />
           <span className="text-sm">العودة للرئيسية</span>
@@ -261,22 +618,132 @@ export default function GradeAnalysis() {
             </h1>
             <p className="text-sm text-gray-500">أدخل بيانات المادة والدرجات → تحليل تلقائي مع رسوم بيانية</p>
           </div>
-          {stats && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => setShowReport(!showReport)}
-              className="flex items-center gap-2 text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-lg hover:shadow-xl transition-all"
-              style={{ backgroundColor: C.teal }}
+              type="button"
+              onClick={() => setDiagPanelOpen(v => !v)}
+              className="rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100"
             >
-              {showReport ? <ArrowLeft className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              {showReport ? "العودة للإدخال" : "معاينة التقرير"}
+              {diagPanelOpen ? "إخفاء القياس المقترن ونافس" : "القياس القبلي/البعدي ونافس"}
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => void handleExportXlsx()}
+              disabled={exportXlsxMutation.isPending}
+              className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              تصدير Excel (RTL)
+            </button>
+            {stats && (
+              <button
+                onClick={() => setShowReport(!showReport)}
+                className="flex items-center gap-2 text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-lg hover:shadow-xl transition-all"
+                style={{ backgroundColor: C.teal }}
+              >
+                {showReport ? <ArrowLeft className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showReport ? "العودة للإدخال" : "معاينة التقرير"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
+          تنبيه النطاق (ADJ-02 / ADJ-07): تحليل الدرجات مخصص لكشوف CSV/XLSX المستوردة بمراجعة بشرية، ولا يرتبط مباشرة بنظام نور أو مدرستي.
+        </div>
+
+        {diagPanelOpen && (
+          <div className="mb-6 grid gap-4 rounded-xl border border-teal-200 bg-white p-5 shadow-sm lg:grid-cols-2">
+            <div className="space-y-3">
+              <h2 className="text-sm font-bold text-teal-900">القياس القبلي والبعدي المقترن (DIAG-PAIR)</h2>
+              <p className="text-xs text-slate-600">0/٠ درجة صالحة، بينما يُستبعد الغائب والفراغ من المتوسط.</p>
+              <textarea
+                rows={4}
+                value={diagPairCsv}
+                onChange={e => setDiagPairCsv(e.target.value)}
+                dir="ltr"
+                className="w-full rounded-lg border border-slate-200 p-2 font-mono text-xs"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleAnalyzeDiagPair(false)}
+                  className="rounded-lg border border-teal-700 px-3 py-1.5 text-xs font-bold text-teal-800"
+                >
+                  تحليل المقترنين
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAnalyzeDiagPair(true)}
+                  className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  حفظ القياس المقترن
+                </button>
+              </div>
+              {diagPairSummary && (
+                <p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-800">
+                  المقترنون: {diagPairSummary.pairedCount} · القبلي: {diagPairSummary.preMean} · البعدي: {diagPairSummary.postMean} · الفرق: {diagPairSummary.delta} · المستبعدون: {diagPairSummary.excluded?.length ?? 0}
+                </p>
+              )}
+            </div>
+            <div className="space-y-3">
+              <h2 className="text-sm font-bold text-teal-900">بطاقة نافس (NAFS-PLAN) — فصل الرسمي عن المحاكاة</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={nafsSeries}
+                  onChange={e => setNafsSeries(e.target.value as "official" | "simulation")}
+                  className="rounded-lg border border-slate-200 px-2 py-2 text-xs"
+                >
+                  <option value="official">نتيجة نافس الرسمية</option>
+                  <option value="simulation">اختبار محاكاة تدريبي</option>
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={nafsScorePercent}
+                  onChange={e => setNafsScorePercent(Number(e.target.value))}
+                  className="rounded-lg border border-slate-200 px-2 py-2 text-xs"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRecordNafs()}
+                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
+              >
+                تسجيل نتيجة نافس
+              </button>
+              <p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-700">
+                الرسمي: {nafsPlanQuery.data?.officialPercent !== null && nafsPlanQuery.data?.officialPercent !== undefined ? `${nafsPlanQuery.data.officialPercent}%` : "لم تتوفر بيانات"} · المحاكاة: {nafsPlanQuery.data?.simulationPercent !== null && nafsPlanQuery.data?.simulationPercent !== undefined ? `${nafsPlanQuery.data.simulationPercent}%` : "لم يُسجل"}
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div className="mb-5">
+          <ToolPersistenceBanner
+            lastSavedAt={lastSavedAt}
+            cloudWorkId={cloudWorkId}
+            isSavingCloud={isSavingCloud}
+            onSaveLocal={() => void handleSaveLocal()}
+            onSaveCloud={() => void handleSaveCloudSummary()}
+            onResetDraft={handleResetDraft}
+            cloudLabel="حفظ الإحصاءات المجمّعة في أعمالي"
+            cloudConflict={cloudConflictMessage ? {
+              message: cloudConflictMessage,
+              copiedLocal: copiedLocalConflict,
+              copyError: copyLocalConflictError,
+              isReloading: isReloadingConflict,
+              onCopyLocal: () => void handleCopyLocalConflict(),
+              onReloadServerRevision: () => void handleReloadServerRevision(),
+            } : null}
+          />
         </div>
 
         {!showReport ? (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* بيانات المادة */}
-            <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
+            <div className="min-w-0 bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
               <h2 className="font-bold text-gray-800 mb-4 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                 <div className="w-1.5 h-5 rounded-full" style={{ backgroundColor: C.teal }} />
                 بيانات المادة
@@ -367,7 +834,7 @@ export default function GradeAnalysis() {
             </div>
 
             {/* جدول الطلاب */}
-            <div className="lg:col-span-2 bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
+            <div className="min-w-0 lg:col-span-2 bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="font-bold text-gray-800 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                   <div className="w-1.5 h-5 rounded-full" style={{ backgroundColor: C.teal }} />
@@ -477,7 +944,7 @@ export default function GradeAnalysis() {
                           </td>
                           <td className="p-2">
                             {students.length > 1 && (
-                              <button type="button" onClick={() => removeStudent(student.id)} className="text-red-400 hover:text-red-600">
+                              <button type="button" aria-label="حذف الطالب" onClick={() => removeStudent(student.id)} className="text-red-400 hover:text-red-600">
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             )}
@@ -797,7 +1264,7 @@ export default function GradeAnalysis() {
             </div>
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }

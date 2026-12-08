@@ -1,11 +1,13 @@
 import { useLocation } from "wouter";
 import { useEffect, useRef, useState } from "react";
-import { Home, BriefcaseBusiness, Library, CheckSquare, ClipboardCheck, ShoppingBag, Bell, UserRound, MoreHorizontal, X, Wrench } from "lucide-react";
+import { Home, Compass, BriefcaseBusiness, Library, CheckSquare, ClipboardCheck, ShoppingBag, Bell, UserRound, MoreHorizontal, X, Wrench, Sparkles } from "lucide-react";
 import { PRODUCT_NAV_ITEMS, isProductRouteActive } from "@/config/productNavigation";
 
 const iconMap = {
   home: Home,
+  discovery: Compass,
   work: BriefcaseBusiness,
+  assistant: Sparkles,
   evidence: Library,
   evaluation: ClipboardCheck,
   reviews: CheckSquare,

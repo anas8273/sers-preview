@@ -129,7 +129,9 @@ describe("shared Chromium rendering admission and cancellation", () => {
         page.emit("request", request);
       }
     };
-    await renderer.renderHtmlToPdf("<p>content</p>");
+    await renderer.renderHtmlToPdf("<p>content</p>", {
+      embedOnlyFonts: false,
+    });
     expect(pages[0].setJavaScriptEnabled).toHaveBeenCalledWith(false);
     expect(pages[0].setRequestInterception).toHaveBeenCalledWith(true);
     expect(observed.map(item => item.continue.mock.calls.length)).toEqual([
@@ -138,5 +140,122 @@ describe("shared Chromium rendering admission and cancellation", () => {
     expect(observed.map(item => item.abort.mock.calls.length)).toEqual([
       1, 1, 0, 1, 0,
     ]);
+  });
+
+  it("isolates embedOnlyFonts WorkVersion rendering with 0 Google Fonts links or requests and skips waitForNetworkIdle", async () => {
+    const observed: {
+      url: string;
+      continue: ReturnType<typeof vi.fn>;
+      abort: ReturnType<typeof vi.fn>;
+    }[] = [];
+    onContent = page => {
+      for (const [url, type] of [
+        ["https://fonts.googleapis.com/css2?family=Cairo", "stylesheet"],
+        ["https://fonts.gstatic.com/font.woff2", "font"],
+        ["data:font/ttf;base64,AAAA", "font"],
+      ]) {
+        const request = {
+          url: () => url,
+          resourceType: () => type,
+          continue: vi.fn(async () => {}),
+          abort: vi.fn(async () => {}),
+        };
+        observed.push({ url, ...request });
+        page.emit("request", request);
+      }
+    };
+    const wrapped = renderer.wrapWithFonts("<p>محتوى</p>", {
+      embedOnlyFonts: true,
+    });
+    expect(wrapped).not.toContain("fonts.googleapis.com");
+    expect(wrapped).not.toContain("fonts.gstatic.com");
+    await renderer.renderHtmlToPdf("<p>محتوى</p>", { embedOnlyFonts: true });
+    expect(pages[0].waitForNetworkIdle).not.toHaveBeenCalled();
+    expect(pages[0].setContent.mock.calls[0][0]).not.toContain(
+      "fonts.googleapis.com"
+    );
+    expect(observed.map(item => item.continue.mock.calls.length)).toEqual([
+      0, 0, 1,
+    ]);
+    expect(observed.map(item => item.abort.mock.calls.length)).toEqual([
+      1, 1, 0,
+    ]);
+  });
+
+  it("defaults renderHtmlToPdf to offline-first embedOnlyFonts: true when options are omitted", async () => {
+    const observed: {
+      url: string;
+      continue: ReturnType<typeof vi.fn>;
+      abort: ReturnType<typeof vi.fn>;
+    }[] = [];
+    onContent = page => {
+      for (const [url, type] of [
+        ["https://fonts.googleapis.com/css2?family=Cairo", "stylesheet"],
+        ["https://fonts.gstatic.com/font.woff2", "font"],
+        ["data:font/ttf;base64,AAAA", "font"],
+      ]) {
+        const request = {
+          url: () => url,
+          resourceType: () => type,
+          continue: vi.fn(async () => {}),
+          abort: vi.fn(async () => {}),
+        };
+        observed.push({ url, ...request });
+        page.emit("request", request);
+      }
+    };
+    await renderer.renderHtmlToPdf("<p>محتوى</p>");
+    expect(pages[0].waitForNetworkIdle).not.toHaveBeenCalled();
+    const content = pages[0].setContent.mock.calls[0][0] as string;
+    expect(content).not.toContain("fonts.googleapis.com");
+    expect(content).not.toContain("fonts.gstatic.com");
+    expect(content).toContain("@font-face");
+    expect(content).toContain("font-family: 'Cairo'");
+    expect(content).toContain("font-family: 'Tajawal'");
+    expect(observed.map(item => item.continue.mock.calls.length)).toEqual([
+      0, 0, 1,
+    ]);
+    expect(observed.map(item => item.abort.mock.calls.length)).toEqual([
+      1, 1, 0,
+    ]);
+  });
+
+  it("warms the Chromium renderer non-fatally", async () => {
+    await expect(renderer.warmPdfRenderer()).resolves.toBe(true);
+    expect(browserMock.launch).toHaveBeenCalledTimes(1);
+    browserMock.launch.mockRejectedValueOnce(new Error("no chrome"));
+    await renderer.closeBrowser();
+    await expect(renderer.warmPdfRenderer()).resolves.toBe(false);
+  });
+
+  it("resolves closeBrowser within bounded grace timeout even when browser.close hangs and child never emits exit", async () => {
+    vi.useFakeTimers();
+    const fakeChild = new EventEmitter() as any;
+    fakeChild.pid = 424242;
+    fakeChild.exitCode = null;
+    fakeChild.signalCode = null;
+    fakeChild.kill = vi.fn(() => true);
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      browser.process = vi.fn(() => fakeChild);
+      browser.close = vi.fn(() => new Promise(() => {}));
+      await renderer.warmPdfRenderer();
+      let closed = false;
+      const closing = renderer.closeBrowser().then(() => {
+        closed = true;
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.advanceTimersByTimeAsync(1_500);
+      await closing;
+      expect(closed).toBe(true);
+      if (process.platform === "win32") {
+        expect(killSpy).not.toHaveBeenCalled();
+        expect(fakeChild.kill).toHaveBeenCalledWith("SIGKILL");
+      } else {
+        expect(killSpy).toHaveBeenCalledWith(-424242, "SIGKILL");
+      }
+    } finally {
+      killSpy.mockRestore();
+    }
   });
 });

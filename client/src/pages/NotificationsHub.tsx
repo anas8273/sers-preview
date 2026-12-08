@@ -16,7 +16,7 @@ export default function NotificationsHub() {
   const notifications = trpc.notification.list.useQuery(undefined, { retry: false });
   const markRead = trpc.notification.markRead.useMutation({ onSuccess: () => utils.notification.list.invalidate() });
   return <div className="min-h-screen bg-slate-50 pb-20" dir="rtl"><AppSidebar currentPath={location} /><main className="mx-auto max-w-6xl px-4 py-8 lg:mr-72 sm:px-6">
-    <p className="text-xs font-bold text-teal-700">متابعة الأعمال</p><h1 className="mt-1 text-3xl font-black text-slate-950">الإشعارات</h1><p className="mt-2 text-sm leading-7 text-slate-500">طلبات المراجعة وقراراتها والشواهد الجديدة في مكان واحد.</p>
+    <header className="mr-12 lg:mr-0"><p className="text-xs font-bold text-teal-700">متابعة الأعمال</p><h1 className="mt-1 text-3xl font-black text-slate-950">الإشعارات</h1><p className="mt-2 text-sm leading-7 text-slate-500">طلبات المراجعة وقراراتها والشواهد الجديدة في مكان واحد.</p></header>
     {notifications.isLoading && <Loader2 aria-label="جارٍ التحميل" className="mx-auto my-12 h-6 w-6 animate-spin text-teal-700" />}
     {notifications.error && <p className="mt-6 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">تعذر تحميل الإشعارات. تأكد من تسجيل الدخول وحاول مجددًا.</p>}
     {notifications.data?.length === 0 && <div className="mt-6 rounded-2xl border border-dashed border-slate-200 bg-white p-12 text-center"><Bell className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-3 text-sm text-slate-600">لا توجد إشعارات حتى الآن</p></div>}

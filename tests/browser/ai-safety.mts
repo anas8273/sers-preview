@@ -10,10 +10,9 @@ import { test } from "node:test";
 import { PNG } from "pngjs";
 import puppeteer, { type Page } from "puppeteer";
 import { startAiHarness } from "../fixtures/ai-http-harness";
+import { assertDisposableMySQL } from "../fixtures/assert-disposable-mysql";
 
-assert.equal(process.env.GITHUB_ACTIONS, "true");
-assert.equal(process.env.SERS_INTEGRATION, "1");
-assert.equal(process.env.DATABASE_URL, "mysql://root:root@127.0.0.1:3306/sers_test");
+assertDisposableMySQL();
 
 const classification = (confidence: number) => JSON.stringify({ standardId: "std-1", standardNumber: 1,
   standardName: "اسم يقترحه المزود ولا يحل محل التصنيف المحلي", indicatorIndex: 1, indicatorText: "اقتراح اصطناعي",

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Building2, CalendarDays, Download, Loader2, LogOut, Plus, UserRound } from "lucide-react";
 import { useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
@@ -11,6 +11,7 @@ import {
   removeLegacyPlaintextUserRecord,
   privateLocalStorage,
 } from "@/lib/private-browser-storage";
+import { prepareSchoolLogo } from "@/lib/report-logo";
 import { useUserStore } from "@/stores/userStore";
 import {
   EDUCATOR_ROLE_KEYS,
@@ -21,6 +22,8 @@ import {
   type EducatorGender,
   type EducatorRoleKey,
 } from "@shared/arabic-grammar";
+import { hasForbiddenMinistryClaim, type ReportIdentity } from "@shared/report-appearance";
+import { ROLE_PACK_LIST, type AcceptedRolePackId } from "@shared/role-pack-registry";
 
 type Role = "owner" | "admin" | "reviewer" | "member";
 const roleLabels: Record<Role, string> = { owner: "مالك", admin: "مدير", reviewer: "مراجع", member: "عضو" };
@@ -79,6 +82,473 @@ function SchoolMembers({ organizationId, owner }: { organizationId: number; owne
   </div>;
 }
 
+function SchoolReportIdentityForm({
+  school,
+}: {
+  school: {
+    id: number;
+    name: string;
+    reportIdentity?: ReportIdentity | null;
+    educationOffice?: string | null;
+  };
+}) {
+  const utils = trpc.useUtils();
+  const [schoolName, setSchoolName] = useState(school.reportIdentity?.schoolName ?? school.name);
+  const [schoolPrincipal, setSchoolPrincipal] = useState(school.reportIdentity?.schoolPrincipal ?? "");
+  const [educationOffice, setEducationOffice] = useState(school.educationOffice ?? "");
+  const [ministryLogo, setMinistryLogo] = useState(Boolean(school.reportIdentity?.ministryLogo));
+  const [schoolLogoPng, setSchoolLogoPng] = useState<string | undefined>(school.reportIdentity?.schoolLogoPng);
+  const [logoError, setLogoError] = useState("");
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  useEffect(() => {
+    setSchoolName(school.reportIdentity?.schoolName ?? school.name);
+    setSchoolPrincipal(school.reportIdentity?.schoolPrincipal ?? "");
+    setEducationOffice(school.educationOffice ?? "");
+    setMinistryLogo(Boolean(school.reportIdentity?.ministryLogo));
+    setSchoolLogoPng(school.reportIdentity?.schoolLogoPng);
+  }, [school.id, school.name, school.reportIdentity, school.educationOffice]);
+
+  const forbiddenClaim =
+    hasForbiddenMinistryClaim(schoolName) ||
+    hasForbiddenMinistryClaim(schoolPrincipal) ||
+    hasForbiddenMinistryClaim(educationOffice);
+
+  const saveIdentity = trpc.account.saveReportIdentity.useMutation({
+    onSuccess: async res => {
+      setSavedNotice(true);
+      const currentPrincipal = useUserStore.getState().personalInfo.principalName;
+      if (!currentPrincipal?.trim() && res.schoolPrincipal) {
+        useUserStore.getState().setPersonalInfo({ principalName: res.schoolPrincipal });
+      }
+      await Promise.all([
+        utils.account.overview.invalidate(),
+        utils.domain.organization.listMine.invalidate(),
+      ]);
+    },
+  });
+
+  const handleLogoFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setLogoError("");
+    setSavedNotice(false);
+    try {
+      const encoded = await prepareSchoolLogo(file);
+      setSchoolLogoPng(encoded);
+    } catch {
+      setLogoError("تعذّر قبول الشعار؛ اختر صورة PNG صالحة بحجم لا يتجاوز 2 ميجابايت.");
+    }
+  };
+
+  return (
+    <div className="mt-5 border-t border-slate-100 pt-5">
+      <h3 className="text-sm font-bold text-slate-900">الهوية الرسمية للتقارير والوثائق المدرسية</h3>
+      <p className="mt-1 text-xs leading-6 text-slate-500">
+        تُحفظ هذه البيانات على مستوى المدرسة لتعبئة التقارير والنماذج الجديدة تلقائيًا في الحقول الفارغة دون إعادة إدخال.
+      </p>
+      <form
+        className="mt-3 space-y-3"
+        onSubmit={e => {
+          e.preventDefault();
+          if (forbiddenClaim) return;
+          setSavedNotice(false);
+          saveIdentity.mutate({
+            organizationId: school.id,
+            version: "1",
+            schoolName: schoolName.trim() || undefined,
+            schoolPrincipal: schoolPrincipal.trim() || undefined,
+            educationOffice: educationOffice.trim() || undefined,
+            ministryLogo,
+            ...(schoolLogoPng ? { schoolLogoPng } : {}),
+          });
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="text-xs font-bold text-slate-700">
+            اسم المدرسة في الترويسة
+            <input
+              aria-label={`اسم المدرسة في الترويسة ${school.id}`}
+              value={schoolName}
+              onChange={e => {
+                setSavedNotice(false);
+                setSchoolName(e.target.value);
+              }}
+              placeholder="مثال: مدرسة السهل التجريبية"
+              className={field}
+            />
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            اسم مدير / مديرة المدرسة
+            <input
+              aria-label={`اسم مدير المدرسة ${school.id}`}
+              value={schoolPrincipal}
+              onChange={e => {
+                setSavedNotice(false);
+                setSchoolPrincipal(e.target.value);
+              }}
+              placeholder="مثال: أ. عبدالله الشهري"
+              className={field}
+            />
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            مكتب التعليم / الإدارة التعليمية
+            <input
+              aria-label={`مكتب التعليم ${school.id}`}
+              value={educationOffice}
+              onChange={e => {
+                setSavedNotice(false);
+                setEducationOffice(e.target.value);
+              }}
+              placeholder="مثال: تعليم السهل"
+              className={field}
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
+            <input
+              type="checkbox"
+              checked={ministryLogo}
+              onChange={e => {
+                setSavedNotice(false);
+                setMinistryLogo(e.target.checked);
+              }}
+            />
+            تضمين شعار الوزارة في المخرجات المدرسية
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            شعار المدرسة (PNG)
+            <input
+              type="file"
+              accept="image/png"
+              aria-label={`رفع شعار المدرسة ${school.id}`}
+              onChange={e => void handleLogoFile(e)}
+              className="mt-1 block text-xs"
+            />
+          </label>
+        </div>
+
+        {forbiddenClaim && (
+          <p role="alert" className="text-xs font-semibold text-red-700">
+            لا يجوز إدراج ادعاء «معتمد من الوزارة» أو «معتمد من وزارة التعليم» في هوية المدرسة.
+          </p>
+        )}
+        {logoError && <p role="alert" className="text-xs text-red-700">{logoError}</p>}
+        {saveIdentity.error && <p role="alert" className="text-xs text-red-700">{saveIdentity.error.message}</p>}
+        {savedNotice && !saveIdentity.error && (
+          <p role="status" className="text-xs font-semibold text-teal-800">
+            تم حفظ هوية المدرسة الرسمية ومزامنتها للتعبئة التلقائية.
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={saveIdentity.isPending || forbiddenClaim}
+          className={button}
+        >
+          {saveIdentity.isPending ? "جارٍ الحفظ…" : "حفظ هوية المدرسة"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+const ASSIGNMENT_STATUS_LABELS: Record<string, string> = {
+  active: "نشط",
+  expired: "منتهٍ",
+  revoked: "مسحوب",
+  reassigned: "أُعيد إسناده",
+  draft: "مسودة",
+};
+
+function SchoolAssignments({ organizationId }: { organizationId: number }) {
+  const utils = trpc.useUtils();
+  const assignmentsQuery = trpc.assignment.listByOrg.useQuery({ organizationId }, { retry: false });
+  const membersQuery = trpc.account.members.useQuery({ organizationId }, { retry: false });
+  const activeMembers = (membersQuery.data ?? []).filter(m => m.status === "active");
+
+  const today = new Date().toISOString().slice(0, 10);
+  const in90Days = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
+
+  const [assigneeUserId, setAssigneeUserId] = useState("");
+  const [rolePackId, setRolePackId] = useState<AcceptedRolePackId>(ROLE_PACK_LIST[0]!.id);
+  const [title, setTitle] = useState("");
+  const [decisionNumber, setDecisionNumber] = useState("");
+  const [startsAt, setStartsAt] = useState(today);
+  const [endsAt, setEndsAt] = useState(in90Days);
+  const [stage, setStage] = useState("");
+  const [grade, setGrade] = useState("");
+  const [subject, setSubject] = useState("");
+  const [reassignTargetId, setReassignTargetId] = useState<number | null>(null);
+  const [reassignMemberId, setReassignMemberId] = useState("");
+
+  const refreshAssignments = async () => {
+    await Promise.all([
+      utils.assignment.listByOrg.invalidate(),
+      utils.assignment.listMine.invalidate(),
+      utils.domain.roleDiscovery.invalidate(),
+    ]);
+  };
+
+  const createMutation = trpc.assignment.create.useMutation({
+    onSuccess: async () => {
+      setTitle("");
+      setDecisionNumber("");
+      setStage("");
+      setGrade("");
+      setSubject("");
+      await refreshAssignments();
+    },
+  });
+
+  const reassignMutation = trpc.assignment.reassign.useMutation({
+    onSuccess: async () => {
+      setReassignTargetId(null);
+      setReassignMemberId("");
+      await refreshAssignments();
+    },
+  });
+
+  const revokeMutation = trpc.assignment.revoke.useMutation({
+    onSuccess: refreshAssignments,
+  });
+
+  return (
+    <div className="mt-5 border-t border-slate-100 pt-5">
+      <h3 className="text-sm font-bold text-slate-900">التكليفات المدرسية المستقلة (ORD-ASSIGN)</h3>
+      <p className="mt-1 text-xs leading-6 text-slate-500">
+        أسند الأدوار والتكليفات المؤقتة لأعضاء المدرسة مع رقم قرار وتاريخ بدء وانتهاء. يتوقف التعديل تلقائيًا بعد انتهاء المدة مع حفظ الإسناد التاريخي.
+      </p>
+
+      <form
+        className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5"
+        onSubmit={e => {
+          e.preventDefault();
+          const targetId = Number(assigneeUserId || activeMembers[0]?.userId);
+          if (!Number.isSafeInteger(targetId) || targetId < 1) return;
+          const scopeJson =
+            stage.trim() || grade.trim() || subject.trim()
+              ? {
+                  ...(stage.trim() ? { stage: stage.trim() } : {}),
+                  ...(grade.trim() ? { grade: grade.trim() } : {}),
+                  ...(subject.trim() ? { subject: subject.trim() } : {}),
+                }
+              : undefined;
+          createMutation.mutate({
+            organizationId,
+            assigneeUserId: targetId,
+            rolePackId,
+            title: title.trim() || undefined,
+            decisionNumber: decisionNumber.trim() || undefined,
+            startsAt: new Date(`${startsAt}T00:00:00Z`),
+            endsAt: new Date(`${endsAt}T23:59:59Z`),
+            scopeJson,
+          });
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="text-xs font-bold text-slate-700">
+            العضو المكلف
+            <select
+              aria-label={`العضو المكلف ${organizationId}`}
+              value={assigneeUserId || String(activeMembers[0]?.userId ?? "")}
+              onChange={e => setAssigneeUserId(e.target.value)}
+              className={field}
+            >
+              {activeMembers.map(m => (
+                <option key={m.userId} value={m.userId}>
+                  {m.name || `حساب ${m.userId}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            حزمة الدور / التكليف
+            <select
+              aria-label={`حزمة الدور ${organizationId}`}
+              value={rolePackId}
+              onChange={e => setRolePackId(e.target.value as AcceptedRolePackId)}
+              className={field}
+            >
+              {ROLE_PACK_LIST.map(pack => (
+                <option key={pack.id} value={pack.id}>
+                  {pack.titleAr}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            رقم القرار (اختياري)
+            <input
+              aria-label={`رقم قرار التكليف ${organizationId}`}
+              value={decisionNumber}
+              onChange={e => setDecisionNumber(e.target.value)}
+              placeholder="مثال: DEC-1448-12"
+              className={field}
+            />
+          </label>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="text-xs font-bold text-slate-700">
+            مسمى التكليف (اختياري)
+            <input
+              aria-label={`مسمى التكليف ${organizationId}`}
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              placeholder="مثال: منسق الموهوبين للمرحلة الابتدائية"
+              className={field}
+            />
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            بداية التكليف
+            <input
+              type="date"
+              required
+              aria-label={`بداية التكليف ${organizationId}`}
+              value={startsAt}
+              onChange={e => setStartsAt(e.target.value)}
+              className={field}
+            />
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            نهاية التكليف
+            <input
+              type="date"
+              required
+              min={startsAt}
+              aria-label={`نهاية التكليف ${organizationId}`}
+              value={endsAt}
+              onChange={e => setEndsAt(e.target.value)}
+              className={field}
+            />
+          </label>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="text-xs font-bold text-slate-700">
+            المرحلة (اختياري)
+            <input value={stage} onChange={e => setStage(e.target.value)} className={field} />
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            الصف (اختياري)
+            <input value={grade} onChange={e => setGrade(e.target.value)} className={field} />
+          </label>
+          <label className="text-xs font-bold text-slate-700">
+            المادة (اختياري)
+            <input value={subject} onChange={e => setSubject(e.target.value)} className={field} />
+          </label>
+        </div>
+
+        <button
+          type="submit"
+          disabled={createMutation.isPending || activeMembers.length === 0}
+          className={button}
+        >
+          {createMutation.isPending ? "جارٍ الإصدار…" : "إصدار تكليف مدرسي"}
+        </button>
+      </form>
+
+      {(assignmentsQuery.error || createMutation.error || reassignMutation.error || revokeMutation.error) && (
+        <p role="alert" className="mt-2 text-xs text-red-700">
+          {assignmentsQuery.error?.message ||
+            createMutation.error?.message ||
+            reassignMutation.error?.message ||
+            revokeMutation.error?.message}
+        </p>
+      )}
+
+      <div className="mt-3 space-y-2">
+        {(assignmentsQuery.data ?? []).map(assign => {
+          const effective = assign.effectiveStatus ?? assign.status;
+          return (
+            <div
+              key={assign.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3"
+            >
+              <div>
+                <p className="text-xs font-bold text-slate-900">
+                  {assign.rolePackTitleAr} — {assign.assigneeName || `حساب ${assign.assigneeUserId}`}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {assign.decisionNumber ? `قرار ${assign.decisionNumber} · ` : ""}
+                  {String(assign.startsAt).slice(0, 10)} ← {String(assign.endsAt).slice(0, 10)}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                  {ASSIGNMENT_STATUS_LABELS[effective] ?? effective}
+                </span>
+                {effective === "active" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReassignTargetId(assign.id);
+                        setReassignMemberId(String(activeMembers[0]?.userId ?? ""));
+                      }}
+                      className="rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900 hover:bg-teal-100"
+                    >
+                      إعادة إسناد
+                    </button>
+                    <button
+                      type="button"
+                      disabled={revokeMutation.isPending}
+                      onClick={() => revokeMutation.mutate({ assignmentId: assign.id })}
+                      className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                    >
+                      سحب التكليف
+                    </button>
+                  </>
+                )}
+              </div>
+              {reassignTargetId === assign.id && (
+                <div className="mt-2 flex w-full flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
+                  <select
+                    aria-label={`المكلف البديل ${assign.id}`}
+                    value={reassignMemberId}
+                    onChange={e => setReassignMemberId(e.target.value)}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                  >
+                    {activeMembers.map(m => (
+                      <option key={m.userId} value={m.userId}>
+                        {m.name || `حساب ${m.userId}`}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={reassignMutation.isPending || !reassignMemberId}
+                    onClick={() =>
+                      reassignMutation.mutate({
+                        assignmentId: assign.id,
+                        newAssigneeUserId: Number(reassignMemberId),
+                      })
+                    }
+                    className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    تأكيد إعادة الإسناد
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReassignTargetId(null)}
+                    className="text-xs text-slate-600"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function AccountHub() {
   const [location] = useLocation();
   const { user, logout, loading: authLoading } = useAuth();
@@ -88,6 +558,7 @@ export default function AccountHub() {
   const utils = trpc.useUtils();
   const overview = trpc.account.overview.useQuery(undefined, { retry: false, enabled: Boolean(user) });
   const years = trpc.account.academicYears.useQuery(undefined, { retry: false, enabled: Boolean(user) });
+  const myAssignments = trpc.assignment.listMine.useQuery(undefined, { retry: false, enabled: Boolean(user) });
   const [schoolName, setSchoolName] = useState("");
   const [scope, setScope] = useState("personal");
   const [yearLabel, setYearLabel] = useState("");
@@ -149,11 +620,11 @@ export default function AccountHub() {
       setLegacyImportError(sourceRemoved ? "" : (error instanceof Error ? error.message : "تعذر حفظ النسخة القديمة بأمان"));
     }
   };
-  if (!user) return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24"><AppSidebar currentPath={location} /><main className="px-4 py-8 lg:mr-72"><h1 className="text-3xl font-black text-slate-950">الحساب والمدرسة</h1>{authLoading ? <Loader2 aria-label="جارٍ التحميل" className="mt-6 animate-spin" /> : <a href={getLoginUrl()} className="mt-6 inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}</main></div>;
+  if (!user) return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24"><AppSidebar currentPath={location} /><main className="px-4 py-8 lg:mr-72"><h1 className="mr-12 text-3xl font-black text-slate-950 lg:mr-0">الحساب والمدرسة</h1>{authLoading ? <Loader2 aria-label="جارٍ التحميل" className="mt-6 animate-spin" /> : <a href={getLoginUrl()} className="mt-6 inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}</main></div>;
   return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24 lg:pb-8">
     <AppSidebar currentPath={location} />
     <main className="lg:mr-72"><div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
-      <header><p className="text-xs font-bold text-teal-700">الهوية والملكية</p><h1 className="mt-2 text-3xl font-black text-slate-950">الحساب والمدرسة</h1><p className="mt-3 text-sm leading-7 text-slate-500">عضويات واضحة وسنوات دراسية مستقلة تحفظ أعمال كل عام في سياقها.</p></header>
+      <header className="mr-12 lg:mr-0"><p className="text-xs font-bold text-teal-700">الهوية والملكية</p><h1 className="mt-2 text-3xl font-black text-slate-950">الحساب والمدرسة</h1><p className="mt-3 text-sm leading-7 text-slate-500">عضويات واضحة وسنوات دراسية مستقلة تحفظ أعمال كل عام في سياقها.</p></header>
       {user ? <div><button type="button" disabled={authLoading} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50" onClick={() => { setLogoutError(""); void logout().catch(() => setLogoutError("تعذر إنهاء الجلسة الآن. أعد المحاولة حتى يكتمل تسجيل الخروج.")); }}><LogOut className="h-4 w-4" />تسجيل الخروج</button>{logoutError && <p role="alert" className="mt-2 text-sm text-red-700">{logoutError}</p>}</div> : !authLoading && <a href={getLoginUrl()} className="inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}
       {legacyImportStatus !== "none" && legacyImportStatus !== "imported" && <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5" aria-live="polite"><h2 className="font-bold text-amber-950">نسخة محلية قديمة متاحة</h2><p className="mt-2 text-sm leading-7 text-amber-900">لا ننسب هذه النسخة تلقائيًا لأي حساب ولا نعرض محتواها قبل موافقتك. إذا كانت تخص هذا الحساب، يمكنك نسخها إلى الخزنة المشفرة المرتبطة بجلسة الدخول. تبقى النسخة الأصلية حتى ينجح الحفظ.</p>{legacyImportStatus === "available" && <button type="button" className={`${button} mt-3 bg-amber-800`} onClick={() => void importLegacyProfile()}>مراجعة واستيراد النسخة بموافقتي</button>}{legacyImportStatus === "importing" && <p role="status" className="mt-3 text-sm">جارٍ حفظ نسخة مشفرة durable…</p>}{legacyImportStatus === "preserved" && <p role="status" className="mt-3 text-sm">حُفظت النسخة المشفرة، وتعذر حذف الأصل؛ بقي الأصل دون حذف صامت.</p>}{legacyImportStatus === "error" && <p role="alert" className="mt-3 text-sm text-red-800">{legacyImportError || "تعذر الاستيراد؛ بقيت النسخة القديمة دون تغيير."}</p>}</section>}
       {overview.isLoading && <Loader2 aria-label="جارٍ التحميل" className="animate-spin" />}
@@ -285,7 +756,29 @@ export default function AccountHub() {
       </section>
       {overview.data?.schools.filter(s => s.status === "invited").map(school => <section key={school.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-5"><div><h2 className="font-bold">دعوة إلى {school.name}</h2><p className="mt-2 text-sm">الدور المقترح: {roleLabels[school.role]}</p></div><button className={button} disabled={accept.isPending} onClick={() => accept.mutate({ organizationId: school.id })}>قبول الدعوة</button></section>)}
       {accept.error && <p role="alert" className="text-sm text-red-700">{accept.error.message}</p>}
-      {overview.data?.schools.filter(s => s.status === "active").map(school => <section key={school.id} className="rounded-2xl border border-slate-200 bg-white p-5"><div className="flex items-center gap-3"><Building2 className="h-7 w-7 text-teal-700" /><div><h2 className="font-bold">{school.name}</h2><p className="mt-1 text-xs text-slate-500">دورك: {roleLabels[school.role]}</p></div></div>{["owner", "admin"].includes(school.role) && <SchoolMembers organizationId={school.id} owner={school.role === "owner"} />}</section>)}
+      {overview.data?.schools.filter(s => s.status === "active").map(school => <section key={school.id} className="rounded-2xl border border-slate-200 bg-white p-5"><div className="flex items-center gap-3"><Building2 className="h-7 w-7 text-teal-700" /><div><h2 className="font-bold">{school.name}</h2><p className="mt-1 text-xs text-slate-500">دورك: {roleLabels[school.role]}</p></div></div>{["owner", "admin"].includes(school.role) && <><SchoolReportIdentityForm school={school} /><SchoolMembers organizationId={school.id} owner={school.role === "owner"} /><SchoolAssignments organizationId={school.id} /></>}</section>)}
+      {overview.data && (myAssignments.data?.length ?? 0) > 0 && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="font-bold text-slate-900">تكليفاتي المدرسية</h2>
+          <p className="mt-1 text-xs text-slate-500">الأدوار والتكليفات المؤقتة المسندة لحسابك في المدارس النشطة.</p>
+          <div className="mt-3 space-y-2">
+            {myAssignments.data?.map(item => (
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs">
+                <div>
+                  <p className="font-bold text-slate-900">{item.rolePackTitleAr} {item.organizationName ? `· ${item.organizationName}` : ""}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {item.decisionNumber ? `قرار ${item.decisionNumber} · ` : ""}
+                    {String(item.startsAt).slice(0, 10)} ← {String(item.endsAt).slice(0, 10)}
+                  </p>
+                </div>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold text-teal-800 border border-teal-200">
+                  {ASSIGNMENT_STATUS_LABELS[item.effectiveStatus ?? item.status] ?? item.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {overview.data && <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="font-bold">إنشاء مساحة مدرسة</h2><p className="mt-2 text-xs leading-6 text-slate-500">ستصبح مالك المساحة، ويمكنك دعوة الحسابات وتوزيع الأدوار بعد إنشائها.</p><form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); createSchool.mutate({ name: schoolName }); }}><label className="flex-1 text-xs font-bold">اسم المدرسة<input aria-label="اسم المدرسة الجديدة" className={field} required minLength={2} maxLength={255} value={schoolName} onChange={e => setSchoolName(e.target.value)} /></label><button className={button} disabled={createSchool.isPending}>إنشاء المدرسة</button></form>{createSchool.error && <p role="alert" className="mt-3 text-sm text-red-700">{createSchool.error.message}</p>}</section>}
       {overview.data && <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="flex items-center gap-2 font-bold"><CalendarDays className="h-5 w-5 text-teal-700" /> السنوات والفصول الدراسية</h2><p className="mt-2 text-xs leading-6 text-slate-500">أدخل تواريخ الميلادي وفق تقويمك الدراسي. تحفظ تسمية السنة والفصل مع العمل والنسخة التاريخية.</p>
         <div className="mt-4 space-y-2">{years.data?.map(year => <div className="rounded-xl bg-slate-50 p-3" key={year.id}><p className="text-sm font-bold">{year.label} <span className="font-normal text-slate-500">· {year.ownerUserId ? "شخصي" : overview.data?.schools.find(s => s.id === year.organizationId)?.name}</span></p><p className="mt-1 text-xs text-slate-500">{year.terms.map(term => term.label).join(" · ")}</p></div>)}</div>

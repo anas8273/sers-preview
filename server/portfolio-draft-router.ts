@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { PortfolioValidationError } from "../shared/portfolio-projection";
+import { AssignmentAccessError, AssignmentValidationError } from "./assignment-db";
 import { protectedProcedure, router } from "./_core/trpc";
 import {
   createPortfolioDraftVersionForUser,
@@ -49,9 +50,9 @@ export const portfolioDraftRouter = router({
       try {
         return await savePortfolioDraftForUser(ctx.user.id, input);
       } catch (error) {
-        if (error instanceof PortfolioAccessError) throw forbidden(error.message);
+        if (error instanceof PortfolioAccessError || error instanceof AssignmentAccessError) throw forbidden(error.message);
         if (error instanceof PortfolioConflictError) throw conflict(error.message);
-        if (error instanceof PortfolioValidationError) throw badRequest(error.message);
+        if (error instanceof PortfolioValidationError || error instanceof AssignmentValidationError) throw badRequest(error.message);
         throw error;
       }
     }),
@@ -66,9 +67,9 @@ export const portfolioDraftRouter = router({
       try {
         return await createPortfolioDraftVersionForUser(ctx.user.id, input);
       } catch (error) {
-        if (error instanceof PortfolioAccessError) throw forbidden(error.message);
+        if (error instanceof PortfolioAccessError || error instanceof AssignmentAccessError) throw forbidden(error.message);
         if (error instanceof PortfolioConflictError) throw conflict(error.message);
-        if (error instanceof PortfolioValidationError) throw badRequest(error.message);
+        if (error instanceof PortfolioValidationError || error instanceof AssignmentValidationError) throw badRequest(error.message);
         throw error;
       }
     }),

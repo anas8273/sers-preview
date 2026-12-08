@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
   ClipboardCheck,
+  Cloud,
+  CloudOff,
   Download,
   ExternalLink,
   FilePlus2,
@@ -14,6 +16,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -22,6 +25,9 @@ import {
 } from "lucide-react";
 import { useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
+import { ConflictRecoveryAlert } from "@/components/ConflictRecoveryAlert";
+import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
+import { privateLocalStorage as localStorage } from "@/lib/private-browser-storage";
 import { trpc } from "@/lib/trpc";
 import {
   computeSelfEvaluationSummary,
@@ -44,12 +50,14 @@ import {
 const actionStatusLabels: Record<ImprovementActionStatus, string> = {
   planned: "مخطط",
   in_progress: "قيد التنفيذ",
-  completed: "مكتمل",
+  executed_pending_measure: "منفّذ بانتظار القياس البعدي",
+  closed: "مغلق ومعتمد",
+  extended: "ممدد",
 };
 
 const schoolCategoryLabels: Record<SelfEvaluationSchoolCategory, string> = {
-  government: "مدرسة حكومية (48 مؤشرًا معتمدًا)",
-  private_international: "مدرسة أهلية / عالمية (51 مؤشرًا معتمدًا)",
+  government: "مدرسة حكومية",
+  private_international: "مدرسة أهلية / عالمية",
 };
 
 const levelBadgeClasses: Record<SelfEvaluationLevel, string> = {
@@ -60,6 +68,73 @@ const levelBadgeClasses: Record<SelfEvaluationLevel, string> = {
 };
 
 type IndicatorFilterMode = "all" | "unrated" | "gaps";
+type SaveState = "idle" | "dirty" | "saving" | "saved" | "offline" | "conflict" | "error";
+
+type SelfEvaluationLocalBackup = {
+  baseRevision: number;
+  updatedAt: string;
+  schoolCategory: SelfEvaluationSchoolCategory;
+  executiveSummary: string;
+  committeeMembers: SelfEvaluationCommitteeMember[];
+  assessments: Record<string, IndicatorAssessment>;
+  improvementActions: ImprovementAction[];
+};
+
+const saveStateText: Record<SaveState, string> = {
+  idle: "جاهز",
+  dirty: "تغييرات غير محفوظة (محفوظة محليًا)",
+  saving: "جارٍ الحفظ...",
+  saved: "محفوظ في الخادم",
+  offline: "غير متصل بالخادم",
+  conflict: "يوجد تعارض مع نسخة أحدث",
+  error: "تعذر الحفظ",
+};
+
+function cycleBackupKey(cycleId: number) {
+  return `sers:self-evaluation:${cycleId}`;
+}
+
+function parseCycleBackup(cycleId: number): SelfEvaluationLocalBackup | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(cycleBackupKey(cycleId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SelfEvaluationLocalBackup>;
+    if (!Number.isInteger(parsed.baseRevision) || typeof parsed.updatedAt !== "string") return null;
+    if (!parsed.assessments || typeof parsed.assessments !== "object") return null;
+    if (!Array.isArray(parsed.improvementActions)) return null;
+    return {
+      baseRevision: Number(parsed.baseRevision),
+      updatedAt: parsed.updatedAt,
+      schoolCategory: parsed.schoolCategory === "private_international" ? "private_international" : "government",
+      executiveSummary: typeof parsed.executiveSummary === "string" ? parsed.executiveSummary : "",
+      committeeMembers: Array.isArray(parsed.committeeMembers) ? parsed.committeeMembers : [],
+      assessments: parsed.assessments,
+      improvementActions: parsed.improvementActions,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function sameSelfEvaluationContent(
+  serverDraft: {
+    schoolCategory?: SelfEvaluationSchoolCategory;
+    executiveSummary: string;
+    committeeMembers?: SelfEvaluationCommitteeMember[];
+    assessments: Record<string, IndicatorAssessment>;
+    improvementActions: ImprovementAction[];
+  },
+  backup: SelfEvaluationLocalBackup,
+): boolean {
+  return (
+    (serverDraft.schoolCategory ?? "government") === backup.schoolCategory &&
+    serverDraft.executiveSummary === backup.executiveSummary &&
+    JSON.stringify(serverDraft.committeeMembers ?? []) === JSON.stringify(backup.committeeMembers) &&
+    JSON.stringify(serverDraft.assessments) === JSON.stringify(backup.assessments) &&
+    JSON.stringify(serverDraft.improvementActions) === JSON.stringify(backup.improvementActions)
+  );
+}
 
 function readInitialCycleIdFromUrl(): number | undefined {
   if (typeof window === "undefined") return undefined;
@@ -98,6 +173,26 @@ export default function SelfEvaluationPage() {
   const [actions, setActions] = useState<ImprovementAction[]>([]);
   const [dirty, setDirty] = useState(false);
   const [saveNotice, setSaveNotice] = useState("");
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [conflictState, setConflictState] = useState(false);
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState(false);
+  const [copiedLocalEdits, setCopiedLocalEdits] = useState(false);
+  const [copyLocalError, setCopyLocalError] = useState(false);
+  const [isReloadingConflict, setIsReloadingConflict] = useState(false);
+  const pendingSyncOnReconnectRef = useRef(false);
+  const backupBaseRevisionRef = useRef(1);
+  const hydratedCycleRef = useRef<number | null>(null);
+  const [frozenArtifact, setFrozenArtifact] = useState<{
+    type: "pdf" | "docx";
+    versionNumber: number;
+    filename: string;
+    downloadUrl: string;
+  } | null>(null);
+  const [exportError, setExportError] = useState("");
 
   const utils = trpc.useUtils();
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
@@ -126,23 +221,69 @@ export default function SelfEvaluationPage() {
     }
   }, [cyclesQuery.data, selectedCycleId]);
 
+  const currentBackupPayload = useMemo<SelfEvaluationLocalBackup>(
+    () => ({
+      baseRevision: backupBaseRevisionRef.current,
+      updatedAt: new Date().toISOString(),
+      schoolCategory,
+      executiveSummary,
+      committeeMembers,
+      assessments,
+      improvementActions: actions,
+    }),
+    [schoolCategory, executiveSummary, committeeMembers, assessments, actions],
+  );
+
   useEffect(() => {
     if (!dirty) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (selectedCycleId && localStorage.activeScope) {
+        void localStorage.setItemDurably(
+          cycleBackupKey(selectedCycleId),
+          JSON.stringify({
+            baseRevision: backupBaseRevisionRef.current,
+            updatedAt: new Date().toISOString(),
+            schoolCategory,
+            executiveSummary,
+            committeeMembers,
+            assessments,
+            improvementActions: actions,
+          }),
+        );
+      }
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [dirty]);
+  }, [dirty, selectedCycleId, schoolCategory, executiveSummary, committeeMembers, assessments, actions]);
+
+  useEffect(() => {
+    if (!selectedCycleId || hydratedCycleRef.current !== selectedCycleId) return;
+    if (!dirty) return;
+    if (!conflictState) {
+      setSaveState(isOnline ? "dirty" : "offline");
+    }
+    if (!localStorage.activeScope) return;
+    try {
+      localStorage.setItem(cycleBackupKey(selectedCycleId), JSON.stringify(currentBackupPayload));
+      setBackupError(false);
+    } catch {
+      setBackupError(true);
+    }
+  }, [selectedCycleId, dirty, conflictState, isOnline, currentBackupPayload]);
 
   const cycleQuery = trpc.domain.selfEvaluation.getCycle.useQuery(
     { workItemId: selectedCycleId ?? 0 },
     { enabled: Boolean(selectedCycleId), retry: false },
   );
   const canEdit = cycleQuery.data?.canEdit ?? false;
-  const canManageCommittee = cycleQuery.data?.canManageCommittee ?? false;
+  const canManageCommittee = canEdit && (cycleQuery.data?.canManageCommittee ?? false);
+  const editableDomain = cycleQuery.data?.editableDomain ?? null;
+  const canEditAllDomains = canEdit && editableDomain === "all";
+  const canEditActiveDomain = canEdit && (canEditAllDomains || editableDomain === activeDomain);
   const schoolMembers = cycleQuery.data?.schoolMembers ?? [];
+  const schoolAssignments = cycleQuery.data?.schoolAssignments ?? [];
 
   useEffect(() => {
     setSaveNotice("");
@@ -150,13 +291,46 @@ export default function SelfEvaluationPage() {
 
   useEffect(() => {
     if (!cycleQuery.data) return;
-    setRevision(cycleQuery.data.draft.revision);
-    setSchoolCategory(cycleQuery.data.draft.schoolCategory ?? "government");
-    setExecutiveSummary(cycleQuery.data.draft.executiveSummary);
-    setCommitteeMembers(cycleQuery.data.draft.committeeMembers ?? []);
-    setAssessments(cycleQuery.data.draft.assessments);
-    setActions(cycleQuery.data.draft.improvementActions);
-    setDirty(false);
+    const cycleData = cycleQuery.data;
+    const backup = parseCycleBackup(cycleData.work.id);
+    if (backup && !sameSelfEvaluationContent(cycleData.draft, backup)) {
+      setSchoolCategory(backup.schoolCategory);
+      setExecutiveSummary(backup.executiveSummary);
+      setCommitteeMembers(backup.committeeMembers);
+      setAssessments(backup.assessments);
+      setActions(backup.improvementActions);
+      backupBaseRevisionRef.current = backup.baseRevision;
+      setRevision(backup.baseRevision);
+      setDirty(true);
+      const isConflict = backup.baseRevision !== cycleData.draft.revision;
+      setConflictState(isConflict);
+      setConflictMessage(
+        isConflict
+          ? "تختلف مراجعة الخادم عن تعديلاتك المحفوظة محليًا (409). انسخ تعديلاتك المحلية أو اعتمد نسخة الخادم."
+          : null,
+      );
+      setSaveState(isConflict ? "conflict" : navigator.onLine ? "dirty" : "offline");
+    } else {
+      try {
+        if (localStorage.activeScope) {
+          localStorage.removeItem(cycleBackupKey(cycleData.work.id));
+        }
+      } catch {
+        // ignore
+      }
+      backupBaseRevisionRef.current = cycleData.draft.revision;
+      setRevision(cycleData.draft.revision);
+      setSchoolCategory(cycleData.draft.schoolCategory ?? "government");
+      setExecutiveSummary(cycleData.draft.executiveSummary);
+      setCommitteeMembers(cycleData.draft.committeeMembers ?? []);
+      setAssessments(cycleData.draft.assessments);
+      setActions(cycleData.draft.improvementActions);
+      setDirty(false);
+      setConflictState(false);
+      setConflictMessage(null);
+      setSaveState(navigator.onLine ? "saved" : "offline");
+    }
+    hydratedCycleRef.current = cycleData.work.id;
   }, [cycleQuery.data?.work.id, cycleQuery.data?.draft.revision]);
 
   const createCycleMutation = trpc.domain.selfEvaluation.createCycle.useMutation({
@@ -171,12 +345,26 @@ export default function SelfEvaluationPage() {
 
   const saveCycleMutation = trpc.domain.selfEvaluation.saveCycle.useMutation({
     onSuccess: async result => {
+      if (selectedCycleId) {
+        try {
+          if (localStorage.activeScope) {
+            localStorage.removeItem(cycleBackupKey(selectedCycleId));
+          }
+        } catch {
+          // ignore
+        }
+      }
+      pendingSyncOnReconnectRef.current = false;
+      backupBaseRevisionRef.current = result.draft.revision;
       setRevision(result.draft.revision);
       setSchoolCategory(result.draft.schoolCategory);
       setCommitteeMembers(result.draft.committeeMembers ?? []);
       setAssessments(result.draft.assessments);
       setActions(result.draft.improvementActions);
       setDirty(false);
+      setConflictState(false);
+      setConflictMessage(null);
+      setSaveState("saved");
       setSaveNotice("تم حفظ تقييم المؤشرات وخطة التحسين بنجاح.");
       await Promise.all([
         utils.domain.selfEvaluation.listCycles.invalidate(),
@@ -185,12 +373,24 @@ export default function SelfEvaluationPage() {
           : Promise.resolve(),
       ]);
     },
+    onError: error => {
+      if (isTrpcConflictError(error)) {
+        setConflictState(true);
+        setConflictMessage(extractConflictMessage(error));
+        setSaveState("conflict");
+      } else {
+        setSaveState(navigator.onLine ? "error" : "offline");
+      }
+    },
   });
 
   const createActionReportMutation = trpc.domain.selfEvaluation.createActionReport.useMutation({
     onSuccess: async result => {
+      backupBaseRevisionRef.current = result.draft.revision;
       setRevision(result.draft.revision);
       setActions(result.draft.improvementActions);
+      setConflictState(false);
+      setConflictMessage(null);
       await Promise.all([
         utils.domain.selfEvaluation.listCycles.invalidate(),
         utils.domain.work.list.invalidate(),
@@ -200,7 +400,82 @@ export default function SelfEvaluationPage() {
       ]);
       navigate(`/work/${result.reportWorkItemId}/report`);
     },
+    onError: error => {
+      if (isTrpcConflictError(error)) {
+        setConflictState(true);
+        setConflictMessage(extractConflictMessage(error));
+        setSaveState("conflict");
+      }
+    },
   });
+
+  const approveActionClosureMutation = trpc.domain.selfEvaluation.approveActionClosure.useMutation({
+    onSuccess: async result => {
+      backupBaseRevisionRef.current = result.draft.revision;
+      setRevision(result.draft.revision);
+      setActions(result.draft.improvementActions);
+      setDirty(false);
+      setConflictState(false);
+      setConflictMessage(null);
+      setSaveState("saved");
+      setSaveNotice("تم اعتماد إغلاق إجراء التحسين وتوثيق القياس البعدي بنجاح.");
+      await Promise.all([
+        utils.domain.selfEvaluation.listCycles.invalidate(),
+        selectedCycleId
+          ? utils.domain.selfEvaluation.getCycle.invalidate({ workItemId: selectedCycleId })
+          : Promise.resolve(),
+      ]);
+    },
+    onError: error => {
+      if (isTrpcConflictError(error)) {
+        setConflictState(true);
+        setConflictMessage(extractConflictMessage(error));
+        setSaveState("conflict");
+      }
+    },
+  });
+
+  const freezeVersionMutation = trpc.domain.selfEvaluation.freezeVersion.useMutation();
+  const generatePdfMutation = trpc.domain.output.generatePrivatePdf.useMutation();
+  const generateDocxMutation = trpc.workVersionDocx.generatePrivateDocx.useMutation();
+
+  const handleFreezeAndExport = async (format: "pdf" | "docx") => {
+    if (!selectedCycleId || dirty || conflictState) return;
+    setExportError("");
+    setFrozenArtifact(null);
+    try {
+      const frozen = await freezeVersionMutation.mutateAsync({
+        workItemId: selectedCycleId,
+        expectedRevision: revision,
+        reason: "تجميد نسخة دورة التقويم الذاتي للتصدير الرسمي",
+      });
+      if (typeof frozen.cycleRevision === "number") {
+        setRevision(frozen.cycleRevision);
+        backupBaseRevisionRef.current = frozen.cycleRevision;
+      }
+      const generated =
+        format === "pdf"
+          ? await generatePdfMutation.mutateAsync({ workVersionId: frozen.id })
+          : await generateDocxMutation.mutateAsync({ workVersionId: frozen.id });
+      setFrozenArtifact({
+        type: format,
+        versionNumber: generated.versionNumber,
+        filename: generated.filename,
+        downloadUrl: generated.downloadUrl,
+      });
+      await Promise.all([
+        utils.domain.selfEvaluation.listCycles.invalidate(),
+        utils.domain.selfEvaluation.getCycle.invalidate({ workItemId: selectedCycleId }),
+      ]);
+    } catch (error) {
+      if (isTrpcConflictError(error)) {
+        setConflictState(true);
+        setConflictMessage(extractConflictMessage(error));
+        setSaveState("conflict");
+      }
+      setExportError(error instanceof Error ? error.message : "تعذر تجميد النسخة أو تصدير الملف.");
+    }
+  };
 
   const scopeYears = useMemo(
     () =>
@@ -317,9 +592,18 @@ export default function SelfEvaluationPage() {
         goal: indicator ? `رفع مستوى تحقق مؤشر (${indicator.code}: ${indicator.title})` : "هدف تحسين",
         action: "",
         ownerName: "",
+        ownerUserId: null,
+        assignmentId: null,
         dueDate: "",
         status: "planned",
         linkedWorkItemId: null,
+        unit: "",
+        baseline: null,
+        target: null,
+        postMeasure: null,
+        executionProofAssetId: null,
+        postMeasureEvidenceAssetId: null,
+        closureApproval: null,
       },
     ]);
   };
@@ -370,8 +654,22 @@ export default function SelfEvaluationPage() {
   };
 
   const handleSave = () => {
-    if (!selectedCycleId) return;
+    if (!selectedCycleId || conflictState) return;
     setSaveNotice("");
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      if (localStorage.activeScope) {
+        void localStorage.setItemDurably(
+          cycleBackupKey(selectedCycleId),
+          JSON.stringify(currentBackupPayload),
+        );
+      }
+      pendingSyncOnReconnectRef.current = true;
+      setIsOnline(false);
+      setSaveState("offline");
+      setSaveNotice("أنت غير متصل بالخادم — حُفظت تعديلاتك محليًا بأمان وستتم مزامنتها عند عودة الاتصال.");
+      return;
+    }
+    setSaveState("saving");
     saveCycleMutation.mutate({
       workItemId: selectedCycleId,
       expectedRevision: revision,
@@ -381,6 +679,105 @@ export default function SelfEvaluationPage() {
       assessments,
       improvementActions: actions,
     });
+  };
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      if (pendingSyncOnReconnectRef.current && dirty && !conflictState && selectedCycleId) {
+        pendingSyncOnReconnectRef.current = false;
+        setSaveState("saving");
+        saveCycleMutation.mutate({
+          workItemId: selectedCycleId,
+          expectedRevision: revision,
+          schoolCategory: canManageCommittee ? schoolCategory : undefined,
+          executiveSummary,
+          committeeMembers: canManageCommittee ? committeeMembers : undefined,
+          assessments,
+          improvementActions: actions,
+        });
+        return;
+      }
+      setSaveState(conflictState ? "conflict" : dirty ? "dirty" : "saved");
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      if (!conflictState) {
+        setSaveState("offline");
+      }
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [
+    dirty,
+    conflictState,
+    selectedCycleId,
+    revision,
+    canManageCommittee,
+    schoolCategory,
+    executiveSummary,
+    committeeMembers,
+    assessments,
+    actions,
+  ]);
+
+  const copyLocalEdits = async () => {
+    setCopyLocalError(false);
+    const ratedLines = Object.values(assessments)
+      .filter(item => item.level !== null || item.rationale.trim().length > 0)
+      .map(item => `- ${item.indicatorKey} (المستوى: ${item.level ?? "غير مقيم"}): ${item.rationale}`);
+    const actionLines = actions.map(
+      item => `- [${item.indicatorKey}] ${item.goal}: ${item.action}`,
+    );
+    const textPayload = [
+      executiveSummary ? `الملخص التنفيذي:\n${executiveSummary}` : "",
+      ratedLines.length ? `تقييم المؤشرات:\n${ratedLines.join("\n")}` : "",
+      actionLines.length ? `خطة التحسين:\n${actionLines.join("\n")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    try {
+      await navigator.clipboard.writeText(
+        textPayload || JSON.stringify(currentBackupPayload, null, 2),
+      );
+      setCopiedLocalEdits(true);
+      window.setTimeout(() => setCopiedLocalEdits(false), 2500);
+    } catch {
+      setCopyLocalError(true);
+    }
+  };
+
+  const reloadFromServer = async () => {
+    if (!selectedCycleId) return;
+    setIsReloadingConflict(true);
+    try {
+      if (localStorage.activeScope) {
+        localStorage.removeItem(cycleBackupKey(selectedCycleId));
+      }
+      setConflictState(false);
+      setConflictMessage(null);
+      pendingSyncOnReconnectRef.current = false;
+      await utils.domain.selfEvaluation.getCycle.invalidate({ workItemId: selectedCycleId });
+      const fresh = await cycleQuery.refetch();
+      if (fresh.isSuccess && fresh.data) {
+        backupBaseRevisionRef.current = fresh.data.draft.revision;
+        setRevision(fresh.data.draft.revision);
+        setSchoolCategory(fresh.data.draft.schoolCategory ?? "government");
+        setExecutiveSummary(fresh.data.draft.executiveSummary);
+        setCommitteeMembers(fresh.data.draft.committeeMembers ?? []);
+        setAssessments(fresh.data.draft.assessments);
+        setActions(fresh.data.draft.improvementActions);
+        setDirty(false);
+        setSaveState(navigator.onLine ? "saved" : "offline");
+        setSaveNotice("تم اعتماد نسخة الخادم الأحدث.");
+      }
+    } finally {
+      setIsReloadingConflict(false);
+    }
   };
 
   const handleExportCycleJson = () => {
@@ -419,10 +816,10 @@ export default function SelfEvaluationPage() {
       <AppSidebar currentPath={location} />
       <main className="lg:mr-72">
         <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
-          <header className="flex flex-wrap items-start justify-between gap-4">
-            <div className="mr-12 min-w-0 flex-1 lg:mr-0">
+          <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="mr-12 min-w-0 sm:flex-1 lg:mr-0">
               <p className="text-xs font-bold text-teal-700">
-                التقويم الذاتي والاعتماد المدرسي (وفق إطار هيئة تقويم التعليم والتدريب — تميز)
+                مساحة المدرسة
               </p>
               <h1
                 className="mt-1 text-2xl font-black text-slate-950 sm:text-3xl"
@@ -431,13 +828,13 @@ export default function SelfEvaluationPage() {
                 التقويم الذاتي وخطة التحسين المدرسي
               </h1>
               <p className="mt-2 max-w-3xl text-sm leading-7 text-slate-600">
-                قيّم ممارسات مدرستك وفق المجالات الأربعة الرسمية وأوزانها النسبية المعتمدة والمعايير العشرة والمؤشرات الإجرائية، واربط التقديرات بشواهد فعلية وخطة تحسين وتقارير تنفيذ مترابطة.
+                دوّن مبرر كل تقدير، واربطه بشواهده، ثم عيّن إجراءً لمتابعة الفجوة.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setShowCreateForm(value => !value)}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-800 print:hidden"
+              className="inline-flex min-h-11 shrink-0 self-start items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-800 print:hidden"
             >
               <Plus className="h-4 w-4" />
               دورة تقويم جديدة
@@ -451,7 +848,7 @@ export default function SelfEvaluationPage() {
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
             <p className="min-w-0 [overflow-wrap:anywhere]">
               <strong>
-                {SELF_EVALUATION_FRAMEWORK_META.titleAr} (الإصدار {SELF_EVALUATION_FRAMEWORK_META.version}):
+                {SELF_EVALUATION_FRAMEWORK_META.titleAr} (الإصدار {SELF_EVALUATION_FRAMEWORK_META.version})
               </strong>{" "}
               {SELF_EVALUATION_FRAMEWORK_META.sourceNoteAr}
             </p>
@@ -462,7 +859,7 @@ export default function SelfEvaluationPage() {
               role="status"
               className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-6 text-slate-700"
             >
-              عرض فقط: تعديل دورة التقويم الذاتي للمدرسة متاح لمالك المدرسة أو مديرها. يمكنك الاطلاع على المؤشرات والتقديرات وخطة التحسين.
+              يمكنك الاطلاع على تقديرات الدورة وخطة التحسين. تتطلب المساهمة دورة مفتوحة وتفويضًا ساريًا.
             </p>
           )}
 
@@ -470,7 +867,7 @@ export default function SelfEvaluationPage() {
             <section className="rounded-2xl border border-teal-200 bg-white p-5 shadow-sm sm:p-6 print:hidden">
               <h2 className="text-base font-bold text-slate-950">بدء دورة تقويم ذاتي وخطة تحسين</h2>
               <p className="mt-1 text-xs leading-6 text-slate-600">
-                اختر نطاق الدورة وتصنيف المدرسة لتفعيل المؤشرات الرسمية المنطبقة (48 مؤشرًا للمدارس الحكومية أو 51 مؤشرًا للمدارس الأهلية والعالمية).
+                تحدد فئة المدرسة المؤشرات التي تدخل في حساب تغطية هذه الدورة.
               </p>
               <form
                 className="mt-4 grid gap-4 sm:grid-cols-2"
@@ -499,7 +896,7 @@ export default function SelfEvaluationPage() {
                 </label>
 
                 <label className="min-w-0 text-xs font-bold text-slate-700">
-                  تصنيف المدرسة والمؤشرات المعتمدة
+                  فئة المدرسة
                   <select
                     aria-label="تصنيف المدرسة"
                     value={newSchoolCategory}
@@ -654,8 +1051,8 @@ export default function SelfEvaluationPage() {
 
           {cyclesQuery.data && cyclesQuery.data.length > 0 && (
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 print:hidden">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-4">
+                <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                   <label className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-slate-700">
                     <span>الدورة النشطة</span>
                     <select
@@ -697,7 +1094,36 @@ export default function SelfEvaluationPage() {
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
+                    className={`inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${
+                      saveState === "saved"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        : saveState === "conflict"
+                          ? "border-amber-200 bg-amber-50 text-amber-900"
+                          : saveState === "error"
+                            ? "border-red-200 bg-red-50 text-red-700"
+                            : saveState === "offline"
+                              ? "border-slate-300 bg-slate-100 text-slate-700"
+                              : "border-teal-200 bg-teal-50 text-teal-800"
+                    }`}
+                  >
+                    {saveState === "saving" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : saveState === "offline" ? (
+                      <CloudOff className="h-4 w-4" />
+                    ) : saveState === "saved" ? (
+                      <CheckCircle2 className="h-4 w-4" />
+                    ) : saveState === "conflict" ? (
+                      <ShieldAlert className="h-4 w-4" />
+                    ) : (
+                      <Cloud className="h-4 w-4" />
+                    )}
+                    {saveStateText[saveState]}
+                  </div>
                   {cycleQuery.data && (
                     <>
                       <button
@@ -707,6 +1133,24 @@ export default function SelfEvaluationPage() {
                       >
                         <Download className="h-4 w-4 text-teal-700" />
                         تصدير JSON
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleFreezeAndExport("pdf")}
+                        disabled={!canManageCommittee || dirty || freezeVersionMutation.isPending || generatePdfMutation.isPending}
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:opacity-50"
+                      >
+                        <Download className="h-4 w-4 text-teal-700" />
+                        تجميد وتصدير PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleFreezeAndExport("docx")}
+                        disabled={!canManageCommittee || dirty || freezeVersionMutation.isPending || generateDocxMutation.isPending}
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:opacity-50"
+                      >
+                        <Download className="h-4 w-4 text-teal-700" />
+                        تجميد وتصدير DOCX
                       </button>
                       <button
                         type="button"
@@ -721,7 +1165,7 @@ export default function SelfEvaluationPage() {
                   <button
                     type="button"
                     onClick={handleSave}
-                    disabled={!canEdit || !dirty || saveCycleMutation.isPending}
+                    disabled={!canEdit || !dirty || conflictState || saveCycleMutation.isPending}
                     className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-800 disabled:opacity-50"
                   >
                     {saveCycleMutation.isPending ? (
@@ -746,13 +1190,57 @@ export default function SelfEvaluationPage() {
                   {saveNotice}
                 </p>
               )}
-              {saveCycleMutation.error && (
+              {backupError && (
+                <p role="alert" className="mt-3 text-xs font-bold text-amber-900">
+                  تعذّر تحديث نسخة الاسترداد المشفرة على هذا الجهاز. أبقِ الصفحة مفتوحة حتى يكتمل الحفظ في الخادم.
+                </p>
+              )}
+              {conflictState && (
+                <ConflictRecoveryAlert
+                  className="mt-3"
+                  message={
+                    conflictMessage ||
+                    "تختلف مراجعة الخادم عن مسودتك المحلية. انسخ تعديلاتك المحلية أولًا ثم اعتمد نسخة الخادم الأحدث."
+                  }
+                  onCopyLocal={() => void copyLocalEdits()}
+                  copiedLocal={copiedLocalEdits}
+                  copyLocalError={copyLocalError}
+                  onReload={() => void reloadFromServer()}
+                  isReloading={isReloadingConflict}
+                />
+              )}
+              {saveCycleMutation.error && !conflictState && (
                 <p
                   role="alert"
                   className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-xs font-bold text-red-800"
                 >
                   {saveCycleMutation.error.message}
                 </p>
+              )}
+              {exportError && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-xs font-bold text-red-800"
+                >
+                  {exportError}
+                </p>
+              )}
+              {frozenArtifact && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+                  <span>
+                    تم تجميد النسخة {frozenArtifact.versionNumber} وتجهيز ملف {frozenArtifact.type.toUpperCase()} الرسمي.
+                  </span>
+                  <a
+                    href={frozenArtifact.downloadUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    download={frozenArtifact.filename}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-white hover:bg-emerald-800"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    تنزيل {frozenArtifact.filename}
+                  </a>
+                </div>
               )}
             </section>
           )}
@@ -789,32 +1277,24 @@ export default function SelfEvaluationPage() {
                 aria-label="ملخص التقويم الذاتي"
               >
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <p className="text-xs font-bold text-slate-600">متوسط الجاهزية الموزون (ETEC)</p>
-                  <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
-                    <p className="text-2xl font-black text-teal-800">
-                      {liveSummary.overallReadinessPercent}%
-                    </p>
-                    {liveSummary.accreditationBandLabel && (
-                      <span className="rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-900">
-                        نطاق {liveSummary.accreditationBandLabel}
-                      </span>
-                    )}
-                  </div>
+                  <p className="text-xs font-bold text-slate-600">متوسط تقديرات المؤشرات المقيّمة</p>
+                  <p className="mt-2 text-2xl font-black text-teal-800">
+                    {liveSummary.ratedAverageLevel === null ? "—" : `${liveSummary.ratedAverageLevel} من 4`}
+                  </p>
                   <p className="mt-1 text-xs text-slate-600">
-                    المتوسط العام:{" "}
-                    {liveSummary.overallAverageLevel !== null
-                      ? `${liveSummary.overallAverageLevel} من 4`
-                      : "لم يبدأ التقييم"}
+                    {liveSummary.ratedIndicators === 0
+                      ? "لم يُسجّل تقدير مبرر بعد"
+                      : `متوسط حسابي داخلي لـ ${liveSummary.ratedIndicators} من ${liveSummary.totalIndicators} مؤشرًا`}
                   </p>
                 </div>
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <p className="text-xs font-bold text-slate-600">اكتمال المؤشرات المعتمدة</p>
+                  <p className="text-xs font-bold text-slate-600">تغطية المؤشرات المنطبقة على المدرسة</p>
                   <p className="mt-2 text-2xl font-black text-slate-900">
                     {liveSummary.ratedIndicators} / {liveSummary.totalIndicators}
                   </p>
                   <p className="mt-1 text-xs text-slate-600">
-                    نسبة الإنجاز {liveSummary.completionPercent}%
+                    نسبة المؤشرات ذات التقدير المبرر {liveSummary.completionPercent}%
                   </p>
                 </div>
 
@@ -831,7 +1311,7 @@ export default function SelfEvaluationPage() {
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <p className="text-xs font-bold text-slate-600">إجراءات خطة التحسين</p>
                   <p className="mt-2 text-2xl font-black text-emerald-800">
-                    {liveSummary.actionCounts.completed} / {liveSummary.actionCounts.total}
+                    {liveSummary.actionCounts.closed} / {liveSummary.actionCounts.total}
                   </p>
                   <p className="mt-1 text-xs text-slate-600">
                     تقارير تنفيذ مرتبطة: {liveSummary.actionCounts.linkedWorks}
@@ -845,10 +1325,10 @@ export default function SelfEvaluationPage() {
                   <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
                   <div className="min-w-0">
                     <p className="font-bold">
-                      تنبيه خطة التحسين: يوجد ({liveSummary.uncoveredGapIndicatorKeys.length}) مؤشر في مستوى «التهيئة» أو «الانطلاق» بلا إجراء تحسين مرتبط
+                      تنبيه خطة التحسين: يوجد ({liveSummary.uncoveredGapIndicatorKeys.length}) مؤشر في مستوى «التهيئة» أو «الانطلاق» بلا إجراء محدد المسؤول والموعد
                     </p>
                     <p className="mt-1">
-                      أضف إجراءً في خطة التحسين لكل مؤشر منخفض التقدير لضمان اتساق دورة التقويم الذاتي مع الخطة التشغيلية للمدرسة.
+                      حدّد خطوة العمل ومسؤولها وموعد استحقاقها لمتابعة كل فجوة.
                     </p>
                   </div>
                 </section>
@@ -868,7 +1348,7 @@ export default function SelfEvaluationPage() {
                       فريق / لجنة التقويم الذاتي والتميز المدرسي
                     </h2>
                     <p className="mt-1 text-xs leading-6 text-slate-600">
-                      توثيق أعضاء لجنة التقويم الذاتي وتوزيع المجالات عليهم؛ عند ربط عضو نشط من المدرسة بحسابه في اللجنة يُفوّض تلقائيًا بالمساهمة في تقييم المؤشرات وربط الشواهد.
+                      توثيق أعضاء لجنة التقويم الذاتي وتوزيع المجالات عليهم؛ عند ربط عضو نشط من المدرسة بحسابه في اللجنة يُفوّض تلقائيًا بتعديل مؤشرات المجال المسند إليه وإجراءاته.
                     </p>
                   </div>
                   {canManageCommittee && (
@@ -967,7 +1447,7 @@ export default function SelfEvaluationPage() {
                               <option value="all">جميع المجالات الأربعة</option>
                               {SELF_EVALUATION_DOMAINS.map(d => (
                                 <option key={d.key} value={d.key}>
-                                  {d.title} ({d.weightPercent}%)
+                                  {d.title}
                                 </option>
                               ))}
                             </select>
@@ -994,10 +1474,10 @@ export default function SelfEvaluationPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-teal-700">
-                      4 مجالات رسمية (وزن 100%) · 10 معايير · {liveSummary.totalIndicators} مؤشرًا معتمدًا
+                      {SELF_EVALUATION_DOMAINS.length} مجالات · {SELF_EVALUATION_STANDARDS.length} معايير · {liveSummary.totalIndicators} مؤشرًا في هذه الدورة
                     </p>
                     <h2 className="mt-1 text-lg font-bold text-slate-950">
-                      تقييم المؤشرات الرسمية وربط الشواهد
+                      تقييم المؤشرات وربط الشواهد
                     </h2>
                   </div>
                   <div className="flex items-center gap-2 text-xs text-slate-600">
@@ -1035,13 +1515,10 @@ export default function SelfEvaluationPage() {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <span className="text-sm font-bold">{domain.title}</span>
-                          <span className="rounded-full border border-teal-200 bg-white px-2 py-0.5 text-[11px] font-bold text-teal-800">
-                            الوزن {domain.weightPercent}%
-                          </span>
                         </div>
                         <p className="mt-2 text-xs text-slate-600">
-                          مقيّم: {domainStat?.ratedCount ?? 0}/{domainStat?.totalCount ?? 0} · الجاهزية{" "}
-                          {domainStat?.readinessPercent ?? 0}%
+                          مقيّم {domainStat?.ratedCount ?? 0}/{domainStat?.totalCount ?? 0}
+                          {domainStat?.averageLevel != null && ` · متوسط التقدير ${domainStat.averageLevel} من 4`}
                         </p>
                       </button>
                     );
@@ -1083,7 +1560,7 @@ export default function SelfEvaluationPage() {
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
                       placeholder="بحث برمز المؤشر (1-1-1-1) أو نصه..."
-                      className="min-h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-white py-1.5 pr-8 pl-3 text-xs text-slate-800 outline-none focus:border-teal-500"
+                      className="min-h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-white py-1.5 pr-8 pl-3 text-xs text-slate-800 outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                     />
                   </label>
                 </div>
@@ -1134,7 +1611,7 @@ export default function SelfEvaluationPage() {
                               >
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                   <div className="min-w-0 max-w-3xl flex-1">
-                                    <div className="flex flex-wrap items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
                                       <span className="rounded-lg bg-teal-700 px-2.5 py-0.5 text-xs font-bold text-white">
                                         مؤشر {indicator.code}
                                       </span>
@@ -1152,7 +1629,7 @@ export default function SelfEvaluationPage() {
                                     </p>
                                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                       <span className="text-[11px] font-bold text-slate-600">
-                                        أدوات القياس المعتمدة:
+                                        أدوات جمع الشواهد المقترحة
                                       </span>
                                       {indicator.measurementTools.map(tool => (
                                         <span
@@ -1193,7 +1670,7 @@ export default function SelfEvaluationPage() {
                                         <button
                                           key={lvl.level}
                                           type="button"
-                                          disabled={!canEdit}
+                                          disabled={!canEditActiveDomain}
                                           onClick={() =>
                                             updateAssessment(indicator.key, {
                                               level: selected ? null : lvl.level,
@@ -1224,7 +1701,7 @@ export default function SelfEvaluationPage() {
                                     مبررات التقدير الواقعية (إلزامي عند اختيار مستوى تحقيق — لا يُقبل التقييم بلا تعليل)
                                     <textarea
                                       rows={2}
-                                      disabled={!canEdit}
+                                      disabled={!canEditActiveDomain}
                                       value={current.rationale}
                                       onChange={e =>
                                         updateAssessment(indicator.key, {
@@ -1249,7 +1726,7 @@ export default function SelfEvaluationPage() {
                                   <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                                     <select
                                       aria-label={`ربط شاهد بالمؤشر ${indicator.code}`}
-                                      disabled={!canEdit}
+                                      disabled={!canEditActiveDomain}
                                       value=""
                                       onChange={e => {
                                         const assetId = Number(e.target.value);
@@ -1288,7 +1765,7 @@ export default function SelfEvaluationPage() {
                                           <span className="truncate">
                                             {asset?.title ?? `شاهد #${assetId}`}
                                           </span>
-                                          {canEdit && (
+                                          {canEditActiveDomain && (
                                             <button
                                               type="button"
                                               aria-label={`إزالة الشاهد ${asset?.title ?? assetId}`}
@@ -1312,7 +1789,7 @@ export default function SelfEvaluationPage() {
 
                                   <button
                                     type="button"
-                                    disabled={!canEdit}
+                                    disabled={!canEditActiveDomain}
                                     onClick={() => addImprovementAction(indicator.key)}
                                     className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${
                                       isGap
@@ -1340,20 +1817,16 @@ export default function SelfEvaluationPage() {
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-teal-700">من التشخيص إلى التنفيذ</p>
                     <h2 className="mt-1 text-lg font-bold text-slate-950">
-                      خطة التحسين والخطة التشغيلية المرتبطة
+                      إجراءات خطة التحسين
                     </h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      كل إجراء تحسين يرتبط بمؤشر رسمي محدد ويمكن تحويله بضغطة واحدة إلى تقرير تنفيذ داخل «أعمالي».
+                      اربط الإجراء بمؤشره ثم افتح مسودة تقرير لتوثيق ما نُفّذ.
                     </p>
                   </div>
                   <button
                     type="button"
-                    disabled={!canEdit}
-                    onClick={() =>
-                      addImprovementAction(
-                        domainIndicators[0]?.key ?? applicableIndicators[0]?.key ?? "1-1-1-1",
-                      )
-                    }
+                    disabled={!canEditActiveDomain || domainIndicators.length === 0}
+                    onClick={() => addImprovementAction(domainIndicators[0]!.key)}
                     className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:opacity-50 print:hidden"
                   >
                     <Plus className="h-4 w-4" />
@@ -1365,7 +1838,7 @@ export default function SelfEvaluationPage() {
                   الملخص التنفيذي وأولويات التحسين للعام
                   <textarea
                     rows={3}
-                    disabled={!canEdit}
+                    disabled={!canEditAllDomains}
                     value={executiveSummary}
                     onChange={e => {
                       setDirty(true);
@@ -1387,11 +1860,13 @@ export default function SelfEvaluationPage() {
                       const linkedWork = item.linkedWorkItemId
                         ? linkedWorkMap.get(item.linkedWorkItemId)
                         : undefined;
-                      const indicatorChoices = applicableIndicators.some(
+                      const choices = applicableIndicators.some(
                         ind => ind.key === item.indicatorKey,
                       )
                         ? applicableIndicators
                         : SELF_EVALUATION_INDICATORS;
+                      const indicatorChoices = canEditAllDomains ? choices : choices.filter(ind => ind.domainKey === editableDomain || ind.key === item.indicatorKey);
+                      const canEditAction = canEdit && (canEditAllDomains || choices.some(ind => ind.key === item.indicatorKey && ind.domainKey === editableDomain));
 
                       return (
                         <div
@@ -1402,7 +1877,7 @@ export default function SelfEvaluationPage() {
                             <label className="min-w-0 text-xs font-bold text-slate-700">
                               المؤشر المرتبط
                               <select
-                                disabled={!canEdit}
+                                disabled={!canEditAction}
                                 value={item.indicatorKey}
                                 onChange={e => updateAction(item.id, { indicatorKey: e.target.value })}
                                 className="mt-1 w-full min-w-0 max-w-full truncate rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal disabled:opacity-60"
@@ -1417,7 +1892,7 @@ export default function SelfEvaluationPage() {
                             <label className="min-w-0 text-xs font-bold text-slate-700">
                               المسؤول عن التنفيذ
                               <input
-                                disabled={!canEdit}
+                                disabled={!canEditAction}
                                 value={item.ownerName}
                                 onChange={e => updateAction(item.id, { ownerName: e.target.value })}
                                 placeholder="مثال: وكيل الشؤون التعليمية / لجنة التميز"
@@ -1429,7 +1904,7 @@ export default function SelfEvaluationPage() {
                                 تاريخ الاستحقاق
                                 <input
                                   type="date"
-                                  disabled={!canEdit}
+                                  disabled={!canEditAction}
                                   value={item.dueDate}
                                   onChange={e => updateAction(item.id, { dueDate: e.target.value })}
                                   className="mt-1 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
@@ -1438,7 +1913,7 @@ export default function SelfEvaluationPage() {
                               <label className="min-w-0 text-xs font-bold text-slate-700">
                                 الحالة
                                 <select
-                                  disabled={!canEdit}
+                                  disabled={!canEditAction || item.status === "closed"}
                                   value={item.status}
                                   onChange={e =>
                                     updateAction(item.id, {
@@ -1447,16 +1922,164 @@ export default function SelfEvaluationPage() {
                                   }
                                   className="mt-1 w-full min-w-0 max-w-full truncate rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
                                 >
-                                  {(Object.keys(actionStatusLabels) as ImprovementActionStatus[]).map(
-                                    st => (
+                                  {(Object.keys(actionStatusLabels) as ImprovementActionStatus[])
+                                    .filter(st => st !== "closed" || item.status === "closed")
+                                    .map(st => (
                                       <option key={st} value={st}>
                                         {actionStatusLabels[st]}
                                       </option>
-                                    ),
-                                  )}
+                                    ))}
                                 </select>
                               </label>
                             </div>
+                          </div>
+
+                          <div className="mt-3 grid gap-3 sm:grid-cols-5">
+                            <label className="min-w-0 text-xs font-bold text-slate-700">
+                              حساب المسؤول (للتحقق من الاعتماد)
+                              <select
+                                disabled={!canEditAction || item.status === "closed"}
+                                value={item.ownerUserId ?? ""}
+                                onChange={e => {
+                                  const nextUserId = e.target.value ? Number(e.target.value) : null;
+                                  const matched = schoolMembers.find(m => m.userId === nextUserId);
+                                  updateAction(item.id, {
+                                    ownerUserId: nextUserId,
+                                    ownerName: item.ownerName || matched?.name || "",
+                                  });
+                                }}
+                                className="mt-1 w-full min-w-0 max-w-full truncate rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
+                              >
+                                <option value="">غير محدد</option>
+                                {schoolMembers.map(member => (
+                                  <option key={member.userId} value={member.userId}>
+                                    {member.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            {cycleQuery.data.work.ownerType === "organization" && schoolAssignments.length > 0 && (
+                              <label className="min-w-0 text-xs font-bold text-slate-700 sm:col-span-5">
+                                التكليف المدرسي المرتبط (اختياري)
+                                <select
+                                  aria-label="التكليف المدرسي المرتبط بالإجراء"
+                                  disabled={!canEditAction || item.status === "closed"}
+                                  value={item.assignmentId ?? ""}
+                                  onChange={e =>
+                                    updateAction(item.id, {
+                                      assignmentId: e.target.value ? Number(e.target.value) : null,
+                                    })
+                                  }
+                                  className="mt-1 w-full min-w-0 max-w-full truncate rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
+                                >
+                                  <option value="">دون ربط بتكليف مدرسي محدد</option>
+                                  {schoolAssignments.map(assign => (
+                                    <option key={assign.id} value={assign.id}>
+                                      {assign.title || assign.rolePackId}
+                                      {assign.assigneeName ? ` — ${assign.assigneeName}` : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
+                            <label className="min-w-0 text-xs font-bold text-slate-700">
+                              وحدة القياس
+                              <input
+                                disabled={!canEditAction || item.status === "closed"}
+                                value={item.unit ?? ""}
+                                onChange={e => updateAction(item.id, { unit: e.target.value })}
+                                placeholder="مثال: ٪ أو درجة"
+                                className="mt-1 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
+                              />
+                            </label>
+                            <label className="min-w-0 text-xs font-bold text-slate-700">
+                              القياس القبلي
+                              <input
+                                type="number"
+                                step="any"
+                                disabled={!canEditAction || item.status === "closed"}
+                                value={item.baseline ?? ""}
+                                onChange={e =>
+                                  updateAction(item.id, {
+                                    baseline: e.target.value === "" ? null : Number(e.target.value),
+                                  })
+                                }
+                                className="mt-1 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
+                              />
+                            </label>
+                            <label className="min-w-0 text-xs font-bold text-slate-700">
+                              المستهدف
+                              <input
+                                type="number"
+                                step="any"
+                                disabled={!canEditAction || item.status === "closed"}
+                                value={item.target ?? ""}
+                                onChange={e =>
+                                  updateAction(item.id, {
+                                    target: e.target.value === "" ? null : Number(e.target.value),
+                                  })
+                                }
+                                className="mt-1 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
+                              />
+                            </label>
+                            <label className="min-w-0 text-xs font-bold text-slate-700">
+                              القياس البعدي
+                              <input
+                                type="number"
+                                step="any"
+                                disabled={!canEditAction || item.status === "closed"}
+                                value={item.postMeasure ?? ""}
+                                onChange={e =>
+                                  updateAction(item.id, {
+                                    postMeasure: e.target.value === "" ? null : Number(e.target.value),
+                                  })
+                                }
+                                className="mt-1 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                            <label className="min-w-0 text-xs font-bold text-slate-700">
+                              شاهد تنفيذ الإجراء
+                              <select
+                                disabled={!canEditAction || item.status === "closed"}
+                                value={item.executionProofAssetId ?? ""}
+                                onChange={e =>
+                                  updateAction(item.id, {
+                                    executionProofAssetId: e.target.value ? Number(e.target.value) : null,
+                                  })
+                                }
+                                className="mt-1 w-full min-w-0 max-w-full truncate rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
+                              >
+                                <option value="">اختر شاهد التنفيذ</option>
+                                {scopedAssets.map(asset => (
+                                  <option key={asset.id} value={asset.id}>
+                                    {asset.title}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="min-w-0 text-xs font-bold text-slate-700">
+                              شاهد القياس البعدي
+                              <select
+                                disabled={!canEditAction || item.status === "closed"}
+                                value={item.postMeasureEvidenceAssetId ?? ""}
+                                onChange={e =>
+                                  updateAction(item.id, {
+                                    postMeasureEvidenceAssetId: e.target.value ? Number(e.target.value) : null,
+                                  })
+                                }
+                                className="mt-1 w-full min-w-0 max-w-full truncate rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-normal disabled:opacity-60"
+                              >
+                                <option value="">اختر شاهد القياس البعدي</option>
+                                {scopedAssets.map(asset => (
+                                  <option key={asset.id} value={asset.id}>
+                                    {asset.title}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
                           </div>
 
                           <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -1464,7 +2087,7 @@ export default function SelfEvaluationPage() {
                               هدف التحسين (مطلوب)
                               <input
                                 required
-                                disabled={!canEdit}
+                                disabled={!canEditAction}
                                 value={item.goal}
                                 onChange={e => updateAction(item.id, { goal: e.target.value })}
                                 placeholder="الهدف القابل للقياس..."
@@ -1475,7 +2098,7 @@ export default function SelfEvaluationPage() {
                               الخطوات الإجرائية ومؤشر الإنجاز (مطلوب)
                               <input
                                 required
-                                disabled={!canEdit}
+                                disabled={!canEditAction}
                                 value={item.action}
                                 onChange={e => updateAction(item.id, { action: e.target.value })}
                                 placeholder="البرنامج أو المبادرة أو الإجراء التطبيقي..."
@@ -1501,7 +2124,7 @@ export default function SelfEvaluationPage() {
                               <button
                                 type="button"
                                 disabled={
-                                  !canEdit ||
+                                  !canEditAction ||
                                   dirty ||
                                   createActionReportMutation.isPending ||
                                   !selectedCycleId
@@ -1528,7 +2151,34 @@ export default function SelfEvaluationPage() {
                               </button>
                             )}
 
-                            {canEdit && (
+                            {item.status === "closed" ? (
+                              <span className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900">
+                                مغلق ومعتمد ({item.closureApproval?.approvedByName ?? "مراجع"})
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={
+                                  !canEdit ||
+                                  dirty ||
+                                  approveActionClosureMutation.isPending ||
+                                  !selectedCycleId
+                                }
+                                onClick={() =>
+                                  selectedCycleId &&
+                                  approveActionClosureMutation.mutate({
+                                    workItemId: selectedCycleId,
+                                    expectedRevision: revision,
+                                    actionId: item.id,
+                                  })
+                                }
+                                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                اعتماد إغلاق الإجراء
+                              </button>
+                            )}
+
+                            {canEditAction && (
                               <button
                                 type="button"
                                 onClick={() => removeAction(item.id)}
@@ -1550,12 +2200,17 @@ export default function SelfEvaluationPage() {
                     {createActionReportMutation.error.message}
                   </p>
                 )}
+                {approveActionClosureMutation.error && (
+                  <p role="alert" className="mt-3 text-xs font-bold text-red-700">
+                    {approveActionClosureMutation.error.message}
+                  </p>
+                )}
 
                 <div className="mt-5 flex justify-end border-t border-slate-100 pt-4 print:hidden">
                   <button
                     type="button"
                     onClick={handleSave}
-                    disabled={!canEdit || !dirty || saveCycleMutation.isPending}
+                    disabled={!canEdit || !dirty || conflictState || saveCycleMutation.isPending}
                     className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-6 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-800 disabled:opacity-50"
                   >
                     {saveCycleMutation.isPending ? (

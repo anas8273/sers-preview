@@ -8,6 +8,7 @@ import {
   CheckSquare,
   ChevronDown,
   ClipboardCheck,
+  Compass,
   FileText,
   FolderOpen,
   HeartPulse,
@@ -28,7 +29,9 @@ import { PRODUCT_NAV_ITEMS, isProductRouteActive } from "@/config/productNavigat
 
 const iconMap = {
   home: Home,
+  discovery: Compass,
   work: BriefcaseBusiness,
+  assistant: Sparkles,
   evidence: Library,
   evaluation: ClipboardCheck,
   reviews: CheckSquare,
@@ -197,7 +200,7 @@ export default function AppSidebar({ currentPath }: AppSidebarProps) {
       </button>
       {sidebarOpen && (
         <div
-          className="no-print fixed inset-0 bg-slate-950/30 backdrop-blur-sm z-40 lg:hidden"
+          className="no-print fixed inset-0 bg-slate-950/30 backdrop-blur-sm z-[70] lg:hidden"
           aria-hidden="true"
           onClick={() => setSidebarOpen(false)}
         />
@@ -205,7 +208,7 @@ export default function AppSidebar({ currentPath }: AppSidebarProps) {
       <aside
         id="sers-sidebar"
         aria-label="قائمة SERS"
-        className={`no-print fixed top-0 right-0 h-full w-72 bg-white border-l border-slate-200 z-50 transition-transform duration-300 overflow-hidden ${
+        className={`no-print fixed top-0 right-0 h-full w-72 bg-white border-l border-slate-200 z-[75] transition-transform duration-300 overflow-hidden ${
           sidebarOpen ? "translate-x-0" : "translate-x-full lg:translate-x-0"
         }`}
       >

@@ -1,9 +1,31 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import * as path from "node:path";
 import {
   BoundedTaskQueue,
   requireActive,
   ResourceLimitError,
 } from "./bounded-work";
+
+const PRLIMIT_PATH = "/usr/bin/prlimit";
+
+export function hasPopplerBinary(
+  binary: "pdfinfo" | "pdftoppm",
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  const pathEnv = env.PATH ?? env.Path ?? "";
+  if (!pathEnv) return false;
+  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const candidates =
+    platform === "win32" ? [`${binary}.exe`, binary] : [binary];
+  for (const dir of dirs) {
+    for (const candidate of candidates) {
+      if (existsSync(path.join(dir, candidate))) return true;
+    }
+  }
+  return false;
+}
 
 export const RENDER_LIMITS = Object.freeze({
   active: 2,
@@ -38,10 +60,11 @@ export function runPoppler(
   signal: AbortSignal
 ): Promise<string> {
   requireActive(signal);
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      "/usr/bin/prlimit",
-      [
+  const usePrlimit =
+    process.platform !== "win32" && existsSync(PRLIMIT_PATH);
+  const command = usePrlimit ? PRLIMIT_PATH : binary;
+  const commandArgs = usePrlimit
+    ? [
         "--as=536870912",
         "--cpu=20",
         "--nofile=64",
@@ -49,12 +72,14 @@ export function runPoppler(
         "--",
         binary,
         ...args,
-      ],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, LC_ALL: "C" },
-      }
-    );
+      ]
+    : args;
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, commandArgs, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, LC_ALL: "C" },
+      windowsHide: true,
+    });
     let failure: Error | undefined,
       stdout = "",
       outputBytes = 0;

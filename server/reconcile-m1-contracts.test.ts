@@ -427,28 +427,28 @@ describe("M1 reconciled backend & shared contracts", () => {
     });
   });
 
-  describe("renderer versions (PDF=6, DOCX=4), wire-boundary redaction, and cross-revision revocation", () => {
-    it("locks PDF=6 and DOCX=4 and recognizes r1..r6 (PDF) and r1..r4 (DOCX) only", () => {
-      expect(REPORT_PDF_RENDERER_VERSION).toBe(6);
-      expect(REPORT_DOCX_RENDERER_VERSION).toBe(4);
+  describe("renderer versions, wire-boundary redaction, and cross-revision revocation", () => {
+    it("recognizes all issued PDF and DOCX revisions through the pagination update", () => {
+      expect(REPORT_PDF_RENDERER_VERSION).toBe(7);
+      expect(REPORT_DOCX_RENDERER_VERSION).toBe(5);
 
-      for (let rev = 1; rev <= 6; rev++) {
+      for (let rev = 1; rev <= REPORT_PDF_RENDERER_VERSION; rev++) {
         expect(recognizedRenderer(`artifact:v42:pdf:r${rev}`, 42, "pdf")).toBe(rev);
       }
       expect(recognizedRenderer("artifact:v42:pdf:r0", 42, "pdf")).toBeUndefined();
-      expect(recognizedRenderer("artifact:v42:pdf:r7", 42, "pdf")).toBeUndefined();
+      expect(recognizedRenderer("artifact:v42:pdf:r8", 42, "pdf")).toBeUndefined();
       expect(recognizedRenderer("artifact:v99:pdf:r6", 42, "pdf")).toBeUndefined();
 
-      for (let rev = 1; rev <= 4; rev++) {
+      for (let rev = 1; rev <= REPORT_DOCX_RENDERER_VERSION; rev++) {
         expect(recognizedRenderer(`artifact:v42:docx:r${rev}`, 42, "docx")).toBe(rev);
       }
       expect(recognizedRenderer("artifact:v42:docx:r0", 42, "docx")).toBeUndefined();
-      expect(recognizedRenderer("artifact:v42:docx:r5", 42, "docx")).toBeUndefined();
+      expect(recognizedRenderer("artifact:v42:docx:r6", 42, "docx")).toBeUndefined();
     });
 
-    it("blocks regeneration across any revoked historical renderer revision (r1..r6 PDF, r1..r4 DOCX)", async () => {
+    it("blocks regeneration across revoked historical and current renderer revisions", async () => {
       const digest = "a".repeat(64);
-      for (const rev of [1, 2, 5, 6]) {
+      for (const rev of [1, 2, 5, 6, 7]) {
         mockGetDb.mockResolvedValueOnce({
           select: () => ({
             from: () => ({
@@ -461,7 +461,7 @@ describe("M1 reconciled backend & shared contracts", () => {
         expect(await hasRevokedRendererArtifact(10, "pdf", 3)).toBe(true);
       }
 
-      for (const rev of [1, 3, 4]) {
+      for (const rev of [1, 3, 4, 5]) {
         mockGetDb.mockResolvedValueOnce({
           select: () => ({
             from: () => ({

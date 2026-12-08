@@ -46,7 +46,7 @@ try {
     assert.ok(position.firstX < position.lastX && position.firstRight <= position.lastX, `${name}: academic-year endpoints are reversed on the rendered cover`);
     await page.screenshot({ path: resolve(directory, `${name}-cover.png`), fullPage: true });
     const pdfPath = resolve(directory, `${name}.pdf`);
-    await writeFile(pdfPath, await renderHtmlToPdf(html));
+    await writeFile(pdfPath, await renderHtmlToPdf(html, { embedOnlyFonts: true }));
     const extracted = execFileSync("pdftotext", ["-enc", "UTF-8", pdfPath, "-"], { encoding: "utf8" });
     assert.ok(comparableText(extracted).includes(yearLabel), `${name}: PDF numeric range changed order`);
     const docx = await renderReportWorkVersionDocx(snapshot, 1);

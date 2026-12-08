@@ -8,7 +8,10 @@ import {
   workVersions,
 } from "../drizzle/domain-core";
 import { users } from "../drizzle/schema";
+import { workAssignments } from "../drizzle/school-modules";
+import { assertActiveAssignmentInTx } from "./assignment-db";
 import { getDb } from "./db";
+import { hasActiveShareGrantForAsset, resolveRedactedShareGrantTitle } from "./share-grant-db";
 import {
   computePortfolioReadiness,
   normalizePortfolioDraft,
@@ -88,6 +91,13 @@ async function assertWriteAccessInTransaction(tx: any, userId: number, workItemI
   }
   const [work] = await tx.select().from(workItems).where(and(eq(workItems.id, workItemId), isNull(workItems.deletedAt))).limit(1).for("update");
   if (!work || work.ownerType !== hint.ownerType || work.ownerUserId !== hint.ownerUserId || work.ownerOrganizationId !== hint.ownerOrganizationId) return undefined;
+  if (work.assignmentId != null) {
+    await assertActiveAssignmentInTx(tx, userId, {
+      assignmentId: work.assignmentId,
+      organizationId: work.ownerOrganizationId,
+      ownerType: work.ownerType,
+    });
+  }
   return work;
 }
 
@@ -116,20 +126,49 @@ async function resolveEntries(
   const workMap = new Map<number, any>(workRows.map((row: any) => [row.id, row]));
   const assetMap = new Map<number, any>(assetRows.map((row: any) => [row.id, row]));
 
-  return entries.map(entry => {
+  const resolved: ResolvedPortfolioEntry[] = [];
+  for (const entry of entries) {
     if (entry.kind === "work") {
       const target = workMap.get(entry.refId);
       if (!target || target.id === portfolioWork.id || target.type === "portfolio" || !sameScope(portfolioWork, target)) {
-        return { ...entry, title: "عمل غير متاح", unavailable: true };
+        resolved.push({ ...entry, title: "عمل غير متاح", unavailable: true });
+      } else {
+        resolved.push({ ...entry, title: target.title, status: target.status, unavailable: false });
       }
-      return { ...entry, title: target.title, status: target.status, unavailable: false };
+      continue;
     }
     const target = assetMap.get(entry.refId);
-    if (!target || !sameScope(portfolioWork, target)) {
-      return { ...entry, title: "شاهد غير متاح", unavailable: true };
+    if (!target) {
+      resolved.push({ ...entry, title: "شاهد غير متاح", unavailable: true });
+      continue;
     }
-    return { ...entry, title: target.title, assetKind: target.kind, unavailable: false };
-  });
+    if (sameScope(portfolioWork, target)) {
+      resolved.push({ ...entry, title: target.title, assetKind: target.kind, unavailable: false });
+      continue;
+    }
+    const shareGrant =
+      portfolioWork.ownerType === "personal" &&
+      portfolioWork.ownerUserId != null &&
+      target.ownerType === "organization"
+        ? await hasActiveShareGrantForAsset(
+            dbOrTx,
+            portfolioWork.ownerUserId,
+            target.id,
+            "personal_performance_reuse",
+          )
+        : undefined;
+    if (!shareGrant) {
+      resolved.push({ ...entry, title: "شاهد غير متاح", unavailable: true });
+      continue;
+    }
+    resolved.push({
+      ...entry,
+      title: resolveRedactedShareGrantTitle(shareGrant.sanitizedTitle, "شاهد مدرسي مأذون"),
+      assetKind: target.kind,
+      unavailable: false,
+    });
+  }
+  return resolved;
 }
 
 async function assertEntriesValidForWrite(
@@ -286,6 +325,24 @@ export async function createPortfolioDraftVersionForUser(
     const resolvedReferences = await assertEntriesValidForWrite(tx, work, draft.entries);
     const nextVersion = work.currentVersionNumber + 1;
 
+    let assignmentSnapshot: Record<string, unknown> | undefined;
+    if (work.assignmentId != null) {
+      const [assignmentRow] = await tx
+        .select()
+        .from(workAssignments)
+        .where(eq(workAssignments.id, work.assignmentId))
+        .limit(1);
+      if (assignmentRow) {
+        assignmentSnapshot = {
+          id: assignmentRow.id,
+          rolePackId: assignmentRow.rolePackId,
+          title: assignmentRow.title,
+          decisionRef: assignmentRow.decisionRef,
+          assigneeUserId: assignmentRow.assigneeUserId,
+        };
+      }
+    }
+
     await tx.update(workItems).set({ currentVersionNumber: nextVersion, status: "draft" }).where(eq(workItems.id, input.workItemId));
     const snapshot = {
       schemaVersion: 1,
@@ -296,6 +353,7 @@ export async function createPortfolioDraftVersionForUser(
         ownerType: work.ownerType,
         ownerUserId: work.ownerUserId,
         ownerOrganizationId: work.ownerOrganizationId,
+        ...(assignmentSnapshot ? { assignment: assignmentSnapshot } : {}),
       },
       academicContext: work.academicContext,
       portfolioDraft: draft,

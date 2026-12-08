@@ -8,6 +8,7 @@ import {
 } from "../shared/report-appearance";
 import { protectedProcedure, router } from "./_core/trpc";
 import { sanitizeReportSchoolLogo } from "./work-version-report-assets";
+import { AssignmentAccessError, AssignmentValidationError } from "./assignment-db";
 import {
   createReportDraftVersionForUser,
   getReportDraftForUser,
@@ -139,13 +140,14 @@ export const reportDraftRouter = router({
         }
       }
       try {
-        return await saveReportDraftForUser(ctx.user.id, { ...input, fields, reportIdentity });
+        const saved = await saveReportDraftForUser(ctx.user.id, { ...input, fields, reportIdentity });
+        return { ...saved, draft: saved };
       } catch (error) {
-        if (error instanceof ReportDraftAccessError) throw forbidden(error.message);
+        if (error instanceof ReportDraftAccessError || error instanceof AssignmentAccessError) throw forbidden(error.message);
         if (error instanceof ReportDraftConflictError) {
           throw conflict("تغير التقرير في جلسة أخرى؛ حدّث الصفحة ثم راجع التغييرات قبل الحفظ");
         }
-        if (error instanceof ReportDraftValidationError) throw badRequest(error.message);
+        if (error instanceof ReportDraftValidationError || error instanceof AssignmentValidationError) throw badRequest(error.message);
         throw error;
       }
     }),
@@ -153,16 +155,16 @@ export const reportDraftRouter = router({
   createVersion: protectedProcedure
     .input(z.object({
       workItemId: z.number().int().positive(),
-      expectedRevision: z.number().int().min(1),
+      expectedRevision: z.number().int().min(0),
       reason: z.string().trim().max(255).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       try {
         return await createReportDraftVersionForUser(ctx.user.id, input);
       } catch (error) {
-        if (error instanceof ReportDraftAccessError) throw forbidden(error.message);
+        if (error instanceof ReportDraftAccessError || error instanceof AssignmentAccessError) throw forbidden(error.message);
         if (error instanceof ReportDraftConflictError) throw conflict(error.message);
-        if (error instanceof ReportDraftValidationError) throw badRequest(error.message);
+        if (error instanceof ReportDraftValidationError || error instanceof AssignmentValidationError) throw badRequest(error.message);
         if (error instanceof ReportEvidenceFreezeError) throw conflict(error.message);
         throw error;
       }
@@ -195,7 +197,7 @@ export const reportDraftRouter = router({
       try {
         return await switchReportTemplateForUser(ctx.user.id, input);
       } catch (error) {
-        if (error instanceof ReportDraftAccessError) throw forbidden(error.message);
+        if (error instanceof ReportDraftAccessError || error instanceof AssignmentAccessError) throw forbidden(error.message);
         if (error instanceof ReportDraftConflictError) {
           throw conflict(
             error.message === "Report draft changed"
@@ -203,7 +205,7 @@ export const reportDraftRouter = router({
               : error.message,
           );
         }
-        if (error instanceof ReportDraftValidationError) throw badRequest(error.message);
+        if (error instanceof ReportDraftValidationError || error instanceof AssignmentValidationError) throw badRequest(error.message);
         if (error instanceof ReportDraftNotFoundError) throw notFound(error.message);
         throw error;
       }
@@ -219,7 +221,7 @@ export const reportDraftRouter = router({
       try {
         return await rollbackReportTemplateForUser(ctx.user.id, input);
       } catch (error) {
-        if (error instanceof ReportDraftAccessError) throw forbidden(error.message);
+        if (error instanceof ReportDraftAccessError || error instanceof AssignmentAccessError) throw forbidden(error.message);
         if (error instanceof ReportDraftConflictError) {
           throw conflict(
             error.message === "Report draft changed"
@@ -227,7 +229,7 @@ export const reportDraftRouter = router({
               : error.message,
           );
         }
-        if (error instanceof ReportDraftValidationError) throw badRequest(error.message);
+        if (error instanceof ReportDraftValidationError || error instanceof AssignmentValidationError) throw badRequest(error.message);
         if (error instanceof ReportDraftNotFoundError) throw notFound(error.message);
         throw error;
       }
@@ -258,7 +260,7 @@ export const reportDraftRouter = router({
       try {
         return await restoreReportVersionAsDraftForUser(ctx.user.id, input);
       } catch (error) {
-        if (error instanceof ReportDraftAccessError) throw forbidden(error.message);
+        if (error instanceof ReportDraftAccessError || error instanceof AssignmentAccessError) throw forbidden(error.message);
         if (error instanceof ReportDraftConflictError) {
           throw conflict(
             error.message === "Report draft changed"
@@ -266,7 +268,7 @@ export const reportDraftRouter = router({
               : error.message,
           );
         }
-        if (error instanceof ReportDraftValidationError) throw badRequest(error.message);
+        if (error instanceof ReportDraftValidationError || error instanceof AssignmentValidationError) throw badRequest(error.message);
         if (error instanceof ReportDraftNotFoundError) throw notFound(error.message);
         throw error;
       }

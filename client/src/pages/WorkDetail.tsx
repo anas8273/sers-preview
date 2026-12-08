@@ -16,7 +16,7 @@ import {
   Plus,
   RefreshCw,
   Send,
-  ShieldCheck,
+  Paperclip,
   Trash2,
   UserRound,
 } from "lucide-react";
@@ -24,7 +24,14 @@ import { useLocation, useRoute } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
 import PortfolioReferencePanel from "@/components/PortfolioReferencePanel";
 import { trpc } from "@/lib/trpc";
-import { evaluateWorkReadiness } from "@shared/evidence-readiness";
+import { isReportIdentityFieldKey } from "@shared/report-appearance";
+import {
+  evaluateWorkReadiness,
+  formatScanStatusAr,
+  formatVerificationStatusAr,
+  formatWorkAssetRoleAr,
+  type WorkAssetRole,
+} from "@shared/evidence-readiness";
 
 const statusLabel = {
   draft: "مسودة",
@@ -39,6 +46,8 @@ export default function WorkDetail() {
   const workId = Number(params?.id);
   const validWorkId = Number.isInteger(workId) && workId > 0;
   const [selectedAssetId, setSelectedAssetId] = useState<number | undefined>();
+  const [selectedAssetRole, setSelectedAssetRole] = useState<WorkAssetRole>("supporting_material");
+  const [selectedObservedAt, setSelectedObservedAt] = useState("");
   const [selectedVersionId, setSelectedVersionId] = useState<number | undefined>();
   const [selectedReviewerId, setSelectedReviewerId] = useState<number | undefined>();
   const [editYearId, setEditYearId] = useState<number | undefined>();
@@ -53,6 +62,10 @@ export default function WorkDetail() {
   const isSelfEvaluationWork = workQuery.data?.metadata?.module === "self_evaluation";
   const yearsQuery = trpc.account.academicYears.useQuery(undefined, { retry: false });
   const assetsQuery = trpc.domain.asset.list.useQuery(undefined, { retry: false });
+  const reusableGrantsQuery = trpc.shareGrant.listReusableForPersonal.useQuery(undefined, {
+    enabled: workQuery.data?.ownerType === "personal",
+    retry: false,
+  });
   const versionsQuery = trpc.reviewSupport.versions.useQuery(
     { workItemId: workId },
     { enabled: validWorkId, retry: false },
@@ -68,11 +81,6 @@ export default function WorkDetail() {
       retry: false,
     },
   );
-  const firstAssetId = workQuery.data?.assets[0]?.id;
-  const firstAssetStandardsQuery = trpc.domain.standards.listForAsset.useQuery(
-    { assetId: firstAssetId ?? 0 },
-    { enabled: Boolean(firstAssetId), retry: false },
-  );
   const organizationId = workQuery.data?.ownerType === "organization"
     ? workQuery.data.ownerOrganizationId ?? undefined
     : undefined;
@@ -84,6 +92,7 @@ export default function WorkDetail() {
   const linkAsset = trpc.domain.asset.linkToWork.useMutation({
     onSuccess: async () => {
       setSelectedAssetId(undefined);
+      setSelectedObservedAt("");
       await utils.domain.work.get.invalidate({ id: workId });
     },
   });
@@ -140,14 +149,29 @@ export default function WorkDetail() {
   const availableAssets = useMemo(() => {
     const work = workQuery.data;
     if (!work) return [];
-    return (assetsQuery.data ?? []).filter(asset => {
+    const direct = (assetsQuery.data ?? []).filter(asset => {
       if (linkedIds.has(asset.id)) return false;
       return work.ownerType === "personal"
         ? asset.ownerType === "personal"
         : asset.ownerType === "organization" &&
             asset.ownerOrganizationId === work.ownerOrganizationId;
-    });
-  }, [assetsQuery.data, linkedIds, workQuery.data]);
+    }).map(a => ({ id: a.id, title: a.title, kind: a.kind, viaShareGrant: false }));
+
+    if (work.ownerType === "personal") {
+      const seen = new Set(direct.map(d => d.id));
+      for (const g of reusableGrantsQuery.data ?? []) {
+        if (!linkedIds.has(g.assetId) && !seen.has(g.assetId)) {
+          direct.push({
+            id: g.assetId,
+            title: `${g.title} (شاهد مدرسي مأذون — منزوع بيانات الطلاب)`,
+            kind: g.kind,
+            viaShareGrant: true,
+          });
+        }
+      }
+    }
+    return direct;
+  }, [assetsQuery.data, linkedIds, reusableGrantsQuery.data, workQuery.data]);
 
   const versions = versionsQuery.data ?? [];
   const reviewers = reviewersQuery.data ?? [];
@@ -166,21 +190,18 @@ export default function WorkDetail() {
   const readiness = useMemo(() => {
     const work = workQuery.data;
     if (!work || work.metadata?.module === "self_evaluation") return undefined;
-    const hasReportFields = Object.values(reportDraftQuery.data?.draft.fields ?? {}).some(value =>
+    if (work.type === "report" ? !reportDraftQuery.data : !portfolioDraftQuery.data) return undefined;
+    const hasReportFields = Object.entries(reportDraftQuery.data?.draft.fields ?? {}).some(([key, value]) => !isReportIdentityFieldKey(key) && (
       typeof value === "string"
         ? value.trim().length > 0
         : Array.isArray(value)
           ? value.length > 0
-          : value !== undefined && value !== null,
-    );
+          : value !== undefined && value !== null
+    ));
     const hasPortfolioContent = Boolean(
-      portfolioDraftQuery.data?.draft.introduction?.trim() ||
-        (portfolioDraftQuery.data?.draft.entries?.length ?? 0) > 0,
+      (portfolioDraftQuery.data?.draft.entries?.length ?? 0) > 0,
     );
-    const hasSubstantiveContent =
-      versions.length > 0 ||
-      work.currentVersionNumber > 0 ||
-      (work.type === "report" ? hasReportFields : hasPortfolioContent);
+    const hasSubstantiveContent = work.type === "report" ? hasReportFields : hasPortfolioContent;
 
     return evaluateWorkReadiness({
       workType: work.type === "portfolio" ? "portfolio" : "report",
@@ -188,19 +209,23 @@ export default function WorkDetail() {
         id: asset.id,
         kind: asset.kind === "file" || asset.kind === "link" || asset.kind === "text" ? asset.kind : "text",
         title: asset.title,
+        role: asset.role,
+        scanStatus: asset.scanStatus,
+        verificationStatus: asset.verificationStatus,
+        verifiedByName: asset.verifiedByName,
+        verifiedAt: asset.verifiedAt,
+        observedAt: asset.observedAt,
       })),
       hasAcademicContext: Boolean(work.academicYearId || work.academicContext?.yearLabel),
       hasSubstantiveContent,
       versionCount: versions.length || work.currentVersionNumber,
-      linkedStandardsCount: firstAssetStandardsQuery.data?.length ?? 0,
+      linkedStandardsCount: work.linkedStandardsCount,
     });
   }, [
     workQuery.data,
     versions.length,
-    reportDraftQuery.data?.draft.fields,
-    portfolioDraftQuery.data?.draft.introduction,
-    portfolioDraftQuery.data?.draft.entries,
-    firstAssetStandardsQuery.data?.length,
+    reportDraftQuery.data,
+    portfolioDraftQuery.data,
   ]);
 
   useEffect(() => {
@@ -210,14 +235,14 @@ export default function WorkDetail() {
   }, [workQuery.data?.academicYearId, workQuery.data?.academicTermId]);
 
   if (!validWorkId) {
-    return <div className="min-h-screen bg-[#F8FAFC] p-8 text-sm text-red-700" dir="rtl">معرّف العمل غير صالح.</div>;
+    return <main className="min-h-screen bg-[#F8FAFC] p-8 text-sm text-red-700" dir="rtl">معرّف العمل غير صالح.</main>;
   }
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-24 lg:pb-10" dir="rtl">
       <AppSidebar currentPath={location} />
-      <main className="lg:mr-72">
-        <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+      <main className="min-w-0 lg:mr-72">
+        <div className="mx-auto max-w-6xl min-w-0 px-4 py-8 sm:px-6 sm:py-10">
           <button type="button" onClick={() => setLocation("/work")} className="mr-12 inline-flex min-h-11 items-center gap-2 text-sm font-bold text-slate-700 hover:text-teal-700 lg:mr-0">
             <ArrowRight className="h-4 w-4" /> العودة إلى أعمالي
           </button>
@@ -226,8 +251,8 @@ export default function WorkDetail() {
             <div role="status" className="mt-8 flex items-center justify-center rounded-2xl border border-slate-200 bg-white py-16 text-sm text-slate-600"><Loader2 className="ml-2 h-4 w-4 animate-spin" />جاري تحميل العمل...</div>
           )}
           {workQuery.error && (
-            <div role="alert" className="mt-8 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
-              <p>{workQuery.error.message}</p>
+            <div role="alert" className="mt-8 min-w-0 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
+              <p className="[overflow-wrap:anywhere]">{workQuery.error.message}</p>
               <button
                 type="button"
                 disabled={workQuery.isFetching}
@@ -241,34 +266,51 @@ export default function WorkDetail() {
 
           {workQuery.data && (
             <>
-              <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              <section className="mt-6 min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                 <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="flex items-start gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
                       {workQuery.data.type === "report" ? <FileText className="h-5 w-5" /> : <FolderKanban className="h-5 w-5" />}
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">{statusLabel[workQuery.data.status]}</span>
                         <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800">نسخة {workQuery.data.currentVersionNumber}</span>
                       </div>
                       <h1 className="mt-3 text-2xl font-black text-slate-950 [overflow-wrap:anywhere]" style={{ fontFamily: "'Tajawal', sans-serif" }}>{workQuery.data.title}</h1>
-                      <div className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                         {workQuery.data.ownerType === "personal" ? <UserRound className="h-3.5 w-3.5" /> : <Building2 className="h-3.5 w-3.5" />}
                         {workQuery.data.ownerType === "personal" ? "ملكية شخصية" : "ملكية مدرسية"}
+                        {workQuery.data.assignment && (
+                          <span className={`max-w-full rounded-full px-2.5 py-0.5 text-[11px] font-bold [overflow-wrap:anywhere] ${workQuery.data.assignment.writable ? "bg-teal-50 text-teal-800" : "bg-amber-100 text-amber-900"}`}>
+                            التكليف: {workQuery.data.assignment.rolePackTitleAr} ({workQuery.data.assignment.writable ? "نشط" : workQuery.data.assignment.effectiveStatus})
+                          </span>
+                        )}
                       </div>
+                      {workQuery.data.assignment && !workQuery.data.assignment.writable && (
+                        <p role="status" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950 [overflow-wrap:anywhere]">
+                          هذا التكليف منتهٍ أو مسحوب أو معاد إسناده؛ الأعمال المعتمدة السابقة محفوظة للقراءة فقط ولا يمكن تعديل العمل أو تثبيت نسخة جديدة.
+                        </p>
+                      )}
                     </div>
                   </div>
-                  <div className="flex flex-col gap-3 sm:items-end">
+                  <div className="flex min-w-0 flex-col gap-3 sm:w-full sm:max-w-[16rem] md:max-w-[20rem] lg:max-w-[18rem] xl:max-w-md sm:items-end">
                     {isSelfEvaluationWork && (
                       <button type="button" onClick={() => setLocation(`/self-evaluation?cycleId=${workId}`)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-800">
                         <ClipboardCheck className="h-4 w-4" /> فتح في وحدة التقويم الذاتي
                       </button>
                     )}
                     {workQuery.data.type === "report" && (
-                      <button type="button" onClick={() => setLocation(`/work/${workId}/report`)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-800">
-                        <PencilLine className="h-4 w-4" /> فتح محرر التقرير
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={() => setLocation(`/work/${workId}/report`)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-800">
+                          <PencilLine className="h-4 w-4" /> فتح محرر التقرير
+                        </button>
+                        {workQuery.data.viewerCanWrite && (
+                          <button type="button" onClick={() => setLocation(`/assistant?workId=${workId}`)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-bold text-teal-900 hover:bg-teal-100">
+                            استكمال بمساعد التقارير
+                          </button>
+                        )}
+                      </div>
                     )}
                     {workQuery.data.ownerType === "organization" &&
                       workQuery.data.viewerIsCreator &&
@@ -285,21 +327,21 @@ export default function WorkDetail() {
                         </button>
                       )}
                     {copyToPersonal.error && (
-                      <p role="alert" className="text-xs text-red-700">{copyToPersonal.error.message}</p>
+                      <p role="alert" className="w-full max-w-md text-xs text-red-700 [overflow-wrap:anywhere]">{copyToPersonal.error.message}</p>
                     )}
-                    <div className="max-w-md rounded-xl border border-teal-100 bg-teal-50 px-4 py-3 text-xs leading-6 text-teal-900">
+                    <div className="w-full max-w-md rounded-xl border border-teal-100 bg-teal-50 px-4 py-3 text-xs leading-6 text-teal-900">
                       الشواهد تبقى أصولًا مستقلة. إزالة الربط من هذا العمل لا تحذف الأصل من المكتبة.
-                      {workQuery.data.ownerType === "organization" && " عند الانتقال بين المدارس يمكنك نسخ هيكل المسودة لمساحتك الشخصية دون نقل شواهد المدرسة أو اعتماداتها."}
+                      {workQuery.data.ownerType === "organization" && " تنشئ نسخة الهيكل مسودة شخصية بعنوان جديد وحقول فارغة. يبقى النص والشواهد في المدرسة. يُستخدم القالب العام إذا كان قالب المدرسة خارج كتالوج سيرس."}
                     </div>
                   </div>
                 </div>
               </section>
 
-              <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_0.8fr]">
-                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                  <div className="flex items-center justify-between gap-3">
-                    <div><p className="text-xs font-bold text-teal-700">إعادة الاستخدام</p><h2 className="mt-1 text-lg font-bold text-slate-950">الشواهد المرتبطة</h2></div>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">{workQuery.data.assets.length} شاهد</span>
+              <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)]">
+                <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0"><p className="text-xs font-bold text-teal-700">إعادة الاستخدام</p><h2 className="mt-1 text-lg font-bold text-slate-950">الشواهد المرتبطة</h2></div>
+                    <span className="max-w-full rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 [overflow-wrap:anywhere]">{workQuery.data.assets.length} شاهد</span>
                   </div>
 
                   {isSelfEvaluationWork ? (
@@ -308,28 +350,53 @@ export default function WorkDetail() {
                     </p>
                   ) : (
                     <>
-                      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-                        <select
-                          aria-label="اختر شاهدًا من المكتبة"
-                          disabled={!workQuery.data.viewerCanWrite}
-                          value={selectedAssetId ?? ""}
-                          onChange={event => setSelectedAssetId(Number(event.target.value) || undefined)}
-                          className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm disabled:opacity-50"
-                        >
-                          <option value="">اختر شاهدًا من المكتبة</option>
-                          {availableAssets.map(asset => <option key={asset.id} value={asset.id}>{asset.title} — {asset.kind}</option>)}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => selectedAssetId && linkAsset.mutate({ workItemId: workId, assetId: selectedAssetId, role: "evidence" })}
-                          disabled={!workQuery.data.viewerCanWrite || !selectedAssetId || linkAsset.isPending}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50"
-                        >
-                          {linkAsset.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} ربط الشاهد
-                        </button>
+                      <div className="mt-4 space-y-2">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                          <select
+                            aria-label="اختر شاهدًا من المكتبة"
+                            disabled={!workQuery.data.viewerCanWrite}
+                            value={selectedAssetId ?? ""}
+                            onChange={event => setSelectedAssetId(Number(event.target.value) || undefined)}
+                            className="w-full min-w-0 max-w-full sm:flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm disabled:opacity-50"
+                          >
+                            <option value="">اختر شاهدًا من المكتبة</option>
+                            {availableAssets.map(asset => <option key={asset.id} value={asset.id}>{asset.title} — {asset.kind}</option>)}
+                          </select>
+                          <select
+                            aria-label="دور الشاهد"
+                            disabled={!workQuery.data.viewerCanWrite}
+                            value={selectedAssetRole}
+                            onChange={event => setSelectedAssetRole(event.target.value as WorkAssetRole)}
+                            className="w-full min-w-0 max-w-full sm:w-auto rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold disabled:opacity-50"
+                          >
+                            <option value="supporting_material">مادة مساندة</option>
+                            <option value="execution_proof">دليل تنفيذ</option>
+                          </select>
+                          <input
+                            type="date"
+                            aria-label="تاريخ الملاحظة أو التنفيذ"
+                            disabled={!workQuery.data.viewerCanWrite}
+                            value={selectedObservedAt}
+                            onChange={event => setSelectedObservedAt(event.target.value)}
+                            className="w-full min-w-0 max-w-full sm:w-auto rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs disabled:opacity-50"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => selectedAssetId && linkAsset.mutate({
+                              workItemId: workId,
+                              assetId: selectedAssetId,
+                              role: selectedAssetRole,
+                              observedAt: selectedObservedAt ? new Date(`${selectedObservedAt}T00:00:00Z`) : undefined,
+                            })}
+                            disabled={!workQuery.data.viewerCanWrite || !selectedAssetId || linkAsset.isPending}
+                            className="inline-flex min-h-11 w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                          >
+                            {linkAsset.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} ربط الشاهد
+                          </button>
+                        </div>
                       </div>
-                      {linkAsset.error && <p role="alert" className="mt-2 text-xs text-red-700">{linkAsset.error.message}</p>}
-                      {unlinkAsset.error && <p role="alert" className="mt-2 text-xs text-red-700">{unlinkAsset.error.message}</p>}
+                      {linkAsset.error && <p role="alert" className="mt-2 text-xs text-red-700 [overflow-wrap:anywhere]">{linkAsset.error.message}</p>}
+                      {unlinkAsset.error && <p role="alert" className="mt-2 text-xs text-red-700 [overflow-wrap:anywhere]">{unlinkAsset.error.message}</p>}
                     </>
                   )}
 
@@ -338,9 +405,21 @@ export default function WorkDetail() {
                   ) : (
                     <div className="mt-5 space-y-3">
                       {workQuery.data.assets.map(asset => (
-                        <div key={`${asset.id}-${asset.role}`} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3">
+                        <div key={`${asset.id}-${asset.role}`} className="flex min-w-0 items-start gap-3 rounded-xl border border-slate-200 p-3">
                           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-600"><Link2 className="h-4 w-4" /></div>
-                          <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-slate-900">{asset.title}</p><p className="mt-0.5 text-xs text-slate-600">{asset.kind} · {asset.role}</p></div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-bold text-slate-900">{asset.title}</p>
+                            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="max-w-full rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 [overflow-wrap:anywhere]">{formatWorkAssetRoleAr(asset.role)}</span>
+                              <span className="max-w-full rounded bg-cyan-50 px-2 py-0.5 font-semibold text-cyan-800 [overflow-wrap:anywhere]">{formatScanStatusAr(asset.scanStatus, asset.kind)}</span>
+                              <span className={`max-w-full rounded px-2 py-0.5 font-semibold [overflow-wrap:anywhere] ${asset.verificationStatus === "verified" ? "bg-emerald-50 text-emerald-800" : asset.verificationStatus === "rejected_relevance" ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>
+                                {formatVerificationStatusAr(asset.verificationStatus, asset.verifiedByName)}
+                              </span>
+                              {asset.viaShareGrant && (
+                                <span className="max-w-full rounded bg-teal-50 px-2 py-0.5 font-semibold text-teal-800 [overflow-wrap:anywhere]">منقول بإذن المدرسة · منزوع بيانات الطلاب</span>
+                              )}
+                            </div>
+                          </div>
                           {workQuery.data.viewerCanWrite && (
                             <button type="button" onClick={() => unlinkAsset.mutate({ workItemId: workId, assetId: asset.id, role: asset.role })} disabled={unlinkAsset.isPending} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50" aria-label={`إزالة ربط ${asset.title}`}><Trash2 className="h-4 w-4" /></button>
                           )}
@@ -350,19 +429,19 @@ export default function WorkDetail() {
                   )}
                 </section>
 
-                <div className="space-y-6">
+                <div className="min-w-0 space-y-6">
                   {readiness && (
                     <section
                       aria-label="فحص جاهزية الشواهد قبل التقديم"
-                      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+                      className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <p className="text-xs font-bold text-teal-700">فحص استرشادي غير مانع</p>
                           <h2 className="mt-1 text-base font-bold text-slate-950">فحص جاهزية الشواهد قبل التقديم</h2>
                         </div>
                         <span
-                          className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                          className={`max-w-full rounded-full border px-2.5 py-1 text-[11px] font-bold [overflow-wrap:anywhere] ${
                             readiness.status === "ready"
                               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                               : readiness.status === "needs_attention"
@@ -374,19 +453,22 @@ export default function WorkDetail() {
                         </span>
                       </div>
 
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2">
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                            readiness.verifiedFileCount > 0
+                          className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold [overflow-wrap:anywhere] ${
+                            readiness.linkedFileCount > 0
                               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                               : "border-amber-200 bg-amber-50 text-amber-900"
                           }`}
                         >
-                          <ShieldCheck className="h-3 w-3" />
+                          <Paperclip className="h-3 w-3 shrink-0" />
                           {readiness.proofBadge}
                         </span>
-                        <span className="text-[11px] text-slate-600">
-                          ملفات موثّقة: {readiness.verifiedFileCount} · روابط/نصوص: {readiness.supportingAssetCount}
+                        <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700 [overflow-wrap:anywhere]">
+                          {readiness.verificationBadge}
+                        </span>
+                        <span className="max-w-full text-[11px] text-slate-600 [overflow-wrap:anywhere]">
+                          ملفات مرتبطة: {readiness.linkedFileCount} · روابط/نصوص: {readiness.supportingAssetCount}
                         </span>
                       </div>
 
@@ -403,9 +485,9 @@ export default function WorkDetail() {
                             ) : (
                               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                             )}
-                            <div>
-                              <p className="font-bold text-slate-900">{check.label}</p>
-                              <p className="mt-0.5 leading-5 text-slate-600">{check.detail}</p>
+                            <div className="min-w-0 flex-1">
+                              <p className="font-bold text-slate-900 [overflow-wrap:anywhere]">{check.label}</p>
+                              <p className="mt-0.5 leading-5 text-slate-600 [overflow-wrap:anywhere]">{check.detail}</p>
                             </div>
                           </li>
                         ))}
@@ -414,7 +496,7 @@ export default function WorkDetail() {
                   )}
 
                   {workQuery.data.type === "report" ? (
-                    <section className="rounded-2xl border border-teal-200 bg-teal-50 p-5 shadow-sm sm:p-6">
+                    <section className="min-w-0 rounded-2xl border border-teal-200 bg-teal-50 p-5 shadow-sm sm:p-6">
                       <p className="text-xs font-bold text-teal-800">مصدر الحقيقة</p>
                       <h2 className="mt-1 text-lg font-bold text-slate-950">أنشئ النسخة من محرر التقرير</h2>
                       <p className="mt-2 text-xs leading-6 text-slate-700">حتى تحتوي النسخة على النص والقالب والشواهد معًا، لا يسمح هذا المسار بإنشاء لقطة تقرير ناقصة. افتح المحرر واحفظ التقرير ثم أنشئ النسخة هناك.</p>
@@ -423,10 +505,10 @@ export default function WorkDetail() {
                       </button>
                     </section>
                   ) : isSelfEvaluationWork ? (
-                    <section className="rounded-2xl border border-teal-200 bg-teal-50 p-5 shadow-sm sm:p-6">
+                    <section className="min-w-0 rounded-2xl border border-teal-200 bg-teal-50 p-5 shadow-sm sm:p-6">
                       <p className="text-xs font-bold text-teal-800">وحدة مستقلة</p>
                       <h2 className="mt-1 text-lg font-bold text-slate-950">تُدار هذه الدورة من صفحة التقويم الذاتي</h2>
-                      <p className="mt-2 text-xs leading-6 text-slate-700">انتقل إلى صفحة التقويم الذاتي وخطة التحسين لاستعراض المؤشرات الرسمية والمبررات الواقعية وإجراءات التحسين المرتبطة.</p>
+                      <p className="mt-2 text-xs leading-6 text-slate-700">انتقل إلى صفحة التقويم الذاتي وخطة التحسين لاستعراض مؤشرات الدورة والمبررات الواقعية وإجراءات التحسين المرتبطة.</p>
                       <button type="button" onClick={() => setLocation(`/self-evaluation?cycleId=${workId}`)} className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800">
                         <ClipboardCheck className="h-4 w-4" /> فتح في وحدة التقويم الذاتي
                       </button>
@@ -440,7 +522,7 @@ export default function WorkDetail() {
                         ownerOrganizationId={workQuery.data.ownerOrganizationId ?? null}
                         canWrite={workQuery.data.viewerCanWrite && workQuery.data.status !== "archived"}
                       />
-                      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                      <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                         <p className="text-xs font-bold text-teal-700">ملف الإنجاز المحلي</p>
                         <h2 className="mt-1 text-lg font-bold text-slate-950">المحتوى غير مرتبط بهذه النسخة السحابية</h2>
                         <p className="mt-2 text-xs leading-6 text-slate-600">هذا العمل يحتفظ حاليًا ببيانات وصفية وشواهد فقط، وليس نسخة مكتملة من محتوى ملف الإنجاز المحلي. لن ننشئ نسخة ناقصة أو نكتب إلى قاعدة البيانات تلقائيًا.</p>
@@ -455,19 +537,19 @@ export default function WorkDetail() {
                   {workQuery.data.ownerType === "organization" &&
                     workQuery.data.viewerCanWrite &&
                     !(workQuery.data.type === "portfolio" && versions.length === 0) && (
-                      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                      <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                         <p className="text-xs font-bold text-teal-700">مراجعة مدرسية</p>
                         <h2 className="mt-1 text-lg font-bold text-slate-950">إرسال نسخة للمراجعة</h2>
                         <p className="mt-2 text-xs leading-6 text-slate-600">اختر نسخة محفوظة ومراجعًا مؤهلًا من نفس المدرسة. لن تتغير النسخة إذا عدّلت العمل بعد الإرسال.</p>
 
                         <label className="mt-4 block text-xs font-bold text-slate-700">النسخة</label>
-                        <select value={selectedVersionId ?? ""} onChange={event => setSelectedVersionId(Number(event.target.value) || undefined)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                        <select value={selectedVersionId ?? ""} onChange={event => setSelectedVersionId(Number(event.target.value) || undefined)} className="mt-2 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
                           <option value="">اختر نسخة ثابتة</option>
                           {versions.map(version => <option key={version.id} value={version.id}>نسخة {version.versionNumber}{version.reason ? ` — ${version.reason}` : ""}</option>)}
                         </select>
 
                         <label className="mt-4 block text-xs font-bold text-slate-700">المراجع</label>
-                        <select value={selectedReviewerId ?? ""} onChange={event => setSelectedReviewerId(Number(event.target.value) || undefined)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                        <select value={selectedReviewerId ?? ""} onChange={event => setSelectedReviewerId(Number(event.target.value) || undefined)} className="mt-2 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
                           <option value="">اختر المراجع</option>
                           {reviewers.map(reviewer => <option key={reviewer.userId} value={reviewer.userId}>{reviewer.name || `مستخدم ${reviewer.userId}`} — {reviewer.role}</option>)}
                         </select>
@@ -476,18 +558,18 @@ export default function WorkDetail() {
                         <button type="button" onClick={() => selectedVersionId && selectedReviewerId && requestReview.mutate({ workVersionId: selectedVersionId, reviewerUserId: selectedReviewerId })} disabled={!selectedVersionId || !selectedReviewerId || requestReview.isPending} className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50">
                           {requestReview.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} إرسال للمراجعة
                         </button>
-                        {requestReview.error && <p role="alert" className="mt-3 text-xs text-red-700">{requestReview.error.message}</p>}
+                        {requestReview.error && <p role="alert" className="mt-3 text-xs text-red-700 [overflow-wrap:anywhere]">{requestReview.error.message}</p>}
                       </section>
                     )}
 
-                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                  <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                     <div className="flex items-center gap-2">
-                      <CalendarDays className="h-4 w-4 text-teal-700" />
+                      <CalendarDays className="h-4 w-4 shrink-0 text-teal-700" />
                       <h2 className="text-base font-bold text-slate-950">السنة والفصل الدراسي</h2>
                     </div>
-                    <p className="mt-1 text-xs leading-6 text-slate-600">
+                    <p className="mt-1 text-xs leading-6 text-slate-600 [overflow-wrap:anywhere]">
                       السياق الحالي:{" "}
-                      <span className="font-bold text-teal-800">
+                      <span className="max-w-full font-bold text-teal-800 [overflow-wrap:anywhere]">
                         {workQuery.data.academicContext
                           ? `${workQuery.data.academicContext.yearLabel}${workQuery.data.academicContext.termLabel ? ` · ${workQuery.data.academicContext.termLabel}` : ""}`
                           : "دون سنة دراسية محددة"}
@@ -505,7 +587,7 @@ export default function WorkDetail() {
                             setEditYearId(Number(event.target.value) || undefined);
                             setEditTermId(undefined);
                           }}
-                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal disabled:opacity-50"
+                          className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal disabled:opacity-50"
                         >
                           <option value="">دون سنة دراسية</option>
                           {scopeYears.map(year => (
@@ -523,7 +605,7 @@ export default function WorkDetail() {
                             setYearSavedNotice(false);
                             setEditTermId(Number(event.target.value) || undefined);
                           }}
-                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal disabled:opacity-50"
+                          className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal disabled:opacity-50"
                         >
                           <option value="">دون فصل محدد</option>
                           {chosenYear?.terms.map(term => (
@@ -551,7 +633,7 @@ export default function WorkDetail() {
                         <p role="status" className="text-xs font-semibold text-teal-800">تم تحديث السنة والفصل الدراسي.</p>
                       )}
                       {updateWork.error && (
-                        <p role="alert" className="text-xs text-red-700">{updateWork.error.message}</p>
+                        <p role="alert" className="text-xs text-red-700 [overflow-wrap:anywhere]">{updateWork.error.message}</p>
                       )}
                     </div>
                   </section>

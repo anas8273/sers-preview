@@ -1,36 +1,37 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, BookOpen, CheckCircle2, Clock3, Database, Laptop, Search, SlidersHorizontal, Wrench } from "lucide-react";
+import { ArrowRight, Ban, BookOpen, Clock3, Database, Laptop, Search, SlidersHorizontal, Wrench } from "lucide-react";
 import { useLocation } from "wouter";
 import {
+  CATALOG_HONEST_META,
+  CATALOG_HONEST_STATUSES,
+  resolveCatalogBoundaryNote,
+  resolveCatalogCardStatus,
+  type CatalogHonestStatus,
+} from "@shared/catalog-status";
+import {
+  expandArabicQueryTerms,
   getServiceAvailability,
-  getSectionEntryRoute,
+  getServiceEntryRoute,
+  getServiceDescription,
+  normalizeArabicText,
   sections,
   USER_ROLES,
-  type ServiceAvailability,
   type UserRole,
 } from "@/lib/data";
 
-const availabilityMeta: Record<ServiceAvailability, { label: string; description: string; className: string }> = {
-  server: { label: "محفوظ في مساحة العمل", description: "السجل المرتبط بالحساب ومساحة العمل", className: "bg-blue-50 text-blue-700 border-blue-200" },
-  partial: { label: "مرتبط جزئياً", description: "قدرات تفاعلية مع حدود معلنة أو حفظ محلي", className: "bg-amber-50 text-amber-700 border-amber-200" },
-  local: { label: "محلي على جهازك", description: "تبقى البيانات في هذه الأداة/الجهاز ولا تُعد سجلاً خادمياً", className: "bg-slate-100 text-slate-700 border-slate-200" },
-  catalog: { label: "كتالوج غير منشور", description: "العنصر محفوظ في الكتالوج فقط؛ لا يوجد شراء أو تنزيل منشور", className: "bg-pink-50 text-pink-700 border-pink-200" },
-  planned: { label: "قيد الإعداد", description: "لا يوجد route تشغيلي مثبت لهذه الخدمة بعد", className: "bg-gray-100 text-gray-600 border-gray-200" },
-};
-
-const availabilityIcon: Record<ServiceAvailability, typeof Database> = {
-  server: Database,
-  partial: CheckCircle2,
-  local: Laptop,
-  catalog: BookOpen,
+const statusIcon: Record<CatalogHonestStatus, typeof Database> = {
+  cloud_saved: Database,
+  local_tool: Laptop,
+  store_pending_o001: BookOpen,
   planned: Clock3,
+  excluded: Ban,
 };
 
-type AvailabilityFilter = "all" | ServiceAvailability;
+type AvailabilityFilter = "all" | CatalogHonestStatus;
 
 export default function CatalogPage() {
   const [, navigate] = useLocation();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
   const [role, setRole] = useState<UserRole>("all");
   const [availability, setAvailability] = useState<AvailabilityFilter>("all");
 
@@ -40,13 +41,16 @@ export default function CatalogPage() {
   );
 
   const filteredEntries = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase();
+    const queryTerms = expandArabicQueryTerms(query);
     return entries.filter(({ section, service }) => {
-      const matchesQuery = !normalizedQuery || [service.title, service.description, section.title, ...(service.tags ?? [])]
-        .some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
+      const haystack = [service.title, service.description, section.title, ...(service.tags ?? [])]
+        .map((value) => normalizeArabicText(value))
+        .join(" ");
+      const matchesQuery = queryTerms.length === 0 || queryTerms.some((term) => haystack.includes(term));
       const matchesRole = role === "all" || !service.roles || service.roles.includes("all") || service.roles.includes(role);
-      const serviceAvailability = getServiceAvailability(section, service);
-      return matchesQuery && matchesRole && (availability === "all" || serviceAvailability === availability);
+      const route = getServiceEntryRoute(section, service);
+      const honestStatus = resolveCatalogCardStatus(section.id, service, Boolean(route));
+      return matchesQuery && matchesRole && (availability === "all" || honestStatus === availability);
     });
   }, [availability, entries, query, role]);
 
@@ -88,16 +92,16 @@ export default function CatalogPage() {
             </label>
             <label className="flex items-center gap-2 text-sm text-slate-600">
               <span className="whitespace-nowrap">الدور</span>
-              <select value={role} onChange={(event) => setRole(event.target.value as UserRole)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal-400">
+              <select value={role} onChange={(event) => setRole(event.target.value as UserRole)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500">
                 {USER_ROLES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
             </label>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-slate-400" aria-hidden="true" />
-            {(["all", "server", "partial", "local", "catalog", "planned"] as AvailabilityFilter[]).map((value) => (
+            {(["all", ...CATALOG_HONEST_STATUSES] as AvailabilityFilter[]).map((value) => (
               <button key={value} type="button" onClick={() => setAvailability(value)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${availability === value ? "border-teal-600 bg-teal-700 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-teal-300"}`}>
-                {value === "all" ? "كل الحالات" : availabilityMeta[value].label}
+                {value === "all" ? "كل الحالات" : CATALOG_HONEST_META[value].label}
               </button>
             ))}
           </div>
@@ -117,25 +121,36 @@ export default function CatalogPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {filteredEntries.map(({ section, service }) => {
-              const status = getServiceAvailability(section, service);
-              const meta = availabilityMeta[status];
-              const Icon = availabilityIcon[status];
-              const route = status !== "catalog" && status !== "planned" ? getSectionEntryRoute(section) : undefined;
-              const interactive = Boolean(route && (service.mode === "interactive" || service.mode === "both"));
+              const legacyAvailability = getServiceAvailability(section, service);
+              const route = getServiceEntryRoute(section, service);
+              const honestStatus = resolveCatalogCardStatus(section.id, service, Boolean(route));
+              const meta = CATALOG_HONEST_META[honestStatus];
+              const Icon = statusIcon[honestStatus];
+              const boundaryNote = resolveCatalogBoundaryNote(service.id);
+              const interactive = Boolean(meta.executable && route && (service.mode === "interactive" || service.mode === "both"));
               return (
-                <article key={service.id} className="flex min-h-[220px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md">
-                  <div className="mb-3 flex items-start justify-between gap-3">
+                <article key={service.id} data-card-id={service.id} className="flex min-h-[220px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md">
+                  <div className="mb-3 flex items-start justify-between gap-2 flex-wrap">
                     <span className="rounded-full px-2.5 py-1 text-[10px] font-bold text-white" style={{ backgroundColor: section.color }}>{section.title}</span>
-                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold ${meta.className}`} title={meta.description}><Icon className="h-3 w-3" />{meta.label}</span>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold ${meta.className}`} title={meta.description}><Icon className="h-3 w-3" />{meta.label}</span>
+                      {legacyAvailability === "partial" && honestStatus === "local_tool" && (
+                        <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          مرتبط جزئياً
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <h2 className="text-base font-bold text-slate-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>{service.title}</h2>
-                  <p className="mt-2 flex-1 text-sm leading-6 text-slate-500">{service.description}</p>
+                  <p className="mt-2 flex-1 text-sm leading-6 text-slate-500">{getServiceDescription(service)}</p>
                   <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
                     <span className="text-xs text-slate-500">{service.price > 0 ? `${service.price} ر.س — ${meta.label}` : meta.label}</span>
                     {interactive ? (
                       <button type="button" onClick={() => navigate(route!)} className="min-h-11 rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800">فتح الأداة</button>
                     ) : (
-                      <span className="text-xs font-semibold text-slate-600">لا يوجد فتح منشور</span>
+                      <span className="text-xs font-semibold text-slate-600">
+                        {boundaryNote ?? "لا يوجد فتح منشور"}
+                      </span>
                     )}
                   </div>
                 </article>

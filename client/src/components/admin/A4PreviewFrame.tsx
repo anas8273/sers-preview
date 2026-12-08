@@ -43,13 +43,7 @@ function injectParentStyles(iframeDoc: Document) {
     iframeDoc.head.appendChild(style.cloneNode(true));
   });
 
-  // 3. Ensure Google Fonts are loaded (Cairo, Tajawal — critical for Arabic)
-  const fontLink = iframeDoc.createElement('link');
-  fontLink.rel = 'stylesheet';
-  fontLink.href = 'https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800;900&family=Tajawal:wght@300;400;500;700;800;900&family=Noto+Kufi+Arabic:wght@400;500;600;700;800;900&family=Amiri:wght@400;700&family=Almarai:wght@300;400;700;800&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&display=swap';
-  iframeDoc.head.appendChild(fontLink);
-
-  // 4. Copy CSS custom properties from parent :root
+  // 3. Copy CSS custom properties from parent :root
   const rootStyles = getComputedStyle(document.documentElement);
   const cssVars: string[] = [];
   for (let i = 0; i < rootStyles.length; i++) {

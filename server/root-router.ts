@@ -9,6 +9,9 @@ import { evidenceUploadRouter } from "./evidence-upload-router";
 import { notificationRouter } from "./notification-router";
 import { workVersionDocxRouter } from "./work-version-docx-router";
 import { aiAccessRouter } from "./ai-admission";
+import { assignmentRouter } from "./assignment-router";
+import { shareGrantRouter } from "./share-grant-router";
+import { supportRouter } from "./support-router";
 
 const domainRootRouter = router({ domain: domainRouter });
 const publicOutputRootRouter = router({ publicOutput: publicOutputRouter });
@@ -21,6 +24,15 @@ export const appRouter = mergeRouters(
   publicOutputRootRouter,
   reviewSupportRootRouter,
   shareOutputRootRouter,
-  router({ account: accountRouter, evidenceUpload: evidenceUploadRouter, notification: notificationRouter, workVersionDocx: workVersionDocxRouter, aiAccess: aiAccessRouter }),
+  router({
+    account: accountRouter,
+    evidenceUpload: evidenceUploadRouter,
+    notification: notificationRouter,
+    workVersionDocx: workVersionDocxRouter,
+    aiAccess: aiAccessRouter,
+    assignment: assignmentRouter,
+    shareGrant: shareGrantRouter,
+    support: supportRouter,
+  }),
 );
 export type AppRouter = typeof appRouter;

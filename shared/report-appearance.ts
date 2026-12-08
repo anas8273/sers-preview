@@ -37,6 +37,37 @@ export const REPORT_SCHOOL_LOGO_MAX_BASE64 = 96_000;
 export const REPORT_SCHOOL_LOGO_MAX_DIMENSION = 320;
 export const REPORT_MINISTRY_LOGO_ALT = "شعار وزارة التعليم";
 export const REPORT_SCHOOL_LOGO_ALT = "شعار المدرسة";
+export const ZERO_WIDTH_AND_BIDI_RE =
+  /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+const ARABIC_DIACRITICS_AND_TATWEEL_RE =
+  /[\u0610-\u061A\u0640\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7-\u06E8\u06EA-\u06ED]/g;
+
+export function normalizeMinistryClaimText(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(ZERO_WIDTH_AND_BIDI_RE, "")
+    .replace(ARABIC_DIACRITICS_AND_TATWEEL_RE, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/[\u0649\u06CC]/g, "ي")
+    .replace(/\u06A9/g, "ك")
+    .replace(/[\u2010-\u2015\u2212_\-./\\|:：;،؛,!?()[\]{}"'«»•·]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export const FORBIDDEN_MINISTRY_CLAIM_PATTERN =
+  /(?:ال)?معتمد(?:[ةها]|ات|ون|ين)?(?:\s+رسمي(?:ا)?)?(?:\s*[:：]\s*|\s+)(?:من|لدي|لدى|عن)(?:\s*[:：]\s*|\s+)(?:(?:قبل|طرف)(?:\s*[:：]\s*|\s+))?(?:الوزار[ةه]|وزار[ةه]\s+التعليم)/;
+
+export function hasForbiddenMinistryClaim(value: string): boolean {
+  return FORBIDDEN_MINISTRY_CLAIM_PATTERN.test(normalizeMinistryClaimText(value));
+}
+
+export function assertNoForbiddenMinistryClaim(value: string, label = "النص"): string {
+  if (hasForbiddenMinistryClaim(value)) {
+    throw new Error(`لا يجوز إدراج ادعاء «معتمد من الوزارة» أو «معتمد من وزارة التعليم» في ${label}`);
+  }
+  return value;
+}
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
 const TYPED_IDENTITY_KEYS = new Set([
@@ -52,6 +83,9 @@ function cleanIdentityText(value: unknown, fieldName: string): string | undefine
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value !== "string") throw new Error(`Field ${fieldName} must be text`);
   const cleaned = value.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, REPORT_IDENTITY_TEXT_LIMIT);
+  if (cleaned && hasForbiddenMinistryClaim(cleaned)) {
+    throw new Error(`لا يجوز إدراج ادعاء «معتمد من الوزارة» أو «معتمد من وزارة التعليم» في ${fieldName}`);
+  }
   return cleaned || undefined;
 }
 

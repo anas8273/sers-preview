@@ -1,20 +1,36 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const processMock = vi.hoisted(() => ({ spawn: vi.fn() }));
+const fsMock = vi.hoisted(() => ({ existsSync: vi.fn() }));
 vi.mock("node:child_process", () => processMock);
-import { pdfPageCount, runPoppler } from "./render-limits";
+vi.mock("node:fs", () => fsMock);
+import { hasPopplerBinary, pdfPageCount, runPoppler } from "./render-limits";
 let child: any;
+const originalPlatform = process.platform;
+function setPlatform(platform: NodeJS.Platform) {
+  Object.defineProperty(process, "platform", {
+    value: platform,
+    configurable: true,
+  });
+}
 beforeEach(() => {
   child = new EventEmitter();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
   child.kill = vi.fn();
   processMock.spawn.mockReset().mockReturnValue(child);
+  fsMock.existsSync.mockReset().mockReturnValue(true);
+  setPlatform(originalPlatform);
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  setPlatform(originalPlatform);
+  vi.useRealTimers();
+});
 
 describe("bounded native PDF conversion", () => {
-  it("kills on cancellation and waits for actual child close before releasing", async () => {
+  it("uses /usr/bin/prlimit on POSIX when present and waits for actual child close on cancellation", async () => {
+    setPlatform("linux");
+    fsMock.existsSync.mockImplementation(p => p === "/usr/bin/prlimit");
     const controller = new AbortController();
     const result = runPoppler(
       "pdfinfo",
@@ -43,6 +59,35 @@ describe("bounded native PDF conversion", () => {
         "pdfinfo",
       ])
     );
+  });
+
+  it("falls back to direct bounded spawn with windowsHide on Windows or when prlimit is absent", async () => {
+    setPlatform("win32");
+    fsMock.existsSync.mockReturnValue(false);
+    const controller = new AbortController();
+    const result = runPoppler("pdfinfo", ["C:\\tmp\\out.pdf"], controller.signal);
+    child.stdout.emit("data", Buffer.from("Pages: 2\n"));
+    child.emit("close", 0);
+    await expect(result).resolves.toBe("Pages: 2\n");
+    expect(processMock.spawn).toHaveBeenCalledWith(
+      "pdfinfo",
+      ["C:\\tmp\\out.pdf"],
+      expect.objectContaining({ windowsHide: true })
+    );
+
+    const missing = runPoppler("pdftoppm", ["-png"], new AbortController().signal);
+    child.emit("error", Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    child.emit("close", null);
+    await expect(missing).rejects.toThrow("Document parser is unavailable");
+
+    fsMock.existsSync.mockImplementation(p => String(p).endsWith("pdfinfo.exe"));
+    expect(
+      hasPopplerBinary("pdfinfo", { PATH: "C:\\tools\\poppler\\bin" }, "win32")
+    ).toBe(true);
+    fsMock.existsSync.mockReturnValue(false);
+    expect(
+      hasPopplerBinary("pdfinfo", { PATH: "C:\\tools\\poppler\\bin" }, "win32")
+    ).toBe(false);
   });
 
   it("kills a parser that exceeds its own deadline or output budget", async () => {

@@ -37,8 +37,16 @@ import {
 } from "lucide-react";
 import AppSidebar from "@/components/AppSidebar";
 import InstantReportLab from "@/components/InstantReportLab";
+import RoleDiscoveryHubPanel from "@/components/RoleDiscoveryHubPanel";
+import { useAuth } from "@/_core/hooks/useAuth";
+import {
+  CATALOG_HONEST_META,
+  resolveCatalogCardStatus,
+  resolveSectionHonestStatus,
+} from "@shared/catalog-status";
 import {
   getSectionEntryRoute,
+  getServiceEntryRoute,
   getSectionsByRole,
   getServiceAvailability,
   getTotalServicesCount,
@@ -70,17 +78,17 @@ const coreWorkspaceActions: ActionCard[] = [
   },
   {
     title: "الشواهد والأصول الذكية",
-    description: "ارفع الأصل مرة واحدة وغطِّ عناصر التقييم الـ 7 والمعايير الـ 11 وETEC.",
+    description: "اربط الأصل ببنود أداء المعلم والمعايير المهنية أو معايير مدرستك.",
     path: "/evidence",
     badge: "SmartEvidence",
     icon: Library,
     accent: "bg-cyan-50 text-cyan-700",
   },
   {
-    title: "التقويم الذاتي (تميز)",
-    description: "قيّم مؤشرات هيئة تقويم التعليم الرسمية (48/51 مؤشرًا) ولجنة التقويم وخطة التحسين.",
+    title: "التقويم الذاتي المدرسي",
+    description: "سجّل تقديرات اللجنة وشواهدها، ثم تابع إجراءات التحسين لكل مؤشر.",
     path: "/self-evaluation",
-    badge: "ETEC رسمي",
+    badge: "خطة التحسين",
     icon: ClipboardCheck,
     accent: "bg-emerald-50 text-emerald-700",
   },
@@ -103,16 +111,16 @@ const coreWorkspaceActions: ActionCard[] = [
 ];
 
 const interactiveQuickTools = [
-  { route: "/performance-evidence", title: "شواهد الأداء الوظيفي", desc: "تصنيف ذكي ومعاينة وPDF", color: "#059669", icon: Award },
-  { route: "/certificates", title: "صانع الشهادات", desc: "6 أنواع × 5 ثيمات + PDF", color: "#D97706", icon: Medal },
-  { route: "/portfolio", title: "ملف الإنجاز التفاعلي", desc: "تنظيم السجل المهني وPDF", color: "#7C3AED", icon: FolderOpen },
-  { route: "/grade-analysis", title: "تحليل النتائج", desc: "رسوم بيانية وتقارير فورية", color: "#EA580C", icon: TrendingUp },
-  { route: "/treatment-plans", title: "الخطط العلاجية", desc: "خطط علاجية وإثرائية جاهزة", color: "#DC2626", icon: HeartPulse },
-  { route: "/exams", title: "منصة الاختبارات", desc: "بنك أسئلة وتصحيح إلكتروني", color: "#9333EA", icon: ClipboardCheck },
-  { route: "/school-radio", title: "الإذاعة المدرسية", desc: "توليد إذاعات وطباعة A4", color: "#F59E0B", icon: Radio },
-  { route: "/smart-cv", title: "السيرة الذاتية الذكية", desc: "سيرة احترافية + QR مرفقات", color: "#0891B2", icon: UserCircle },
-  { route: "/covers", title: "أغلفة وفواصل", desc: "6 تصاميم × 5 ألوان جاهزة", color: "#6366F1", icon: BookOpen },
-  { route: "/catalog", title: "كل الخدمات (87)", desc: "بحث شامل وفلاتر التصنيف", color: "#475569", icon: Wrench },
+  { route: "/performance-evidence", title: "شواهد الأداء الوظيفي", desc: "تصنيف ذكي ومعاينة وPDF", badge: "أداة محلية · مرتبط جزئياً", color: "#059669", icon: Award },
+  { route: "/certificates", title: "صانع الشهادات", desc: "6 أنواع × 5 ثيمات + PDF", badge: "أداة محلية", color: "#D97706", icon: Medal },
+  { route: "/portfolio", title: "ملف الإنجاز التفاعلي", desc: "تنظيم السجل المهني وPDF", badge: "أداة محلية", color: "#7C3AED", icon: FolderOpen },
+  { route: "/grade-analysis", title: "تحليل النتائج", desc: "رسوم بيانية وتقارير فورية", badge: "أداة محلية · مرتبط جزئياً", color: "#EA580C", icon: TrendingUp },
+  { route: "/treatment-plans", title: "الخطط العلاجية", desc: "خطط علاجية وإثرائية جاهزة", badge: "أداة محلية", color: "#DC2626", icon: HeartPulse },
+  { route: "/exams", title: "منصة الاختبارات", desc: "بنك أسئلة وتصحيح إلكتروني", badge: "أداة محلية", color: "#9333EA", icon: ClipboardCheck },
+  { route: "/school-radio", title: "الإذاعة المدرسية", desc: "توليد إذاعات وطباعة A4", badge: "أداة محلية", color: "#F59E0B", icon: Radio },
+  { route: "/smart-cv", title: "السيرة الذاتية الذكية", desc: "سيرة احترافية + QR مرفقات", badge: "أداة محلية", color: "#0891B2", icon: UserCircle },
+  { route: "/covers", title: "أغلفة وفواصل", desc: "6 تصاميم × 5 ألوان جاهزة", badge: "أداة محلية", color: "#6366F1", icon: BookOpen },
+  { route: "/catalog", title: "كل الخدمات (87)", desc: "بحث شامل وفلاتر التصنيف", badge: "سحابي محفوظ / محلي", color: "#475569", icon: Wrench },
 ] as const;
 
 const sectionIconMap: Record<string, React.ComponentType<{ className?: string; style?: React.CSSProperties }>> = {
@@ -144,11 +152,11 @@ const roleIconMap: Record<string, React.ComponentType<{ className?: string }>> =
 };
 
 const availabilityBadge: Record<ServiceAvailability, { label: string; className: string }> = {
-  server: { label: "سحابي", className: "bg-teal-50 text-teal-800 border-teal-200" },
-  partial: { label: "تفاعلي", className: "bg-emerald-50 text-emerald-800 border-emerald-200" },
-  local: { label: "تفاعلي محلي", className: "bg-slate-100 text-slate-700 border-slate-200" },
-  catalog: { label: "كتالوج", className: "bg-amber-50 text-amber-800 border-amber-200" },
-  planned: { label: "قريبًا", className: "bg-slate-100 text-slate-500 border-slate-200" },
+  server: { label: "سحابي محفوظ", className: "bg-blue-50 text-blue-700 border-blue-200" },
+  partial: { label: "مرتبط جزئياً", className: "bg-amber-50 text-amber-800 border-amber-200" },
+  local: { label: "أداة محلية", className: "bg-slate-100 text-slate-700 border-slate-200" },
+  catalog: { label: "متجر قادم - يتطلب قرار O001", className: "bg-amber-50 text-amber-800 border-amber-200" },
+  planned: { label: "مخطط", className: "bg-slate-100 text-slate-600 border-slate-200" },
 };
 
 const workflow = [
@@ -160,6 +168,7 @@ const workflow = [
 ];
 
 export default function Home() {
+  const { isAuthenticated } = useAuth();
   const [location, navigate] = useLocation();
   const [selectedRole, setSelectedRole] = useState<UserRole>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -183,14 +192,14 @@ export default function Home() {
       <main className="lg:mr-72">
         <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
           {/* ═══ Rich Unified Hero Banner (1b829d5 visual energy + vNext Cloud Core) ═══ */}
-          <section className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-teal-900 via-teal-800 to-emerald-800 p-6 text-white shadow-lg sm:p-8">
+          <section className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-teal-900 via-teal-800 to-emerald-800 px-5 pt-14 pb-6 text-white shadow-lg sm:p-8">
             <div className="pointer-events-none absolute -left-24 -top-24 h-64 w-64 rounded-full bg-emerald-400/20 blur-3xl" />
             <div className="pointer-events-none absolute -bottom-24 right-10 h-56 w-56 rounded-full bg-cyan-300/15 blur-3xl" />
 
             <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-              <div className="mr-12 max-w-2xl lg:mr-0">
+              <div className="max-w-2xl">
                 <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-bold text-teal-50 backdrop-blur-sm">
-                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                   منصة سيرس SERS — مساحة السجلات والأدوات التعليمية الذكية
                 </div>
                 <h1
@@ -200,32 +209,40 @@ export default function Home() {
                   كل أعمالك وتقاريرك وشواهدك وأدواتك التعليمية في منصة واحدة متكاملة.
                 </h1>
                 <p className="mt-3 text-sm leading-7 text-teal-50/90">
-                  اجمع بين قوة الحفظ السحابي والمراجعة والتقويم الذاتي المدرسي (وفق مؤشرات هيئة تقويم التعليم — تميز) وبين أدواتك التفاعلية اليومية لإنجاز الشهادات والتقارير والخطط والاختبارات بسلاسة.
+                  اجمع بين قوة الحفظ السحابي والمراجعة والتقويم الذاتي المدرسي وبين أدواتك التفاعلية اليومية لإنجاز الشهادات والتقارير والخطط والاختبارات بسلاسة.
                 </p>
 
-                <div className="mt-5 flex flex-wrap gap-2.5">
+                <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:gap-2">
                   <button
                     type="button"
                     onClick={() => navigate("/work")}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-teal-900 shadow-sm transition hover:bg-teal-50"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-3.5 py-2.5 text-xs font-bold text-teal-900 shadow-sm transition hover:bg-teal-50 sm:text-sm"
                   >
-                    <Plus className="h-4 w-4" />
+                    <Plus className="h-4 w-4 shrink-0" />
                     ابدأ عملًا جديدًا
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigate("/self-evaluation")}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/30 bg-white/15 px-4 py-2.5 text-sm font-bold text-white backdrop-blur-sm transition hover:bg-white/25"
+                    onClick={() => navigate("/assistant")}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/15 px-3.5 py-2.5 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25 sm:text-sm"
                   >
-                    <ClipboardCheck className="h-4 w-4" />
-                    التقويم الذاتي (تميز)
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    مساعد التقارير الذكي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/self-evaluation")}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/15 px-3.5 py-2.5 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25 sm:text-sm"
+                  >
+                    <ClipboardCheck className="h-4 w-4 shrink-0" />
+                    التقويم الذاتي المدرسي
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate("/evidence")}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/25 bg-teal-950/25 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-teal-950/40"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/25 bg-teal-950/30 px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-teal-950/45 sm:text-sm"
                   >
-                    <UploadCloud className="h-4 w-4" />
+                    <UploadCloud className="h-4 w-4 shrink-0" />
                     إضافة شاهد
                   </button>
                 </div>
@@ -244,7 +261,7 @@ export default function Home() {
                   </div>
                   <div className="rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur-sm">
                     <p className="text-xl font-black text-amber-300">48 / 51</p>
-                    <p className="text-[11px] text-teal-100">مؤشر ETEC رسمي</p>
+                    <p className="text-[11px] text-teal-100">مؤشرًا في نموذج سيرس بحسب فئة المدرسة</p>
                   </div>
                   <div className="rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur-sm">
                     <p className="text-xl font-black text-emerald-300">PDF + Word</p>
@@ -254,20 +271,21 @@ export default function Home() {
 
                 <label className="relative block">
                   <span className="sr-only">ابحث عن أداة أو خدمة تعليمية</span>
-                  <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-teal-200" />
+                  <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-teal-700" />
                   <input
-                    type="search"
+                    type="text"
+                    role="searchbox"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
                     placeholder="ابحث عن أداة: شهادة، تقويم، اختبار، خطة..."
-                    className="min-h-11 w-full rounded-xl border border-white/25 bg-white/15 py-2.5 pr-10 pl-9 text-xs text-white placeholder:text-teal-100/80 backdrop-blur-sm outline-none focus:border-white focus:bg-white/20"
+                    className="min-h-11 w-full rounded-xl border border-white/40 bg-white/95 py-2.5 pr-10 pl-9 text-xs font-medium text-slate-900 placeholder:text-slate-500 shadow-sm outline-none focus:border-white focus:bg-white focus-visible:ring-2 focus-visible:ring-amber-300"
                   />
                   {isSearching && (
                     <button
                       type="button"
                       aria-label="مسح البحث"
                       onClick={() => setSearchQuery("")}
-                      className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-teal-100 hover:bg-white/20"
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -299,14 +317,21 @@ export default function Home() {
               ) : (
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {searchResults.slice(0, 18).map(({ section, service }) => {
-                    const status = getServiceAvailability(section, service);
-                    const badge = availabilityBadge[status];
-                    const route = getSectionEntryRoute(section) || section.route || "/catalog";
+                    const legacyStatus = getServiceAvailability(section, service);
+                    const route = getServiceEntryRoute(section, service);
+                    const honestStatus = resolveCatalogCardStatus(section.id, service, Boolean(route));
+                    const badge =
+                      honestStatus === "excluded"
+                        ? CATALOG_HONEST_META.excluded
+                        : legacyStatus === "partial"
+                          ? availabilityBadge.partial
+                          : CATALOG_HONEST_META[honestStatus];
+                    const targetRoute = route ?? `/catalog?q=${encodeURIComponent(service.title)}`;
                     return (
                       <button
                         key={service.id}
                         type="button"
-                        onClick={() => navigate(status === "planned" || status === "catalog" ? "/catalog" : route)}
+                        onClick={() => navigate(targetRoute)}
                         className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 text-right transition hover:border-teal-300 hover:bg-white hover:shadow-sm"
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -330,6 +355,8 @@ export default function Home() {
             </section>
           ) : (
             <>
+              {isAuthenticated && <RoleDiscoveryHubPanel compactOnHome />}
+
               {/* ═══ 1. Core Cloud Workspace (vNext) ═══ */}
               <section className="mt-7">
                 <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
@@ -411,6 +438,9 @@ export default function Home() {
                           <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-slate-600">
                             {tool.desc}
                           </p>
+                          <span className="mt-1.5 inline-block rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[9px] font-bold text-slate-700">
+                            {tool.badge}
+                          </span>
                         </div>
                       </button>
                     );
@@ -461,10 +491,10 @@ export default function Home() {
                 <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {filteredSections.map(section => {
                     const Icon = sectionIconMap[section.icon] || FileText;
-                    const status = section.comingSoon
-                      ? "planned"
-                      : getServiceAvailability(section, section.services[0]!);
-                    const badge = availabilityBadge[status];
+                    const badge = resolveSectionHonestStatus(
+                      section,
+                      Boolean(getSectionEntryRoute(section) || (section.id === "11" && section.route)),
+                    );
                     return (
                       <button
                         key={section.id}
@@ -494,7 +524,7 @@ export default function Home() {
                         <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] font-semibold text-slate-600">
                           <span>{section.services.length} خدمة</span>
                           <span className="inline-flex items-center gap-1 font-bold text-teal-700">
-                            {section.comingSoon ? "قريبًا" : "فتح القسم"}
+                            {section.comingSoon ? "مخطط" : "فتح القسم"}
                             {!section.comingSoon && <ArrowLeft className="h-3 w-3" />}
                           </span>
                         </div>
@@ -506,13 +536,30 @@ export default function Home() {
 
               {/* ═══ 4. 30-Second Instant Report Preview Lab ═══ */}
               <InstantReportLab
-                onStartRealWork={draft =>
-                  navigate(
-                    draft?.title
-                      ? `/work?prefillTitle=${encodeURIComponent(draft.title)}`
-                      : "/work",
-                  )
-                }
+                onStartRealWork={draft => {
+                  if (!draft) {
+                    navigate("/work");
+                    return;
+                  }
+                  try {
+                    window.sessionStorage.setItem(
+                      "sers:instant-report-prefill",
+                      JSON.stringify(draft),
+                    );
+                  } catch {
+                    // Ignore if sessionStorage is unavailable
+                  }
+                  const params = new URLSearchParams();
+                  if (draft.title) params.set("prefillTitle", draft.title);
+                  if (draft.templateId) params.set("prefillTemplate", draft.templateId);
+                  if (draft.summary) params.set("prefillSummary", draft.summary);
+                  if (draft.objectives) params.set("prefillObjectives", draft.objectives);
+                  if (draft.schoolName) params.set("prefillSchool", draft.schoolName);
+                  if (draft.preparer) params.set("prefillPreparer", draft.preparer);
+                  params.set("prefillMinistryLogo", draft.showMinistryLogo ? "1" : "0");
+                  const qs = params.toString();
+                  navigate(qs ? `/work?${qs}` : "/work");
+                }}
               />
 
               {/* ═══ 5. Saved Workspace & Follow-up ═══ */}
@@ -537,7 +584,9 @@ export default function Home() {
                       افتح مساحة أعمالك لمتابعة التقارير وملفات الإنجاز ودورات التقويم
                     </h3>
                     <p className="mx-auto mt-2 max-w-md text-xs leading-6 text-slate-600">
-                      ستجد في «أعمالي» البيانات المحفوظة في حسابك، وحالة المسودة والنسخة الحالية والخطوة التالية. لا تعرض هذه الصفحة العامة حالة حسابك أو أعدادًا افتراضية.
+                      {isAuthenticated
+                        ? "مساحتك النشطة مفعّلة أعلاه — افتح أعمالي لإدارة كل المسودات والنسخ."
+                        : "ستجد في «أعمالي» البيانات المحفوظة في حسابك، وحالة المسودة والنسخة الحالية والخطوة التالية. لا تعرض هذه الصفحة العامة حالة حسابك أو أعدادًا افتراضية."}
                     </p>
                     <div className="mt-4 flex flex-wrap justify-center gap-2">
                       <button

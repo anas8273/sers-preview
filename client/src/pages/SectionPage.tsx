@@ -12,7 +12,12 @@ import {
   Radio, Table2, Lightbulb, Users, Presentation, Wrench, Mail,
   UserCircle, ShoppingCart, Download, Star, Filter, ExternalLink
 } from "lucide-react";
-import { getSectionEntryRoute, getServiceAvailability, sections, type Section, type Service } from "@/lib/data";
+import {
+  CATALOG_HONEST_META,
+  resolveCatalogBoundaryNote,
+  resolveCatalogCardStatus,
+} from "@shared/catalog-status";
+import { getSectionEntryRoute, getServiceAvailability, getServiceDescription, getServiceEntryRoute, sections } from "@/lib/data";
 
 // Icon map for sections
 const iconMap: Record<string, React.ComponentType<any>> = {
@@ -34,32 +39,30 @@ export default function SectionPage() {
   const filteredServices = useMemo(() => {
     if (!section) return [];
     if (filter === "all") return section.services;
-    if (filter === "interactive") return section.services.filter((s) => s.mode === "interactive" || s.mode === "both");
+    if (filter === "interactive") {
+      return section.services.filter((s) => Boolean(getServiceEntryRoute(section, s)));
+    }
     if (filter === "store") return section.services.filter((s) => s.mode === "store" || s.mode === "both");
     return section.services;
   }, [section, filter]);
 
   if (!section) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC]" dir="rtl">
+      <main className="min-h-screen flex items-center justify-center bg-[#F8FAFC]" dir="rtl">
         <div className="text-center">
           <h1 className="text-2xl font-black text-gray-900 mb-2">القسم غير موجود</h1>
           <button type="button" onClick={() => navigate("/")} className="text-teal-600 hover:underline text-sm">
             العودة للرئيسية
           </button>
         </div>
-      </div>
+      </main>
     );
   }
 
   const Icon = iconMap[section.icon] || FileText;
   const sectionRoute = getSectionEntryRoute(section);
-  const interactiveCount = section.services.filter((s) => s.mode === "interactive" || s.mode === "both").length;
+  const executableCount = section.services.filter((s) => Boolean(getServiceEntryRoute(section, s))).length;
   const storeCount = section.services.filter((s) => s.mode === "store" || s.mode === "both").length;
-
-  const handleServiceClick = (service: Service) => {
-    if (sectionRoute && (service.mode === "interactive" || service.mode === "both") && !service.comingSoon) navigate(sectionRoute);
-  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC]" dir="rtl">
@@ -81,9 +84,9 @@ export default function SectionPage() {
               <p className="text-white/80 text-sm mt-1">{section.description}</p>
               <div className="flex items-center gap-3 mt-2">
                 <span className="text-white/90 text-xs bg-white/15 px-2.5 py-0.5 rounded-full">{section.services.length} خدمة</span>
-                {interactiveCount > 0 && (
+                {executableCount > 0 && (
                   <span className="text-white/90 text-xs bg-white/15 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                    <Play className="w-3 h-3" /> {interactiveCount} تفاعلي
+                    <Play className="w-3 h-3" /> {executableCount} تفاعلي
                   </span>
                 )}
                 {storeCount > 0 && (
@@ -98,15 +101,15 @@ export default function SectionPage() {
       </div>
 
       {/* Content */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
         {/* Filter bar */}
-        {(interactiveCount > 0 && storeCount > 0) && (
+        {(executableCount > 0 && storeCount > 0) && (
           <div className="flex items-center gap-2 mb-6">
             <Filter className="w-4 h-4 text-gray-400" />
             <span className="text-sm text-gray-500">عرض:</span>
             {[
               { key: "all" as FilterMode, label: "الكل", count: section.services.length },
-              { key: "interactive" as FilterMode, label: "تفاعلي", count: interactiveCount, icon: Play },
+              { key: "interactive" as FilterMode, label: "تفاعلي", count: executableCount, icon: Play },
               { key: "store" as FilterMode, label: "متجر", count: storeCount, icon: ShoppingBag },
             ].map((f) => (
               <button
@@ -160,7 +163,11 @@ export default function SectionPage() {
               const isStore = service.mode === "store" || service.mode === "both";
               const isComingSoon = service.comingSoon;
               const availability = getServiceAvailability(section, service);
-              const canOpen = Boolean(sectionRoute && isInteractive && !isComingSoon);
+              const serviceRoute = getServiceEntryRoute(section, service);
+              const canOpen = Boolean(serviceRoute);
+              const honestStatus = resolveCatalogCardStatus(section.id, service, canOpen);
+              const honestMeta = CATALOG_HONEST_META[honestStatus];
+              const boundaryNote = resolveCatalogBoundaryNote(service.id);
 
               return (
                 <button
@@ -170,11 +177,11 @@ export default function SectionPage() {
                   className={`bg-white rounded-xl border p-5 transition-all group ${
                     !canOpen ? "border-dashed border-gray-300 text-right opacity-75" : "border-gray-100 hover:border-gray-200 cursor-pointer text-right"
                   }`}
-                  onClick={() => handleServiceClick(service)}
+                  onClick={() => serviceRoute && navigate(serviceRoute)}
                 >
                   {/* Tags row */}
                   <div className="flex items-center gap-1.5 mb-3 flex-wrap">
-                    {isInteractive && (
+                    {isInteractive && canOpen && availability !== "partial" && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-teal-50 text-teal-700 border border-teal-200">
                         <Play className="w-3 h-3" /> تفاعلي
                       </span>
@@ -184,28 +191,26 @@ export default function SectionPage() {
                         <ShoppingBag className="w-3 h-3" /> متجر
                       </span>
                     )}
-                    {isComingSoon && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-600 border border-amber-200">
-                        <Clock className="w-3 h-3" /> قريباً
-                      </span>
-                    )}
                     {service.format && service.format.length > 0 && (
                       <span className="text-[10px] text-gray-400">
                         {service.format.join(" · ").toUpperCase()}
                       </span>
                     )}
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${
-                      availability === "server" ? "bg-blue-50 text-blue-700 border-blue-200" : availability === "partial" ? "bg-amber-50 text-amber-700 border-amber-200" : availability === "local" ? "bg-slate-100 text-slate-700 border-slate-200" : availability === "catalog" ? "bg-pink-50 text-pink-700 border-pink-200" : "bg-gray-100 text-gray-600 border-gray-200"
-                    }`}>
-                      {availability === "server" ? "محفوظ في مساحة العمل" : availability === "partial" ? "مرتبط جزئياً" : availability === "local" ? "محلي على الجهاز" : availability === "catalog" ? "كتالوج غير منشور" : "قيد الإعداد"}
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${honestMeta.className}`}>
+                      {honestMeta.label}
                     </span>
+                    {availability === "partial" && honestStatus === "local_tool" && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border bg-amber-50 text-amber-700 border-amber-200">
+                        مرتبط جزئياً
+                      </span>
+                    )}
                   </div>
 
                   {/* Title + description */}
                   <h3 className="font-bold text-gray-800 text-sm mb-1 group-hover:text-gray-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                     {service.title}
                   </h3>
-                  <p className="text-xs text-gray-500 leading-relaxed line-clamp-2 mb-3">{service.description}</p>
+                  <p className="text-xs text-gray-500 leading-relaxed line-clamp-2 mb-3">{getServiceDescription(service)}</p>
 
                   {/* Price + action */}
                   <div className="flex items-center justify-between pt-2 border-t border-gray-50">
@@ -218,24 +223,24 @@ export default function SectionPage() {
                         <span className="text-xs font-bold text-green-600">مجاني</span>
                       )}
                     </div>
-                    {!isComingSoon && (
-                      <span className="text-[11px] font-medium flex items-center gap-1" style={{ color: section.color }}>
-                        {canOpen ? (
-                          <><Zap className="w-3 h-3" /> ابدأ الآن</>
-                        ) : isStore ? (
-                          <><ShoppingBag className="w-3 h-3" /> غير منشور للشراء</>
-                        ) : (
-                          <><FileText className="w-3 h-3" /> لا يوجد فتح منشور</>
-                        )}
-                      </span>
-                    )}
+                    <span className="text-[11px] font-medium flex items-center gap-1" style={{ color: section.color }}>
+                      {canOpen ? (
+                        <><Zap className="w-3 h-3" /> ابدأ الآن</>
+                      ) : boundaryNote ? (
+                        <><Clock className="w-3 h-3" /> {boundaryNote}</>
+                      ) : isStore ? (
+                        <><ShoppingBag className="w-3 h-3" /> غير منشور للشراء</>
+                      ) : (
+                        <><FileText className="w-3 h-3" /> لا يوجد فتح منشور</>
+                      )}
+                    </span>
                   </div>
                 </button>
               );
             })}
           </>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

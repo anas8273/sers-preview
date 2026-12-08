@@ -14,17 +14,20 @@ import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { sdk } from "./sdk";
 import { seedDefaultTemplates } from "../db";
+import { seedOfficialStandardsPacks } from "../standards-db";
 import { registerRuntimeObservability } from "../runtime-observability";
 import { registerEvidenceHttpRoutes } from "../evidence-http-routes";
 import { registerPrivateOutputRoutes } from "../output-artifact-storage";
-import { renderHtmlToPdf } from "../pdf-renderer";
+import { renderHtmlToPdf, warmPdfRenderer } from "../pdf-renderer";
 import { fetchRemoteImage, RemoteImageError } from "../safe-remote-image";
 import {
   AI_TRPC_BODY_MAX_BYTES,
   DOCX_BODY_MAX_BYTES,
+  EXPORT_PPTX_TRPC_BODY_MAX_BYTES,
   GLOBAL_FORM_BODY_MAX_BYTES,
   GLOBAL_JSON_BODY_MAX_BYTES,
   PDF_BODY_MAX_BYTES,
+  PDF_IMPORT_TRPC_BODY_MAX_BYTES,
   boundedBodyParser,
   boundedJsonBodyParser,
   httpBodyAdmission,
@@ -172,6 +175,7 @@ export async function startServer() {
         format: "A4",
         printBackground: true,
         margin: { top: "0", right: "0", bottom: "0", left: "0" },
+        embedOnlyFonts: true,
       });
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
@@ -255,8 +259,16 @@ export async function startServer() {
   });
 
   const aiTrpcBodyParser = boundedJsonBodyParser(AI_TRPC_BODY_MAX_BYTES);
+  const pdfImportTrpcBodyParser = boundedJsonBodyParser(PDF_IMPORT_TRPC_BODY_MAX_BYTES);
+  const exportPptxTrpcBodyParser = boundedJsonBodyParser(EXPORT_PPTX_TRPC_BODY_MAX_BYTES);
   const trpcBodyParser = boundedJsonBodyParser(GLOBAL_JSON_BODY_MAX_BYTES);
   app.use("/api/trpc/genAI.extractGradesFromImage", aiTrpcBodyParser);
+  app.use("/api/trpc/domain.pdfImport.extractProvenance", pdfImportTrpcBodyParser);
+  app.use("/api/trpc/domain.reportAssistant.prepareDraft", pdfImportTrpcBodyParser);
+  app.use("/api/trpc/domain.reportAssistant.fillSchoolForm", pdfImportTrpcBodyParser);
+  app.use("/api/trpc/domain.reportAssistant.transferData", pdfImportTrpcBodyParser);
+  app.use("/api/trpc/domain.reportAssistant.inspireTemplate", pdfImportTrpcBodyParser);
+  app.use("/api/trpc/domain.export.pptx", exportPptxTrpcBodyParser);
   app.use("/api/trpc", trpcBodyParser);
   app.use(
     "/api/trpc",
@@ -275,10 +287,12 @@ export async function startServer() {
 
   server.listen(port, async () => {
     console.log(`Server running on http://localhost:${port}/`);
+    void warmPdfRenderer().catch(() => undefined);
     try {
       await seedDefaultTemplates();
+      await seedOfficialStandardsPacks("all");
     } catch (error) {
-      console.error("[seed] Failed to seed default templates:", error);
+      console.error("[seed] Failed to seed default templates or standards packs:", error);
     }
   });
 }

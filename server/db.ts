@@ -1,11 +1,13 @@
 import { TRPCError } from "@trpc/server";
 import { eq, and, desc, sql, gt, lt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
+import { createPool, type PoolConnection } from "mysql2";
 import { InsertUser, users, auditLogs, portfolios, uploadedFiles, evidenceComments, onlineExams, onlineExamResponses, shareLinks, pdfTemplates, userThemes, type InsertAuditLog, type InsertPortfolio, type InsertUploadedFile, type InsertEvidenceComment, type InsertOnlineExam, type InsertOnlineExamResponse, type InsertShareLink, type InsertPdfTemplate, type InsertUserTheme } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { isMySqlDuplicateEntryError } from "./mysql-errors";
 
 let _db: ReturnType<typeof drizzle> | null = null;
+let _pool: ReturnType<typeof createPool> | null = null;
 
 function assertAffectedRows(result: unknown, message = "العنصر غير موجود أو لا تملك صلاحية تعديله") {
   const candidate = Array.isArray(result) ? result[0] : result;
@@ -17,16 +19,46 @@ function assertAffectedRows(result: unknown, message = "العنصر غير مو
   }
 }
 
+export function createUtcPool(uri: string) {
+  const pool = createPool({ uri, timezone: "Z" });
+  const initialized = new WeakSet<PoolConnection>();
+  const acquire = pool.getConnection.bind(pool);
+  // Drizzle reads and writes UTC TIMESTAMP strings. Initialize before handing
+  // the session to its caller, including a queued checkout after a pool reset.
+  pool.getConnection = callback => acquire((error, connection) => {
+    if (error || (!pool.config.resetOnRelease && initialized.has(connection))) {
+      return callback(error, connection);
+    }
+    connection.query("SET SESSION time_zone = '+00:00'", initError => {
+      if (initError) connection.destroy();
+      else initialized.add(connection);
+      callback(initError, connection);
+    });
+  });
+  return pool;
+}
+
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
-      _db = drizzle(process.env.DATABASE_URL);
+      _pool = createUtcPool(process.env.DATABASE_URL);
+      _db = drizzle(_pool);
     } catch (error) {
       console.warn(JSON.stringify({ event: "database_initialization_failed" }));
       _db = null;
+      _pool = null;
     }
   }
   return _db;
+}
+
+export async function closeDbPool(): Promise<void> {
+  if (_pool) {
+    const p = _pool;
+    _pool = null;
+    _db = null;
+    await new Promise<void>(resolve => p.end(() => resolve()));
+  }
 }
 
 // ─── Users ───────────────────────────────────────────────

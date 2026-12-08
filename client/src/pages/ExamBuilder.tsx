@@ -255,6 +255,70 @@ export default function ExamBuilder() {
 
   const { containerRef: previewContainerRef, pageRef: previewPageRef, previewScale, wrapperWidth, wrapperHeight, zoomLevel, zoomIn, zoomOut, resetZoom } = usePreviewScale();
 
+  const utils = trpc.useUtils();
+  const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { enabled: isAuthenticated, retry: false });
+  const activeOrgId = orgsQuery.data?.[0]?.id;
+  const createExamSpecMut = trpc.domain.schoolModules.examSpec.create.useMutation();
+  const [specPanelOpen, setSpecPanelOpen] = useState(false);
+  const [specMaxScore, setSpecMaxScore] = useState(20);
+  const [specSkill1Name, setSpecSkill1Name] = useState("الفهم القرائي");
+  const [specSkill1Weight, setSpecSkill1Weight] = useState(50);
+  const [specSkill2Name, setSpecSkill2Name] = useState("التحليل والاستنتاج");
+  const [specSkill2Weight, setSpecSkill2Weight] = useState(50);
+  const [specAnswerKeyInput, setSpecAnswerKeyInput] = useState("1:أ، 2:ب");
+  const [createdExamSpec, setCreatedExamSpec] = useState<any>(null);
+  const [revealedAnswerKey, setRevealedAnswerKey] = useState<string | null>(null);
+
+  const handleCreateExamSpec = async () => {
+    if (!activeOrgId) {
+      toast.error("تحتاج إلى عضوية مدرسة لإنشاء جدول مواصفات في النواة");
+      return;
+    }
+    setRevealedAnswerKey(null);
+    try {
+      const totalWeight = specSkill1Weight + specSkill2Weight;
+      const res = await createExamSpecMut.mutateAsync({
+        organizationId: activeOrgId,
+        title: title.trim() || `جدول مواصفات ${subject || "المادة"}`,
+        subject: subject.trim() || "لغتي",
+        grade: grade.trim() || "السادس الابتدائي",
+        semester,
+        maxScore: specMaxScore,
+        totalWeightPercent: totalWeight,
+        skills: [
+          { name: specSkill1Name, weightPercent: specSkill1Weight },
+          { name: specSkill2Name, weightPercent: specSkill2Weight },
+        ],
+        questions:
+          questions.length > 0
+            ? questions.map(q => ({ text: q.text || "سؤال", points: q.points }))
+            : [
+                { text: "السؤال الأول", points: specMaxScore / 2 },
+                { text: "السؤال الثاني", points: specMaxScore / 2 },
+              ],
+        answerKey: specAnswerKeyInput,
+      });
+      setCreatedExamSpec(res);
+      toast.success("تم إنشاء جدول المواصفات وورقة الاختبار وعزل مفتاح التصحيح");
+    } catch (e: any) {
+      toast.error(e?.message || "تعذر إنشاء جدول المواصفات");
+    }
+  };
+
+  const handleRevealSpecAnswerKey = async () => {
+    if (!createdExamSpec?.id) return;
+    try {
+      const res = await utils.domain.schoolModules.examSpec.getAnswerKey.fetch({
+        id: createdExamSpec.id,
+      });
+      setRevealedAnswerKey(
+        typeof res.answerKey === "string" ? res.answerKey : JSON.stringify(res.answerKey),
+      );
+    } catch (e: any) {
+      toast.error(e?.message || "غير مخول لعرض مفتاح التصحيح");
+    }
+  };
+
   const generateExamMutation = trpc.genAI.generateExamQuestions.useMutation();
   const createOnlineExam = (trpc as any).onlineExam.create.useMutation();
   const onlineResponses = (trpc as any).onlineExam.responses.useQuery(
@@ -448,24 +512,99 @@ export default function ExamBuilder() {
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
         <>
           {/* ═══ List View ═══ */}
           {view === "list" && (
             <div key="list">
               <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
                 <h2 className="text-lg font-bold text-gray-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>الاختبارات</h2>
-                <div className="flex items-center gap-2">
-                  <div className="relative w-48">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-full sm:w-48">
                     <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                     <input type="text" placeholder="بحث..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-full pr-10 pl-3 py-2 rounded-lg bg-white border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
                   </div>
+                  <Button onClick={() => setSpecPanelOpen(v => !v)} variant="outline" className="gap-1 border-teal-300 text-teal-800">
+                    جدول المواصفات (100%)
+                  </Button>
                   <Button onClick={startNew} className="gap-1 bg-teal-600 hover:bg-teal-700 text-white">
                     <Plus className="w-4 h-4" /> اختبار جديد
                   </Button>
                 </div>
               </div>
+
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
+                وفق دليل الاختبارات 2025م (الفصل الثالث): تُفصل ورقة الطالب عن مفتاح التصحيح ويُمنع التصحيح الآلي الرسمي عبر الهاتف.
+              </div>
+
+              {specPanelOpen && (
+                <div className="mb-5 rounded-xl border border-teal-200 bg-white p-4 shadow-sm space-y-3">
+                  <h3 className="text-sm font-bold text-teal-900">جدول المواصفات المعياري (EXAM-SPEC)</h3>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="text-xs font-medium text-slate-700">
+                      الدرجة الكلية
+                      <input
+                        type="number"
+                        min={1}
+                        value={specMaxScore}
+                        onChange={e => setSpecMaxScore(Number(e.target.value) || 20)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                      />
+                    </label>
+                    <label className="text-xs font-medium text-slate-700">
+                      وزن المهارة 1 ({specSkill1Name}) %
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={specSkill1Weight}
+                        onChange={e => setSpecSkill1Weight(Number(e.target.value) || 0)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                      />
+                    </label>
+                    <label className="text-xs font-medium text-slate-700">
+                      وزن المهارة 2 ({specSkill2Name}) %
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={specSkill2Weight}
+                        onChange={e => setSpecSkill2Weight(Number(e.target.value) || 0)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                      />
+                    </label>
+                  </div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    مفتاح الإجابة (يُحفظ معزولاً عن ورقة الاختبار)
+                    <input
+                      value={specAnswerKeyInput}
+                      onChange={e => setSpecAnswerKeyInput(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => void handleCreateExamSpec()} className="bg-teal-700 text-white">
+                      حفظ جدول المواصفات (المجموع: {specSkill1Weight + specSkill2Weight}%)
+                    </Button>
+                    {createdExamSpec && (
+                      <Button size="sm" variant="outline" onClick={() => void handleRevealSpecAnswerKey()}>
+                        عرض مفتاح الإجابة (للمخولين)
+                      </Button>
+                    )}
+                  </div>
+                  {createdExamSpec && (
+                    <pre className="whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs text-slate-800">
+                      {createdExamSpec.examPaper}
+                    </pre>
+                  )}
+                  {revealedAnswerKey && (
+                    <p className="rounded-lg bg-emerald-50 p-2 text-xs font-bold text-emerald-900">
+                      مفتاح التصحيح: {revealedAnswerKey}
+                    </p>
+                  )}
+                </div>
+              )}
               {filteredExams.length === 0 ? (
                 <div className="text-center py-16 bg-white rounded-2xl border border-gray-100">
                   <ClipboardCheck className="w-12 h-12 text-gray-300 mx-auto mb-4" />
@@ -482,8 +621,8 @@ export default function ExamBuilder() {
                           <p className="text-xs text-gray-400 mt-1">{exam.subject} · {exam.grade} · {exam.questions.length} سؤال · {new Date(exam.createdAt).toLocaleDateString("ar-SA")}</p>
                         </div>
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button onClick={() => editExam(exam)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500"><Edit3 className="w-4 h-4" /></button>
-                          <button onClick={() => handleDelete(exam.id)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-400"><Trash2 className="w-4 h-4" /></button>
+                          <button type="button" aria-label="تعديل الاختبار" onClick={() => editExam(exam)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500"><Edit3 className="w-4 h-4" /></button>
+                          <button type="button" aria-label="حذف الاختبار" onClick={() => handleDelete(exam.id)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-400"><Trash2 className="w-4 h-4" /></button>
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -586,8 +725,8 @@ export default function ExamBuilder() {
                     <div key={q.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
                       <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100" style={{ backgroundColor: color + "06" }}>
                         <div className="flex flex-col gap-0.5">
-                          <button onClick={() => moveQuestion(index, "up")} disabled={index === 0} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronUp className="w-3 h-3" /></button>
-                          <button onClick={() => moveQuestion(index, "down")} disabled={index === questions.length - 1} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronDown className="w-3 h-3" /></button>
+                          <button type="button" aria-label="تحريك السؤال للأعلى" onClick={() => moveQuestion(index, "up")} disabled={index === 0} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronUp className="w-3 h-3" /></button>
+                          <button type="button" aria-label="تحريك السؤال للأسفل" onClick={() => moveQuestion(index, "down")} disabled={index === questions.length - 1} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronDown className="w-3 h-3" /></button>
                         </div>
                         <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ backgroundColor: color + "15" }}>
                           <Icon className="w-4 h-4" style={{ color }} />
@@ -597,10 +736,10 @@ export default function ExamBuilder() {
                         <div className="flex-1" />
                         <div className="flex items-center gap-1">
                           <input type="number" value={q.points} onChange={(e) => updateQuestion(q.id, "points", parseInt(e.target.value) || 1)} min={1}
-                            className="w-12 px-1 py-0.5 rounded border border-gray-200 text-xs text-center focus:outline-none" />
+                            className="w-12 px-1 py-0.5 rounded border border-gray-200 text-xs text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
                           <span className="text-[10px] text-gray-400">درجة</span>
                         </div>
-                        <button onClick={() => removeQuestion(q.id)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
+                        <button type="button" aria-label="حذف السؤال" onClick={() => removeQuestion(q.id)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
                       </div>
                       <div className="p-4">
                         <textarea value={q.text} onChange={(e) => updateQuestion(q.id, "text", e.target.value)} placeholder="اكتب نص السؤال هنا..."
@@ -617,7 +756,7 @@ export default function ExamBuilder() {
                                 </button>
                                 <span className="text-xs text-gray-400 w-4">{String.fromCharCode(1571 + i)}</span>
                                 <input type="text" value={opt} onChange={(e) => updateOption(q.id, i, e.target.value)} placeholder={`الخيار ${i + 1}`}
-                                  className="flex-1 px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none" />
+                                  className="flex-1 px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
                               </div>
                             ))}
                           </div>
@@ -642,7 +781,7 @@ export default function ExamBuilder() {
                           <div>
                             <label className="block text-[10px] text-gray-400 mb-1">الإجابة الصحيحة:</label>
                             <input type="text" value={q.correctAnswer || ""} onChange={(e) => updateQuestion(q.id, "correctAnswer", e.target.value)} placeholder="الإجابة..."
-                              className="w-full px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none" />
+                              className="w-full px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
                           </div>
                         )}
 
@@ -650,7 +789,7 @@ export default function ExamBuilder() {
                           <div>
                             <label className="block text-[10px] text-gray-400 mb-1">نموذج الإجابة (اختياري):</label>
                             <textarea value={q.correctAnswer || ""} onChange={(e) => updateQuestion(q.id, "correctAnswer", e.target.value)} placeholder="نموذج الإجابة..."
-                              rows={2} className="w-full px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none resize-y" />
+                              rows={2} className="w-full px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 resize-y" />
                           </div>
                         )}
                       </div>
@@ -685,7 +824,7 @@ export default function ExamBuilder() {
               <div className={`bg-white border-b border-gray-200 ${fullscreen ? "sticky top-0 z-10 shadow-sm" : "rounded-t-xl border border-gray-200"}`}>
                 <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 gap-2">
                   <div className="flex items-center gap-2 sm:gap-3">
-                    <button onClick={() => { setView("editor"); setFullscreen(false); }} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>
+                    <button type="button" aria-label="العودة للمحرر" onClick={() => { setView("editor"); setFullscreen(false); }} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>
                     <Eye className="w-4 h-4 text-teal-500 hidden sm:block" />
                     <span className="text-xs sm:text-sm font-semibold text-gray-800" style={{ fontFamily: "'Tajawal', sans-serif" }}>معاينة الاختبار</span>
                   </div>
@@ -699,7 +838,7 @@ export default function ExamBuilder() {
                       <span className="hidden sm:inline">{exporting ? 'جاري التصدير...' : 'تصدير PDF'}</span>
                       <span className="sm:hidden">PDF</span>
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
+                    <Button variant="ghost" size="sm" aria-label="تبديل ملء الشاشة" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
                       {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                     </Button>
                   </div>
@@ -786,7 +925,7 @@ export default function ExamBuilder() {
             </div>
           )}
         </>
-      </div>
+      </main>
     </div>
   );
 }

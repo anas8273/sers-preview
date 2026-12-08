@@ -5,7 +5,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import JSZip from "jszip";
 import { users } from "../drizzle/schema";
 import { contentBlocks, memberships, notifications, organizations, outputs, reviewComments, reviews, workAssetLinks, workItems, workVersions } from "../drizzle/domain-core";
-import { getDb } from "./db";
+import { createUtcPool, getDb } from "./db";
+import type { RowDataPacket } from "mysql2";
 import { createWorkItemForUser, createWorkVersionForUser } from "./domain-db";
 import { createReportDraftVersionForUser, getReportDraftForUser, saveReportDraftForUser } from "./work-report-draft-db";
 import { addReviewCommentForUser, createOutputForUser, createReviewForUser, decideReviewForUser, getOutputForUser, getOutputRecordForUser, revokeOutputForUser } from "./review-output-db";
@@ -14,6 +15,26 @@ import { generatePrivateDocxForWorkVersion, generatePrivatePdfForWorkVersion, ge
 import { reportDraftSaveInput } from "../tests/fixtures/report-draft-contract";
 
 const suite = process.env.SERS_INTEGRATION === "1" ? describe : describe.skip;
+suite("UTC for expiring output and session records", () => {
+  it("initializes a queued checkout after MySQL resets the same physical session", async () => {
+    assertDisposableMySQL();
+    const pool = createUtcPool(`${process.env.DATABASE_URL}?connectionLimit=1&resetOnRelease=true`).promise();
+    try {
+      const first = await pool.getConnection();
+      const [initial] = await first.query<RowDataPacket[]>("SELECT @@session.time_zone AS zone, CONNECTION_ID() AS id");
+      expect(initial[0].zone).toBe("+00:00");
+      await first.query("SET SESSION time_zone = '+03:00', @sers_qa = 1");
+      const waiting = pool.getConnection();
+      first.release();
+      const second = await waiting;
+      try {
+        const [reused] = await second.query<RowDataPacket[]>("SELECT @@session.time_zone AS zone, CONNECTION_ID() AS id, @sers_qa AS marker");
+        expect(reused[0]).toMatchObject({ zone: "+00:00", id: initial[0].id, marker: null });
+      } finally { second.release(); }
+    } finally { await pool.end(); }
+  });
+});
+
 suite("immutable editable WorkVersion DOCX on disposable MySQL", () => {
   let owner = 0, outsider = 0, reviewer = 0, school = 0;
   const actorIds: number[] = [], workIds: number[] = [], versionIds: number[] = [];

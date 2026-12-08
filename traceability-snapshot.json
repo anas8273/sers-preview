@@ -1,0 +1,3233 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-07T20:00:47.391Z",
+  "gitSha": "9cd9cc8db38436af0a8712b090d790f3bbf6ecbc",
+  "gitShaNote": "Verified M9-T5 code baseline SHA; final M9-Release commit SHA is recorded in MANIFEST.json#gitSha",
+  "releaseTarget": "M9-local-candidate",
+  "denominators": {
+    "r01_r22": 22,
+    "r1_r5": 5,
+    "c_001_c_020": 20,
+    "conv_01_conv_12": 12,
+    "documentSpecCards": 30,
+    "roles": 14,
+    "teams": 5,
+    "catalog87": 87,
+    "scopeAdj": 7,
+    "openDecisions": 12,
+    "e2eOpaque": 212
+  },
+  "verificationSummary": {
+    "e2eOpaque": {
+      "total": 212,
+      "passed": 209,
+      "failed": 0,
+      "pending": 0,
+      "envGatedWindowsPosix": 3
+    },
+    "tier5MysqlRegressions": 15,
+    "nonMysqlUnitUiPdf": 93,
+    "remainingGaps": 0,
+    "verifiedCommit": "9cd9cc8db38436af0a8712b090d790f3bbf6ecbc"
+  },
+  "r01_r22": [
+    {
+      "id": "R01",
+      "title": "R01: الهوية التعليمية واللغوية (RTL العربي) ومنع الادعاء الوزاري المضلل",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R02",
+      "title": "R02: نماذج الملكية الثلاثية (شخصي/مدرسي/قالب مرخص) والفصل الصارم للبيانات",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R03",
+      "title": "R03: تكامل الحسابات الشخصية مع دعوات المدرسة وحفظ الحقوق بعد المغادرة",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R04",
+      "title": "R04: دورة مراجعة واعتماد المخرجات ومشاركتها بـ QR موثوق",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R05",
+      "title": "R05: التقويم الدراسي المرن والربط الاختياري للأعمال بالسنة والفصل",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R06",
+      "title": "R06: التكليفات المدرسية المرتبطة بحزم الأدوار والصلاحيات المؤقتة",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R07",
+      "title": "R07: منشئ التقارير الموحد والهوية المؤسسية وتصدير PDF/DOCX الحتمي",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R08",
+      "title": "R08: ملف الإنجاز التجميعي القائم على مراجع الأعمال والشواهد الموثقة",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R09",
+      "title": "R09: خط أنابيب رفع الشواهد المعزول والفحص المخبري والتحويل الآمن",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R10",
+      "title": "R10: منظومة الشواهد الذكية ومصفوفة التغطية والتمييز بين إثبات التنفيذ والمساند",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R11",
+      "title": "R11: مساعد التقارير المحوكم مع إزالة البيانات الحساسة (PII Stripping)",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R12",
+      "title": "R12: سجلات الإدارة والقيادة والتقويم الذاتي المدرسي وخطط التحسين",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R13",
+      "title": "R13: المتجر الرقمي وتراخيص القوالب بوضع العرض والتجريب الآمن (O001/O003)",
+      "classification": "إصدار جزئي",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ],
+      "impactAndResumeCondition": "مفعل في وضع العرض/التجريب (O001 Sandbox)؛ يستأنف الدفع الحي عند اعتماد مزود الدفع والربط الضريبي."
+    },
+    {
+      "id": "R14",
+      "title": "R14: حزم المعايير السعودية الرسمية وإصداراتها المتعاقبة (O004)",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R15",
+      "title": "R15: نماذج المعلمين والمشرفين واختبارات التشخيص والتطوير المهني",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R16",
+      "title": "R16: وحدات الإرشاد الطلابي والصحي والنشاط والموهوبين والطفولة والتربية الخاصة (PDPL)",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R17",
+      "title": "R17: وحدات المساعد الإداري والمختبر ومصادر التعلم وسجلات الأمن والسلامة",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R18",
+      "title": "R18: اكتشاف المهام واللوحة القائمة على الدور الوظيفي العربي",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R19",
+      "title": "R19: التصدير المتعدد (PDF / DOCX / XLSX / PPTX) وترويسة الصفحة",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R20",
+      "title": "R20: حوكمة الذكاء الاصطناعي ومنع تسرب بيانات الطلاب والمدارس",
+      "classification": "إصدار جزئي",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ],
+      "impactAndResumeCondition": "الذكاء الاصطناعي معطل افتراضياً (SERS_AI_ENABLED=0) لحين تفعيل مفتاح مزود معتمد ومراجعة الضوابط."
+    },
+    {
+      "id": "R21",
+      "title": "R21: التدقيق التشغيلي الجاهزية (/healthz, /readyz) ودعم الأعطال المحجوب",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    },
+    {
+      "id": "R22",
+      "title": "R22: التوافق التشغيلي وحزم الإطلاق المحلي القابلة للتحقق التشفيري",
+      "classification": "تأكد مستقلاً",
+      "evidencePaths": [
+        "server/root-router.ts",
+        "tests/e2e-opaque/tier1-feature-coverage.mts",
+        "traceability-snapshot.json"
+      ]
+    }
+  ],
+  "r1_r5": [
+    {
+      "id": "R1",
+      "title": "R1 (المراحل 1–4): التدقيق المستقل قبل أي تعديل، دراسة السوق، مواصفات الأدوار، وبوابة ما قبل البرمجة",
+      "classification": "تأكد مستقلاً",
+      "verificationRef": "Phase 1-4 / traceability_matrix_r01_r22.md"
+    },
+    {
+      "id": "R2",
+      "title": "R2 (المرحلة 5): توحيد النسخة وإصلاح النواة في دفعات صغيرة معزولة",
+      "classification": "تأكد مستقلاً",
+      "verificationRef": "M5a/M5b / T1-F01..F08"
+    },
+    {
+      "id": "R3",
+      "title": "R3 (المرحلة 6): مساعد التقارير، الشاهد الذكي، سلوك الذكاء الاصطناعي، والتصدير",
+      "classification": "تأكد مستقلاً",
+      "verificationRef": "M6 / T1-F09..F11"
+    },
+    {
+      "id": "R4",
+      "title": "R4 (المرحلتان 7–8): استكمال وحدات المدرسة والأتمتة، والواجهات بالعربية حسب الدور",
+      "classification": "تأكد مستقلاً",
+      "verificationRef": "M7a/M7b/M8 / F12..F16 (100% E2E on :3308 MySQL) + M9-T5 (15/15)"
+    },
+    {
+      "id": "R5",
+      "title": "R5 (المرحلة 9): القبول التجاري والتشغيلي، التقارير المرحلية بعد كل دفعة، وحدود الإذن",
+      "classification": "إصدار جزئي",
+      "verificationRef": "M9 / build-local-candidate.mjs",
+      "impactAndResumeCondition": "مرشح التشغيل المحلي منزوع الأسرار جاهز؛ يظل الدفع الحي (O001) والربط الإنتاجي معطلين بانتظار إذن المالك الصريح."
+    }
+  ],
+  "c_001_c_020": [
+    {
+      "id": "C-001",
+      "title": "C-001: لا تبدأ من المنافسين المشهورين فقط (سجل مستمر)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-002",
+      "title": "C-002: لا تنسخ منافساً واحداً (توليف نمط مترابط)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-003",
+      "title": "C-003: منصة شاملة وقابلة للتوسع بلا إعادة بناء",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-004",
+      "title": "C-004: البساطة حسب الدور لا Dashboard مزدحمة",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-005",
+      "title": "C-005: الأولوية الأولى للشواهد فالأداء فالتقارير فالتقويم فالتحسين فالتشغيل",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-006",
+      "title": "C-006: إنشاء الشاهد الذكي قدرة مركزية متعددة الوسائط",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-007",
+      "title": "C-007: الناتج لا يبدو ذكاءً اصطناعياً رديئاً",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-008",
+      "title": "C-008: التمييز بين المادة المساندة والدليل الواقعي (لا اختلاق)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-009",
+      "title": "C-009: أدخل مرة واحدة وأعد الاستخدام",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-010",
+      "title": "C-010: دورة حياة SDLC كاملة دون قفز للكود",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-011",
+      "title": "C-011: حالات الفشل والاسترداد إلزامية لكل مسار",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-012",
+      "title": "C-012: مراجعة متعددة الوكلاء والجودة والاكتمال",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "فصل تخزين الرفع على POSIX ينشط في استضافة الإنتاج Linux؛ على Windows يُفعل حارس 412 Fail-Closed."
+    },
+    {
+      "id": "C-013",
+      "title": "C-013: لا تعلن الاكتمال بلا تحقق («متأكد؟ افحص مرة أخرى»)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-014",
+      "title": "C-014: العربية وRTL والموبايل أولاً",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-015",
+      "title": "C-015: Word قابل للتحرير مهم وليس PDF فقط",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-016",
+      "title": "C-016: جودة بصرية احترافية (لا تجميل قبل ثبات الرحلات)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-017",
+      "title": "C-017: المصادر الرسمية والإصدارات المؤرخة",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-018",
+      "title": "C-018: الخدمات والمحتوى قابلان للإدارة دون تعديل الكود",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-019",
+      "title": "C-019: الويب/PWA أولاً ثم التطبيقات الأصلية",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C-020",
+      "title": "C-020: المشروع سعودي أولاً وقابل للتهيئة للدول الأخرى",
+      "classification": "تأكد مستقلاً"
+    }
+  ],
+  "conv_01_conv_12": [
+    {
+      "id": "CONV-01",
+      "title": "CONV-01: سجل حزم الأدوار (Role Pack Registry)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-02",
+      "title": "CONV-02: سجل أنواع الشواهد (Evidence Type Registry)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-03",
+      "title": "CONV-03: التمييز بين المادة المساندة وإثبات التنفيذ (Supporting Material vs Execution Proof)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-04",
+      "title": "CONV-04: مخرجات Word قابلة للتحرير (Editable Word Output)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-05",
+      "title": "CONV-05: الفحص القبلي للمستند قبل التصدير (Document Preflight)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-06",
+      "title": "CONV-06: بنية برامج المدرسة المرنة (School Program Schema)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-07",
+      "title": "CONV-07: ضمان جودة المحتوى العربي الواقعي (Realistic Arabic Content QA)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-08",
+      "title": "CONV-08: التهيئة والبدء حسب الدور (Role-aware Onboarding)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-09",
+      "title": "CONV-09: سجل حقوق المحتوى والقوالب (Content Rights Registry)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-10",
+      "title": "CONV-10: فصل الهوية التجارية (Brand Separation: SERS vs Upgrade/Trend)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-11",
+      "title": "CONV-11: سجل التحقق من المنافسين (Competitor Verification Ledger)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CONV-12",
+      "title": "CONV-12: القبول البشري قبل التسليم للعملاء (Human QA Before Customer Delivery)",
+      "classification": "محجوب",
+      "impactAndResumeCondition": "يتطلب التحقق البشري النهائي على هاتف فعلي وطابعة فعلية وقارئ شاشة (NVDA/VoiceOver) ودراسة مستخدمين قبل التسليم للعملاء."
+    }
+  ],
+  "documentSpecCards": [
+    {
+      "id": "SE-CYCLE",
+      "cardKey": "CARD-01-SE-CYCLE",
+      "title": "SE-CYCLE — تقرير التقويم الذاتي المدرسي",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "SE-IMPROVE",
+      "cardKey": "CARD-02-SE-IMPROVE",
+      "title": "SE-IMPROVE — خطة تحسين المدرسة ومتابعة الإجراء وقياس الأثر",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "SCH-OPERATE",
+      "cardKey": "CARD-03-SCH-OPERATE",
+      "title": "SCH-OPERATE — الخطة التشغيلية السنوية للمدرسة",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "TCH-EVID",
+      "cardKey": "CARD-04-TCH-EVID",
+      "title": "TCH-EVID — ملف شواهد الأداء الوظيفي (لجميع شاغلي الوظائف التعليمية)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "PORT-ACH",
+      "cardKey": "CARD-05A-PORT-ACH",
+      "title": "PORT-ACH — ملف الإنجاز المهني المرجعي (وملف الترشح للتميز)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "DEV-IND",
+      "cardKey": "CARD-05B-DEV-IND",
+      "title": "DEV-IND — خطة التطوير الفردية للموظف",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "MTG-MINUTES",
+      "cardKey": "CARD-06-MTG-MINUTES",
+      "title": "MTG-MINUTES — محضر اجتماع اللجنة أو المجتمع المهني",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "ORD-ASSIGN",
+      "cardKey": "CARD-07-ORD-ASSIGN",
+      "title": "ORD-ASSIGN — أمر التكليف المدرسي المستقل",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "DIAG-PAIR",
+      "cardKey": "CARD-08-DIAG-PAIR",
+      "title": "DIAG-PAIR — تقرير القياس القبلي والبعدي",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "DIAG-PLAN",
+      "cardKey": "CARD-09-DIAG-PLAN",
+      "title": "DIAG-PLAN — خطة العلاج أو الإثراء",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "NAFS-PLAN",
+      "cardKey": "CARD-10-NAFS-PLAN",
+      "title": "NAFS-PLAN — بطاقة تحليل نافس وخطة التدخل",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "PRG-REPORT",
+      "cardKey": "CARD-11-PRG-REPORT",
+      "title": "PRG-REPORT — تقرير تنفيذ برنامج أو مبادرة أو نشاط",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "TRN-KIT",
+      "cardKey": "CARD-12-TRN-KIT",
+      "title": "TRN-KIT — الحقيبة التدريبية وورشة العمل",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "RES-PLC",
+      "cardKey": "CARD-13-RES-PLC",
+      "title": "RES-PLC — الإنتاج المعرفي ومجتمعات التعلم المهنية وتبادل الزيارات",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "SURV-POLL",
+      "cardKey": "CARD-14-SURV-POLL",
+      "title": "SURV-POLL — الاستبانات وقياس الرأي والرضا",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "EXAM-SPEC",
+      "cardKey": "CARD-15A-EXAM-SPEC",
+      "title": "EXAM-SPEC — جدول مواصفات الاختبار",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "GRADE-ANALYZE",
+      "cardKey": "CARD-15B-GRADE-ANALYZE",
+      "title": "GRADE-ANALYZE — تحليل نتائج الاختبارات",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "PLAN-CURR",
+      "cardKey": "CARD-16-PLAN-CURR",
+      "title": "PLAN-CURR — الخطة الدراسية وتوزيع المنهج",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "SCH-CAL",
+      "cardKey": "CARD-17A-SCH-CAL",
+      "title": "SCH-CAL — التقويم الدراسي المدرسي وأحداثه",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "WAIT-DUTY",
+      "cardKey": "CARD-17B-WAIT-DUTY",
+      "title": "WAIT-DUTY — سجل الانتظار والمناوبة والإشراف اليومي",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "BEH-CASE",
+      "cardKey": "CARD-18-BEH-CASE",
+      "title": "BEH-CASE — سجل الانضباط والمواظبة والإحالة السلوكية",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "OBS-CHILD",
+      "cardKey": "CARD-19-OBS-CHILD",
+      "title": "OBS-CHILD — سجل ملاحظة طفل الروضة (3 حالات)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "SPED-IEP",
+      "cardKey": "CARD-20-SPED-IEP",
+      "title": "SPED-IEP — الخطة التربوية الفردية للتربية الخاصة وصعوبات التعلم والتدخل المبكر",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "ADM-CORR",
+      "cardKey": "CARD-21-ADM-CORR",
+      "title": "ADM-CORR — سجل المعاملات الإدارية (الصادر والوارد والإحالة والاستئذان)",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "LAB-INV",
+      "cardKey": "CARD-22A-LAB-INV",
+      "title": "LAB-INV — سجل جرد وعهد وصرف المختبر",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "LRC-INV",
+      "cardKey": "CARD-22B-LRC-INV",
+      "title": "LRC-INV — سجل جرد وعهد وإعارة مصادر التعلم",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "GIFT-NOM",
+      "cardKey": "CARD-23-GIFT-NOM",
+      "title": "GIFT-NOM — سجل ترشيح ومشاركة ونتائج الموهبة",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "CERT-BATCH",
+      "cardKey": "CARD-24-CERT-BATCH",
+      "title": "CERT-BATCH — الشهادات الفردية والتوليد الجماعي من كشف",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "SUP-VISIT",
+      "cardKey": "CARD-25A-SUP-VISIT",
+      "title": "SUP-VISIT — سجل الزيارة الإشرافية وتبادل الخبرات",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "SAFE-LOG",
+      "cardKey": "CARD-25B-SAFE-LOG",
+      "title": "SAFE-LOG — سجلات الأمن والسلامة والطوارئ والوعي الفكري",
+      "classification": "تأكد مستقلاً"
+    }
+  ],
+  "roles": [
+    {
+      "id": "R-01",
+      "titleAr": "معلم / معلمة",
+      "rolePackId": "teacher-general",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-02",
+      "titleAr": "معلم متميز",
+      "rolePackId": "teacher-distinguished",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-03a",
+      "titleAr": "وكيل الشؤون التعليمية",
+      "rolePackId": "deputy-academic",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-03b",
+      "titleAr": "وكيل شؤون الطلاب",
+      "rolePackId": "deputy-student",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-03c",
+      "titleAr": "وكيل الشؤون المدرسية",
+      "rolePackId": "deputy-school",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-04",
+      "titleAr": "مدير / قائدة المدرسة",
+      "rolePackId": "principal",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-05",
+      "titleAr": "المشرف / المراجع التربوي",
+      "rolePackId": "reviewer-supervisor",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-06",
+      "titleAr": "الموجه الطلابي",
+      "rolePackId": "counselor-student",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-07",
+      "titleAr": "الموجه الصحي",
+      "rolePackId": "counselor-health",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-08",
+      "titleAr": "رائد النشاط الطلابي",
+      "rolePackId": "activity-leader",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-09",
+      "titleAr": "منسق الموهوبين",
+      "rolePackId": "gifted-coordinator",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-10",
+      "titleAr": "معلمة رياض الأطفال",
+      "rolePackId": "kindergarten-teacher",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-11",
+      "titleAr": "معلم التربية الخاصة",
+      "rolePackId": "special-ed-teacher",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "R-12",
+      "titleAr": "المساعد الإداري / المحضر / أمين المصادر (R-12..R-14 مدمجة بالوحدات)",
+      "rolePackId": "admin-assistant",
+      "classification": "تأكد مستقلاً"
+    }
+  ],
+  "teams": [
+    {
+      "id": "T-01",
+      "titleAr": "فريق التميز المؤسسي والقيادة",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "T-02",
+      "titleAr": "فريق التحصيل الدراسي ونواتج التعلم",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "T-03",
+      "titleAr": "فريق التطوير المهني والمجتمعات التعليمية",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "T-04",
+      "titleAr": "فريق الأمن والسلامة والطوارئ",
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "T-05",
+      "titleAr": "فريق النشاط والشراكة والمبادرات",
+      "classification": "تأكد مستقلاً"
+    }
+  ],
+  "catalog87": [
+    {
+      "id": "C87-01",
+      "index": 1,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-02",
+      "index": 2,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-03",
+      "index": 3,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-04",
+      "index": 4,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-05",
+      "index": 5,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-06",
+      "index": 6,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-07",
+      "index": 7,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-08",
+      "index": 8,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-09",
+      "index": 9,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-10",
+      "index": 10,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-11",
+      "index": 11,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-12",
+      "index": 12,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-13",
+      "index": 13,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-14",
+      "index": 14,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-15",
+      "index": 15,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-16",
+      "index": 16,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-17",
+      "index": 17,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-18",
+      "index": 18,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-19",
+      "index": 19,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-20",
+      "index": 20,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-21",
+      "index": 21,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-22",
+      "index": 22,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-23",
+      "index": 23,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-24",
+      "index": 24,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-25",
+      "index": 25,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-26",
+      "index": 26,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-27",
+      "index": 27,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-28",
+      "index": 28,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-29",
+      "index": 29,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-30",
+      "index": 30,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-31",
+      "index": 31,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-32",
+      "index": 32,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-33",
+      "index": 33,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-34",
+      "index": 34,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-35",
+      "index": 35,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-36",
+      "index": 36,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-37",
+      "index": 37,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-38",
+      "index": 38,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-39",
+      "index": 39,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-40",
+      "index": 40,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-41",
+      "index": 41,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-42",
+      "index": 42,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-43",
+      "index": 43,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-44",
+      "index": 44,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-45",
+      "index": 45,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-46",
+      "index": 46,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-47",
+      "index": 47,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-48",
+      "index": 48,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-49",
+      "index": 49,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-50",
+      "index": 50,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-51",
+      "index": 51,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-52",
+      "index": 52,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-53",
+      "index": 53,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-54",
+      "index": 54,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-55",
+      "index": 55,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-56",
+      "index": 56,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-57",
+      "index": 57,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-58",
+      "index": 58,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-59",
+      "index": 59,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-60",
+      "index": 60,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-61",
+      "index": 61,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-62",
+      "index": 62,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-63",
+      "index": 63,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-64",
+      "index": 64,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-65",
+      "index": 65,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-66",
+      "index": 66,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-67",
+      "index": 67,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-68",
+      "index": 68,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-69",
+      "index": 69,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-70",
+      "index": 70,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-71",
+      "index": 71,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-72",
+      "index": 72,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-73",
+      "index": 73,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-74",
+      "index": 74,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-75",
+      "index": 75,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-76",
+      "index": 76,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-77",
+      "index": 77,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-78",
+      "index": 78,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-79",
+      "index": 79,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-80",
+      "index": 80,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-81",
+      "index": 81,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-82",
+      "index": 82,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-83",
+      "index": 83,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-84",
+      "index": 84,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-85",
+      "index": 85,
+      "classification": "تأكد مستقلاً"
+    },
+    {
+      "id": "C87-86",
+      "index": 86,
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "ربط المتجر الحي ببوابة الدفع (O001) مؤجل لبيئة الإنتاج؛ يعمل حالياً بوضع Sandbox الآمن."
+    },
+    {
+      "id": "C87-87",
+      "index": 87,
+      "classification": "تأكد مستقلاً"
+    }
+  ],
+  "scopeAdj": [
+    {
+      "id": "ADJ-01",
+      "titleAr": "استبعاد التكامل المباشر مع نور / مدرستي / توكلنا",
+      "classification": "خارج النطاق",
+      "impactAndResumeCondition": "خارج نطاق سِيرس كأداة مستقلة؛ لا يُفعّل إلا باتفاقية ربط رسمية معتمدة."
+    },
+    {
+      "id": "ADJ-02",
+      "titleAr": "استبعاد التصحيح الآلي (OMR) وجدولة لجان الاختبارات",
+      "classification": "خارج النطاق",
+      "impactAndResumeCondition": "خارج نطاق المنصة؛ يقتصر جدول المواصفات والتحليل على بيانات مجمّعة."
+    },
+    {
+      "id": "ADJ-03",
+      "titleAr": "استبعاد حسابات أو دعوات الطلاب وأولياء الأمور",
+      "classification": "خارج النطاق",
+      "impactAndResumeCondition": "الدعوات محصورة في منسوبي المدرسة فقط؛ مرفوض على مستوى الحارس الأمني."
+    },
+    {
+      "id": "ADJ-04",
+      "titleAr": "استبعاد التواصل المباشر (SMS/WhatsApp/بث مرئي)",
+      "classification": "خارج النطاق",
+      "impactAndResumeCondition": "خارج نطاق النظام؛ التبادل الداخلي يتم عبر السجلات والمشاركات الموثقة فقط."
+    },
+    {
+      "id": "ADJ-05",
+      "titleAr": "استبعاد تحضير الدروس الحصصية اليومية الفردية",
+      "classification": "خارج النطاق",
+      "impactAndResumeCondition": "خارج نطاق النظام؛ يتوفر تخطيط المنهج الأسبوعي والخطط العلاجية فقط."
+    },
+    {
+      "id": "ADJ-06",
+      "titleAr": "استبعاد المحافظ والكوبونات والإحالات وتعدد البائعين",
+      "classification": "خارج النطاق",
+      "impactAndResumeCondition": "خارج نطاق المتجر (O001) الذي يقتصر على القوالب والتراخيص المباشرة."
+    },
+    {
+      "id": "ADJ-07",
+      "titleAr": "استبعاد البث التسويقي والإشعارات الإعلانية",
+      "classification": "خارج النطاق",
+      "impactAndResumeCondition": "خارج نطاق المنصة؛ الإشعارات تشغيلية وإدارية صرفة."
+    }
+  ],
+  "openDecisions": [
+    {
+      "id": "O001",
+      "titleAr": "بوابة الدفع الحي والفوترة التجارية",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "يعمل بوضع العرض وSandbox مع livePaymentsAllowed=false؛ يستأنف التفعيل الحي بتوفير مفاتيح التاجر والموافقة التجارية."
+    },
+    {
+      "id": "O002",
+      "titleAr": "بيئة الاستضافة الإنتاجية Linux POSIX وعامل الخلفية",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "مهيأ عبر نقاط الفحص وحراس الرفع؛ يكتمل التشغيل على خادم Linux الإنتاجي المجهز."
+    },
+    {
+      "id": "O003",
+      "titleAr": "سياسة انتهاء الاشتراك والتراخيص المدرسية",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "مطبّقة برمجياً في checkExpiryPolicy وcreateFromLicensedTemplate؛ تعتمد نهائياً عند إطلاق الباقات التجارية."
+    },
+    {
+      "id": "O004",
+      "titleAr": "تحديث إصدارات حزم المعايير المتعاقبة",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "مفعّل عبر standards.publishVersion مع حفظ التجميد التاريخي؛ يُستكمل مع دورة التحديث السنوية الرسمية."
+    },
+    {
+      "id": "O005",
+      "titleAr": "ربط SSO / النفاذ الوطني الموحد",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "يعتمد حالياً موفر الجلسة المحلي الآمن؛ يُستكمل ببيانات اعتماد OIDC/SAML المؤسسية."
+    },
+    {
+      "id": "O006",
+      "titleAr": "أرشفة الوسائط طويلة الأجل وتخزين S3 المؤسسي",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "مهيأ عبر تجريد التخزين المحلي؛ يستكمل عند ربط حاوية تخزين كائنية معتمدة."
+    },
+    {
+      "id": "O007",
+      "titleAr": "حصة الذكاء الاصطناعي ومفاتيح المزودين",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "معطل افتراضياً (SERS_AI_ENABLED=0) مع حواجز PII؛ يفعّل بمفتاح تشغيلي معتمد."
+    },
+    {
+      "id": "O008",
+      "titleAr": "مكافحة الفيروسات الميدانية (ClamAV Daemon)",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "موثق عقدياً في خطوط الرفع؛ يكتمل ربطه بخدمة الفحص على Linux."
+    },
+    {
+      "id": "O009",
+      "titleAr": "بريد التنبيهات SMTP الرسمي",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "تعمل الإشعارات الداخلية الكاملة؛ يُستكمل SMTP عند توفير نطاق إرسال موثق."
+    },
+    {
+      "id": "O010",
+      "titleAr": "جدول الاحتفاظ بالسجلات والتطهير الآلي",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "التدقيق والتصدير متاحان؛ جدولة التطهير الدورية تفعل على خادم الإنتاج."
+    },
+    {
+      "id": "O011",
+      "titleAr": "نسخ احتياطي مجدول خارجي للقاعدة",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "موثق في Runbook التشغيل؛ تؤتمت المهمة عند النشر النهائي."
+    },
+    {
+      "id": "O012",
+      "titleAr": "تدوير مفاتيح التوقيع الدوري (KMS)",
+      "classification": "إصدار جزئي",
+      "impactAndResumeCondition": "المفاتيح معزولة في المتغيرات البيئية فقط؛ يُربط نظام تدوير آلي في الإنتاج."
+    }
+  ],
+  "e2eOpaque": {
+    "summary": {
+      "total": 212,
+      "tier1": 90,
+      "tier2": 92,
+      "tier3": 20,
+      "tier4": 10,
+      "passed": 209,
+      "failed": 0,
+      "pending": 0,
+      "envGatedWindowsPosix": 3
+    },
+    "items": [
+      {
+        "id": "T1-F01-01",
+        "tier": 1,
+        "feature": "F01",
+        "docRoleRef": "R2/R22 / Platform Ops",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R2/R22 / Platform Ops: حزمة SERS_Core_Acceptance_2026-11-26.zip + MANIFEST.json + مستودع 571ef66",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F01-02",
+        "tier": 1,
+        "feature": "F01",
+        "docRoleRef": "R22 / Release Gate",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R22 / Release Gate: التزام Squash ذو والد واحد (parents.length === 1) وبصمة tree.sha مطابقة لاختبارات CI",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F01-03",
+        "tier": 1,
+        "feature": "F01",
+        "docRoleRef": "R2 / PRG-REPORT (R-01)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R2 / PRG-REPORT (R-01): حساب U-TCH1، عنوان تقرير «ورشة القراءة السريعة» في 3-7",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F01-04",
+        "tier": 1,
+        "feature": "F01",
+        "docRoleRef": "R14 / TCH-EVID (R-01)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R14 / TCH-EVID (R-01): طلب استرجاع حزمة معايير أداء المعلم الافتراضية وحساب 4.90/5 (10 عناصر × 5، عنصر 10% × 4)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F01-05",
+        "tier": 1,
+        "feature": "F01",
+        "docRoleRef": "R22 / Ops",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R22 / Ops: نسخة MySQL معزولة + أمر ترحيل من 0000 حتى آخر هجرة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F02-01",
+        "tier": 1,
+        "feature": "F02",
+        "docRoleRef": "R11/R17 / PRG-REPORT",
+        "maturity": "TARGET_M5a",
+        "title": "R11/R17 / PRG-REPORT: HTML تقرير عربي قياسي لمدرسة السهل مع تفعيل مراقبة طلبات الشبكة في المتصفح/العارض",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F02-02",
+        "tier": 1,
+        "feature": "F02",
+        "docRoleRef": "R11/R17 / Ops",
+        "maturity": "TARGET_M5a",
+        "title": "R11/R17 / Ops: تشغيل الخادم من الصفر (Cold Boot) مع استدعاء تسخين العارض warmPdfRenderer",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F02-03",
+        "tier": 1,
+        "feature": "F02",
+        "docRoleRef": "R11 / PRG-REPORT",
+        "maturity": "TARGET_M5a",
+        "title": "R11 / PRG-REPORT: 8 طلبات تصدير PDF متتالية (golden, long-rtl, rows-11/12/13, ...)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F02-04",
+        "tier": 1,
+        "feature": "F02",
+        "docRoleRef": "R17 / Ops (Windows & Linux)",
+        "maturity": "TARGET_M5a",
+        "title": "R17 / Ops (Windows & Linux): بيئة win32 (بدون /usr/bin/prlimit) وبيئة linux (مع prlimit)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F02-05",
+        "tier": 1,
+        "feature": "F02",
+        "docRoleRef": "R11 / PRG-REPORT",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 / PRG-REPORT: تقرير عربي بخطوط Cairo/Tajawal وعبارة <bdo dir=\"ltr\">SERS-1448</bdo>",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F03-01",
+        "tier": 1,
+        "feature": "F03",
+        "docRoleRef": "R11 / PRG-REPORT",
+        "maturity": "TARGET_M5a",
+        "title": "R11 / PRG-REPORT: عينة تقرير بشواهد متكررة تمتد لـ12 صفاً في جدول الشواهد (rows-12)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F03-02",
+        "tier": 1,
+        "feature": "F03",
+        "docRoleRef": "R11 / PRG-REPORT",
+        "maturity": "TARGET_M5a",
+        "title": "R11 / PRG-REPORT: ملف DOCX معتمد مولد من WorkVersion v1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F03-03",
+        "tier": 1,
+        "feature": "F03",
+        "docRoleRef": "R11 / PRG-REPORT (R-01)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 / PRG-REPORT (R-01): ملف approved-v1.docx مع رمز QR مدمج",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F03-04",
+        "tier": 1,
+        "feature": "F03",
+        "docRoleRef": "R14 / TCH-EVID (R-01)",
+        "maturity": "TARGET_M5a",
+        "title": "R14 / TCH-EVID (R-01): زوج المعايير (saudi-teacher-eval-7 vs saudi-teacher-performance-11@moe-ed2)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F03-05",
+        "tier": 1,
+        "feature": "F03",
+        "docRoleRef": "R09/R14 / SE-CYCLE (T-01)",
+        "maturity": "TARGET_M5a",
+        "title": "R09/R14 / SE-CYCLE (T-01): زوج معايير التقويم الذاتي (48/51 vs 49/52) متضمناً المفاتيح المتصادمة 2-1-1-9 و4-1-1-1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F04-01",
+        "tier": 1,
+        "feature": "F04",
+        "docRoleRef": "1-1 / TCH-EVID (R-01)",
+        "maturity": "TARGET_M5a",
+        "title": "1-1 / TCH-EVID (R-01): بيانات أ. أحمد في /performance-evidence (11 عنصراً، تقدير 4.90/5 وربط شاهد سحابي)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F04-02",
+        "tier": 1,
+        "feature": "F04",
+        "docRoleRef": "2-1 / PORT-ACH (R-02)",
+        "maturity": "TARGET_M5a",
+        "title": "2-1 / PORT-ACH (R-02): أ. سارة تنشئ ملف إنجاز في /portfolio مرتبطاً بتقرير سحابي وأصل واحد",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F04-03",
+        "tier": 1,
+        "feature": "F04",
+        "docRoleRef": "4-1 / CERT-BATCH (R-08)",
+        "maturity": "TARGET_M5a",
+        "title": "4-1 / CERT-BATCH (R-08): شهادة شكر لطالب «سعد العتيبي» في /certificates بعنوان «تميز القراءة»",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F04-04",
+        "tier": 1,
+        "feature": "F04",
+        "docRoleRef": "6-1 & 8-1 / DIAG-PLAN & GRADE-ANALYZE",
+        "maturity": "TARGET_M5a",
+        "title": "6-1 & 8-1 / DIAG-PLAN & GRADE-ANALYZE: مسودة خطة علاجية في /treatment-plans وكشف درجات 5 طلاب في /grade-analysis",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F04-05",
+        "tier": 1,
+        "feature": "F04",
+        "docRoleRef": "13-1 & 3-5..3-9 / RES-PLC (R-02)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "13-1 & 3-5..3-9 / RES-PLC (R-02): فتح 3-5 (PLC) و3-8 (بحث إجرائي) و13-1 (/covers بعد توحيد M5a)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F05-01",
+        "tier": 1,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (R-04 → R-09)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (R-04 → R-09): المدير U-PRIN يكلف المعلمة U-TCH2 بدور gifted-coordinator من 2026-09-01 إلى 2026-12-25 برقم قر",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F05-02",
+        "tier": 1,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (R-01 + R-09)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (R-01 + R-09): U-TCH2 تملك وظيفة teacher-general وتكليفاً نشطاً gifted-coordinator في فصل 1448هـ-ف1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F05-03",
+        "tier": 1,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (R-04 → R-05)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (R-04 → R-05): إعادة إسناد (reassign) تكليف مراجعة/نشاط من U-REV إلى U-DEP-AC",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F05-04",
+        "tier": 1,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (R-04)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (R-04): أمر تكليف نشط DEC-1448-12 صادر للمعلمة U-TCH2",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F05-05",
+        "tier": 1,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (R-04)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (R-04): تكليف مفتوح ببيانات endsAt = 2026-12-25 وأنجز تحته عملان معتمدان",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F06-01",
+        "tier": 1,
+        "feature": "F06",
+        "docRoleRef": "TCH-EVID / ShareGrant (R-01, R-04)",
+        "maturity": "TARGET_M5b",
+        "title": "TCH-EVID / ShareGrant (R-01, R-04): أصل مدرسي Asset#90 («صورة مبادرة القراءة» لـمدرسة السهل) خالٍ من بيانات الطلاب",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F06-02",
+        "tier": 1,
+        "feature": "F06",
+        "docRoleRef": "ShareGrant / R04 (Used-in)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "ShareGrant / R04 (Used-in): أصل واحد في مدرسة السهل مرتبط بـPRG-REPORT وTCH-EVID",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F06-03",
+        "tier": 1,
+        "feature": "F06",
+        "docRoleRef": "PORT-ACH / ShareGrant (R-02 → R-05)",
+        "maturity": "TARGET_M5b",
+        "title": "PORT-ACH / ShareGrant (R-02 → R-05): ملف إنجاز متميز PORT-ACH لـU-TCH2 يحتوي 5 بنود (2 مشتركان + 3 خاصة)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F06-04",
+        "tier": 1,
+        "feature": "F06",
+        "docRoleRef": "PORT-ACH (R-02)",
+        "maturity": "TARGET_M5b",
+        "title": "PORT-ACH (R-02): قالب ملف إنجاز من إعداد U-TCH2 يحتوي 5 أعمال عبّأتها سابقاً",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F06-05",
+        "tier": 1,
+        "feature": "F06",
+        "docRoleRef": "ShareGrant (R-04)",
+        "maturity": "TARGET_M5b",
+        "title": "ShareGrant (R-04): ShareGrant نشط لبندين في PORT-ACH",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F07-01",
+        "tier": 1,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (R-01)",
+        "maturity": "TARGET_M5b",
+        "title": "TCH-EVID (R-01): ملف PNG مرفوع وفاحصه scanStatus = ready لم يُراجع تربوياً بعد",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F07-02",
+        "tier": 1,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (R-01, R-05)",
+        "maturity": "TARGET_M5b",
+        "title": "TCH-EVID (R-01, R-05): ربطان في البند نفسه: عرض PPTX كـsupporting_material وصورة تطبيق صفي كـexecution_proof",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F07-03",
+        "tier": 1,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (R-05 → R-01)",
+        "maturity": "TARGET_M5b",
+        "title": "TCH-EVID (R-05 → R-01): المراجع U-REV يراجع رابط شاهد مرتبط ببند 04 على WorkVersion v1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F07-04",
+        "tier": 1,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (R-05)",
+        "maturity": "TARGET_M5b",
+        "title": "TCH-EVID (R-05): شاهد سليم تقنياً (scanStatus = ready) لكنه لا يطابق البند (مثلاً فاتورة مشتريات في بند تدريس)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F07-05",
+        "tier": 1,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (R-01, R05)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "TCH-EVID (R-01, R05): رفع شاهد رابط خارجي مصرح به + نص وصفي + ملف PDF موثق",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F08-01",
+        "tier": 1,
+        "feature": "F08",
+        "docRoleRef": "SE-CYCLE (R-04, T-01)",
+        "maturity": "TARGET_M5b",
+        "title": "SE-CYCLE (R-04, T-01): دورة مدرسة السهل (حكومية = 48 مؤشراً)، تقييم 48/48 بمبررات >= 5 أحرف وشواهد، متوسط 3.40/4",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F08-02",
+        "tier": 1,
+        "feature": "F08",
+        "docRoleRef": "SE-CYCLE (T-01, School B)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "SE-CYCLE (T-01, School B): دورة مدرسة الأفق الأهلية (schoolCategory = private = 51 مؤشراً)، تقييم 1 مؤشر بدرجة 4",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F08-03",
+        "tier": 1,
+        "feature": "F08",
+        "docRoleRef": "SE-IMPROVE (R-04, T-01)",
+        "maturity": "TARGET_M5b",
+        "title": "SE-IMPROVE (R-04, T-01): فجوة مؤشر 2-1-2-1 (درجة 2): الأساس 8/20 (40%)، المستهدف 14/20 (70%)، الوحدة % إتقان القراءة، ال",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F08-04",
+        "tier": 1,
+        "feature": "F08",
+        "docRoleRef": "SE-IMPROVE (R-04 → R-01)",
+        "maturity": "TARGET_M5b",
+        "title": "SE-IMPROVE (R-04 → R-01): إجراء SE-IMPROVE بحالة executed_pending_measure + شاهد تنفيذ + قياس لاحق 15/20 (75%)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F08-05",
+        "tier": 1,
+        "feature": "F08",
+        "docRoleRef": "SE-CYCLE (R-04 → R-01)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "SE-CYCLE (R-04 → R-01): عضو لجنة U-DEP-AC مفوض فقط على المجال 2-1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F09-01",
+        "tier": 1,
+        "feature": "F09",
+        "docRoleRef": "PRG-REPORT (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (R-01): ملف PDF رقمي عربي يحتوي جدول حضور «حضر 8 من أصل 12 طالباً» في الصفحة 1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F09-02",
+        "tier": 1,
+        "feature": "F09",
+        "docRoleRef": "PRG-REPORT (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (R-01): ملف PDF صوري ممسوح ضوئياً (textRuns === 0 — بدون طبقة نص رقمية)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F09-03",
+        "tier": 1,
+        "feature": "F09",
+        "docRoleRef": "GRADE-ANALYZE & DIAG-PAIR (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "GRADE-ANALYZE & DIAG-PAIR (R-01): بيانات تحليل مهارات فصل 6/أ (5 طلاب، درجات قبلية/بعدية، متوسط 7)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F09-04",
+        "tier": 1,
+        "feature": "F09",
+        "docRoleRef": "TRN-KIT (TRN-DECK, T-03)",
+        "maturity": "TARGET_M6",
+        "title": "TRN-KIT (TRN-DECK, T-03): بيانات عرض ورشة «مهارات القراءة» (عنوان + 3 شرائح جلسات + صور مرخصة)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F09-05",
+        "tier": 1,
+        "feature": "F09",
+        "docRoleRef": "R3 / BoundedTaskQueue",
+        "maturity": "TARGET_M6",
+        "title": "R3 / BoundedTaskQueue: طلبات متزامنة لتوليد PDF + XLSX + PPTX في نطاق school",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F10-01",
+        "tier": 1,
+        "feature": "F10",
+        "docRoleRef": "PRG-REPORT (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (R-01): نية write_from_inputs: «نفّذنا ورشة قراءة»، صورتان مرخصتان، سجل حضور 8/12",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F10-02",
+        "tier": 1,
+        "feature": "F10",
+        "docRoleRef": "PRG-REPORT (R-01, R-04)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (R-01, R-04): نية fill_school_form: نموذج مدرسة السهل المرفق (DOCX بترويسة وجدول محددين) + حقول برنامج «اليوم",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F10-03",
+        "tier": 1,
+        "feature": "F10",
+        "docRoleRef": "PRG-REPORT (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (R-01): نية transfer_data: تقرير PDF رقمي سابق يتضمن 8/12 وتاريخ 2026-10-20 لنقله إلى مسودة تقرير جديد",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F10-04",
+        "tier": 1,
+        "feature": "F10",
+        "docRoleRef": "PRG-REPORT (R-01, School C)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (R-01, School C): نية inspire_template: تقرير قديم لـ«مدرسة الرواد السابقة» يحتوي اسم الطالبة «رهف السالم» وت",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F10-05",
+        "tier": 1,
+        "feature": "F10",
+        "docRoleRef": "PRG-REPORT (R-01, O007)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (R-01, O007): بيئة بدون مفتاح مزود AI حي (manualFallback = true) + مدخلات ورشة القراءة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F11-01",
+        "tier": 1,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID (R-01): اختيار البند 04 (تنوع استراتيجيات التدريس) + سياق «نشاط التعلم التعاوني 6/أ» + مسار «اقتراح دليل مناسب»",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F11-02",
+        "tier": 1,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID (R-01): مسار «إنشاء مادة تعليمية ستُطبق لاحقاً» (ورقة عمل كسور 6/أ)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F11-03",
+        "tier": 1,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID (R-01): مسار «استدعاء أصل موجود في سيرس» (Asset#90 من PRG-REPORT) مع رفض الصياغة الأولى وتعديلها",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F11-04",
+        "tier": 1,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID (R-01): مسار «إرفاق دليل قائم» بصورة PNG جديدة (120 KB) وتاريخ تنفيذ 2026-11-02",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F11-05",
+        "tier": 1,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID / PORT-ACH (R-01, R-05)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID / PORT-ACH (R-01, R-05): شاهد ذكي مرتبط بعمل PRG-REPORT ومشارك عبر رابط عام محمي",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F12-01",
+        "tier": 1,
+        "feature": "F12",
+        "docRoleRef": "SCH-OPERATE (R-04, R-03c)",
+        "maturity": "TARGET_M7a",
+        "title": "SCH-OPERATE (R-04, R-03c): خطة تشغيلية بـ3 برامج مستحقة؛ برنامج «نادي القراءة» يخدم هدفين معاً؛ نُفذ 2 من 3",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F12-02",
+        "tier": 1,
+        "feature": "F12",
+        "docRoleRef": "MTG-MINUTES (R-04, T-01)",
+        "maturity": "TARGET_M7a",
+        "title": "MTG-MINUTES (R-04, T-01): محضر لجنة التميز: دُعي 5 أعضاء، حضر فعلياً 3، اعتذر 2، وقرار DEC-01 مسند لـU-TCH1 بموعد 2026-1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F12-03",
+        "tier": 1,
+        "feature": "F12",
+        "docRoleRef": "SCH-CAL & PLAN-CURR (R-01, R-03a)",
+        "maturity": "TARGET_M7a",
+        "title": "SCH-CAL & PLAN-CURR (R-01, R-03a): توزيع منهج لغتي 6/أ (14 أسبوعاً) + إصدار نسخة منشورة v1 + مسودة خطة أسبوعية مفتوحة + ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F12-04",
+        "tier": 1,
+        "feature": "F12",
+        "docRoleRef": "WAIT-DUTY (R-03a ↔ R-01)",
+        "maturity": "TARGET_M7a",
+        "title": "WAIT-DUTY (R-03a ↔ R-01): الوكيل U-DEP-AC يسند حصة انتظار 3 يوم الأحد 6/أ إلى U-TCH1؛ المعلم ينفذ بطاقة «تحدي القراءة»",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F12-05",
+        "tier": 1,
+        "feature": "F12",
+        "docRoleRef": "SUP-VISIT (R-05 المشرف → R-01)",
+        "maturity": "TARGET_M7a",
+        "title": "SUP-VISIT (R-05 المشرف → R-01): المشرف U-SUP المفوض لـمدرسة السهل يوثق زيارة دعم 6/أ بأداة v2 وتوصية «تنويع الأسئلة» بمو",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F13-01",
+        "tier": 1,
+        "feature": "F13",
+        "docRoleRef": "DIAG-PAIR (R-01, T-02)",
+        "maturity": "TARGET_M7a",
+        "title": "DIAG-PAIR (R-01, T-02): عينة paired-reading.xlsx (5 طلاب، سلم 20): STU-01 (0→4), STU-02 (6→10), STU-03 (غائب بعدي), STU-",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F13-02",
+        "tier": 1,
+        "feature": "F13",
+        "docRoleRef": "DIAG-PLAN & NAFS-PLAN (R-01, T-02)",
+        "maturity": "TARGET_M7a",
+        "title": "DIAG-PLAN & NAFS-PLAN (R-01, T-02): طالب بدرجة 6/20 (< 50% علاجي) وطالب بدرجة 20/20 (= 100% إثرائي) + نتيجة نافس 42% (رس",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F13-03",
+        "tier": 1,
+        "feature": "F13",
+        "docRoleRef": "EXAM-SPEC & GRADE-ANALYZE (R-01)",
+        "maturity": "TARGET_M7a",
+        "title": "EXAM-SPEC & GRADE-ANALYZE (R-01): اختبار قراءة 6/أ من 20 درجة (4 مهارات، أوزان 100%) + كشف درجات 24 طالباً (22 حاضراً، 2",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F13-04",
+        "tier": 1,
+        "feature": "F13",
+        "docRoleRef": "CERT-BATCH (R-08, R-12)",
+        "maturity": "TARGET_M7a",
+        "title": "CERT-BATCH (R-08, R-12): كشف Excel/CSV نظيف من 11 طالباً مشاركاً في «ورشة القراءة»",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F13-05",
+        "tier": 1,
+        "feature": "F13",
+        "docRoleRef": "DEV-IND (R-01, R-04, T-03)",
+        "maturity": "TARGET_M7a",
+        "title": "DEV-IND (R-01, R-04, T-03): خطة تطوير فردية لـU-TCH1 مرتبطة بالبند 11 («تنوع أساليب التقويم» — ورشتان + 3 أدوات حتى 2026",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F14-01",
+        "tier": 1,
+        "feature": "F14",
+        "docRoleRef": "BEH-CASE (R-03b, R-06, R-07)",
+        "maturity": "TARGET_M7b",
+        "title": "BEH-CASE (R-03b, R-06, R-07): 3 وقائع تأخر صباحي لطالبين في 6/أ (وفق قواعد 1447هـ) + إحالة للموجه U-CSL + بلاغ صحي مستقل",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F14-02",
+        "tier": 1,
+        "feature": "F14",
+        "docRoleRef": "OBS-CHILD & SPED-IEP (R-10, R-11)",
+        "maturity": "TARGET_M7b",
+        "title": "OBS-CHILD & SPED-IEP (R-10, R-11): بطاقة OBS-CHILD للطفل KG-01 (3 أهداف: 1 مرصود، 1 لم يظهر، 1 «لم تتح فرصة الملاحظة») +",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F14-03",
+        "tier": 1,
+        "feature": "F14",
+        "docRoleRef": "ADM-CORR, LAB-INV, LRC-INV (R-12, R-13, R-14)",
+        "maturity": "TARGET_M7b",
+        "title": "ADM-CORR, LAB-INV, LRC-INV (R-12, R-13, R-14): معاملة IN-1448-042 (U-ADM)؛ صرف 10 أنابيب واسترداد 8 وكسر 2 (U-LAB)؛ إعار",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F14-04",
+        "tier": 1,
+        "feature": "F14",
+        "docRoleRef": "GIFT-NOM & SURV-POLL (R-09, R-08, T-05)",
+        "maturity": "TARGET_M7b",
+        "title": "GIFT-NOM & SURV-POLL (R-09, R-08, T-05): مسابقة الابتكار (GIFT-NOM): 4 مرشحين، 3 مشاركين، 1 فائز + استبانة SURV-POLL سري",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F14-05",
+        "tier": 1,
+        "feature": "F14",
+        "docRoleRef": "TRN-KIT & SAFE-LOG (T-03, T-04, R-03c)",
+        "maturity": "TARGET_M7b",
+        "title": "TRN-KIT & SAFE-LOG (T-03, T-04, R-03c): حقيبة ورشة القراءة (3 جلسات، 4 أنشطة، مفاتيح حل) + فحص سلامة طفايات 12/12 وملاحظ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F15-01",
+        "tier": 1,
+        "feature": "F15",
+        "docRoleRef": "ADJ-01 & ADJ-02 (R5, D004)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "ADJ-01 & ADJ-02 (R5, D004): استعراض مسارات التحضير والدرجات (/catalog, /section/10, /grade-analysis)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F15-02",
+        "tier": 1,
+        "feature": "F15",
+        "docRoleRef": "ADJ-03 (R5, D004)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "ADJ-03 (R5, D004): طلبات التسجيل أو إنشاء الأدوار عبر واجهة الحساب (/account, auth)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F15-03",
+        "tier": 1,
+        "feature": "F15",
+        "docRoleRef": "ADJ-04 & ADJ-05 (R5, C-019)",
+        "maturity": "TARGET_M7a",
+        "title": "ADJ-04 & ADJ-05 (R5, C-019): مسارات WAIT-DUTY واستجابة المتصفح (360px/390px)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F15-04",
+        "tier": 1,
+        "feature": "F15",
+        "docRoleRef": "ADJ-06 (O001, D018)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "ADJ-06 (O001, D018): فحص صفحة المتجر /store ولوحة الإدارة /admin",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F15-05",
+        "tier": 1,
+        "feature": "F15",
+        "docRoleRef": "ADJ-07 (12-6, R5)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "ADJ-07 (12-6, R5): بطاقة 12-6 («تصدير تقارير نظام نور») في /section/12 و/catalog",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F16-01",
+        "tier": 1,
+        "feature": "F16",
+        "docRoleRef": "RoleDiscoveryHub (R-01, R-09)",
+        "maturity": "TARGET_M8",
+        "title": "RoleDiscoveryHub (R-01, R-09): المستخدمة U-TCH2 تملك وظيفة معلمة + تكليف منسق موهبة + عضوية فريق نافس",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F16-02",
+        "tier": 1,
+        "feature": "F16",
+        "docRoleRef": "R-04 لوحة المدير",
+        "maturity": "TARGET_M8",
+        "title": "R-04 لوحة المدير: حساب المدير U-PRIN لمدرسة السهل",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F16-03",
+        "tier": 1,
+        "feature": "F16",
+        "docRoleRef": "reportIdentity (R07, CONV-10)",
+        "maturity": "TARGET_M8",
+        "title": "reportIdentity (R07, CONV-10): إعداد هوية «مدرسة السهل» مرة واحدة في إعدادات المدرسة (مع شعار مأذون واسم القائد)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F16-04",
+        "tier": 1,
+        "feature": "F16",
+        "docRoleRef": "87-Card Badges (R01, C-013)",
+        "maturity": "TARGET_M8",
+        "title": "87-Card Badges (R01, C-013): كتالوج الـ87 بطاقة في /catalog",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F16-05",
+        "tier": 1,
+        "feature": "F16",
+        "docRoleRef": "Responsive RTL (R19, O012)",
+        "maturity": "TARGET_M8",
+        "title": "Responsive RTL (R19, O012): عروض الشاشة 360×800, 390×844, 1440×900 على مسارات العمل الرئيسية",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F17-01",
+        "tier": 1,
+        "feature": "F17",
+        "docRoleRef": "R11 / rows-11/12/13",
+        "maturity": "TARGET_M5a",
+        "title": "R11 / rows-11/12/13: عينات تقارير بجداول شواهد ذات 11 و12 و13 صفاً",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F17-02",
+        "tier": 1,
+        "feature": "F17",
+        "docRoleRef": "R11/R19 / long-rtl (37 علامة)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11/R19 / long-rtl (37 علامة): عينة الضغط الطويلة long-rtl المحتوية على 37 علامة تحقق عربية/رقمية/RTL",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F17-03",
+        "tier": 1,
+        "feature": "F17",
+        "docRoleRef": "R11 / Word Edit + QR",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 / Word Edit + QR: عينة DOCX معتمدة + محاكاة/تنفيذ تعديل حقلين وخلية جدول وإعادة الحفظ (word-edited.docx)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F17-04",
+        "tier": 1,
+        "feature": "F17",
+        "docRoleRef": "R10/R11 / Share + Revoke",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R10/R11 / Share + Revoke: نسخة معتمدة v1 بمخرج رابط QR محمي بكلمة مرور Sahl@1448 + تعديل لاحق في المسودة DRAFT_AFTER_REV",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F17-05",
+        "tier": 1,
+        "feature": "F17",
+        "docRoleRef": "R1–R5 / E2E Runner",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R1–R5 / E2E Runner: تشغيل جناح الاختبار المستقل run-e2e-opaque.mjs بوضع BASELINE ووضع TARGET_CONTRACT",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F18-01",
+        "tier": 1,
+        "feature": "F18",
+        "docRoleRef": "R5 / Release Candidate",
+        "maturity": "TARGET_M9",
+        "title": "R5 / Release Candidate: سكربت بناء المرشح المحلي + ملف .env.example منزوع الأسرار",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F18-02",
+        "tier": 1,
+        "feature": "F18",
+        "docRoleRef": "R22 / O005 Backup & Restore",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R22 / O005 Backup & Restore: قاعدة بيانات تحتوي مدرسة السهل + نسخ احتياطي mysqldump + استعادة لقاعدة جديدة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F18-03",
+        "tier": 1,
+        "feature": "F18",
+        "docRoleRef": "R02/R03 / Empty Onboarding",
+        "maturity": "TARGET_M9",
+        "title": "R02/R03 / Empty Onboarding: حساب جديد فارغ U-NEW (0 أعمال، 0 مدارس) ينضم لمدرسة السهل بدعوة صالحة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F18-04",
+        "tier": 1,
+        "feature": "F18",
+        "docRoleRef": "R13 / O001 Sandbox Store",
+        "maturity": "TARGET_M9",
+        "title": "R13 / O001 Sandbox Store: لوحة مدير المحتوى U-CM تنشئ منتجاً جاهزاً + قالباً تفاعلياً؛ وU-PRIN يختبر الشراء في وضع Sandb",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T1-F18-05",
+        "tier": 1,
+        "feature": "F18",
+        "docRoleRef": "R18/R14 / O004 Export & Standards Update",
+        "maturity": "TARGET_M9",
+        "title": "R18/R14 / O004 Export & Standards Update: طلب تصدير بيانات المستخدم account.exportMyData + محاكاة تحديث إصدار مرجع تعليم",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F01-01",
+        "tier": 2,
+        "feature": "F01",
+        "docRoleRef": "R22 / Release Gate",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R22 / Release Gate: التزام مزيف ببصمة tree.sha لا تطابق الالتزام المفحوص في CI",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F01-02",
+        "tier": 2,
+        "feature": "F01",
+        "docRoleRef": "R22 / Release Gate",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R22 / Release Gate: حزمة تسليم MANIFEST.json تحتوي ملفاً معدلاً ببايت واحد",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F01-03",
+        "tier": 2,
+        "feature": "F01",
+        "docRoleRef": "R21 / PRG-REPORT",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R21 / PRG-REPORT: تعديلان متزامنان على نفس المسودة برقم expectedRevision قديم (CAS)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F01-04",
+        "tier": 2,
+        "feature": "F01",
+        "docRoleRef": "R10 / BR01 Self-Approval",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R10 / BR01 Self-Approval: المعدّ U-TCH1 يحاول اعتماد أو مراجعة نسخته WorkVersion v1 بنفسه",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F01-05",
+        "tier": 2,
+        "feature": "F01",
+        "docRoleRef": "R14 / TCH-EVID",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R14 / TCH-EVID: تقييم 5 عناصر فقط من أصل 11 عنصراً في نموذج moe-ed2",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F02-01",
+        "tier": 2,
+        "feature": "F02",
+        "docRoleRef": "R11 / PDF Bounds",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 / PDF Bounds: مدخل HTML ضخم يتجاوز 80 صفحة (مثال: 95 صفحة مصطنعة)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F02-02",
+        "tier": 2,
+        "feature": "F02",
+        "docRoleRef": "R11 / Empty HTML",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 / Empty HTML: مدخل HTML فارغ أو مسافات بيضاء فقط \"\"",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F02-03",
+        "tier": 2,
+        "feature": "F02",
+        "docRoleRef": "R11/R17 / SSRF Isolation",
+        "maturity": "TARGET_M5a",
+        "title": "R11/R17 / SSRF Isolation: HTML يحقن رابط صورة/خط خارجي http://169.254.169.254/latest وhttps://fonts.googleapis.com/...",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F02-04",
+        "tier": 2,
+        "feature": "F02",
+        "docRoleRef": "R17 / Concurrent Budget",
+        "maturity": "TARGET_M5a",
+        "title": "R17 / Concurrent Budget: إرسال 6 طلبات PDF ثقيلة متزامنة تتجاوز سعة صف الانتظار (BoundedTaskQueue)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F02-05",
+        "tier": 2,
+        "feature": "F02",
+        "docRoleRef": "R11 / Corrupt Inline PNG",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 / Corrupt Inline PNG: صورة تالفة بصيغة مزيفة data:image/png;base64,INVALID داخل مسودة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F03-01",
+        "tier": 2,
+        "feature": "F03",
+        "docRoleRef": "R11 / DOCX Long Cell",
+        "maturity": "TARGET_M5a",
+        "title": "R11 / DOCX Long Cell: جدول شواهد بصف واحد نصه طويل جداً (250 كلمة عربية) يتبعه 11 صفاً",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F03-02",
+        "tier": 2,
+        "feature": "F03",
+        "docRoleRef": "R11 / Corrupt DOCX Upload",
+        "maturity": "TARGET_M5a",
+        "title": "R11 / Corrupt DOCX Upload: أرشيف ZIP مزيف ينقصه [Content_Types].xml أو يحتوي ماكرو vbaProject.bin مرفوعاً كقالب",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F03-03",
+        "tier": 2,
+        "feature": "F03",
+        "docRoleRef": "R11 / Revoked DOCX Revival",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 / Revoked DOCX Revival: مخرج DOCX مبطل مسبقاً (revokedAt != null) لنسخة WorkVersion v1",
+        "classification": "إصدار جزئي",
+        "impactAndResumeCondition": "ENV_GATED_WINDOWS_POSIX: تعذر التنفيذ الميداني على Windows لاعتماد الفحص على Linux POSIX (prlimit / أذونات الملفات / مسار الفحص المخبري المعزول)؛ يُستكمل التحقق التلقائي على بيئة Linux POSIX."
+      },
+      {
+        "id": "T2-F03-04",
+        "tier": 2,
+        "feature": "F03",
+        "docRoleRef": "R09/R14 / Colliding Key",
+        "maturity": "TARGET_M5a",
+        "title": "R09/R14 / Colliding Key: ملف ترحيل معايير يطابق نصياً مفتاحاً متصادماً (2-1-1-9 أو 4-1-1-1) بين 2023 و2026",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F03-05",
+        "tier": 2,
+        "feature": "F03",
+        "docRoleRef": "R11 / Corrupt QR Crop",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 / Corrupt QR Crop: صورة QR مشوهة/مقتطعة عمداً لا تحمل رمزاً صالحاً",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F04-01",
+        "tier": 2,
+        "feature": "F04",
+        "docRoleRef": "R21 / Unmapped Legacy Fields",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R21 / Unmapped Legacy Fields: مسودة تقرير من المركز القديم ذات 10 حقول يُستورد إلى قالب ذي 5 حقول فقط",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F04-02",
+        "tier": 2,
+        "feature": "F04",
+        "docRoleRef": "1-1 / TCH-EVID (R-01)",
+        "maturity": "TARGET_M5a",
+        "title": "1-1 / TCH-EVID (R-01): إرسال تقييم في /performance-evidence بدرجة غير صالحة 6 (أكبر من 5) أو 0 لعنصر أداء",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F04-03",
+        "tier": 2,
+        "feature": "F04",
+        "docRoleRef": "2-1 / PORT-ACH Tenant",
+        "maturity": "TARGET_M5a",
+        "title": "2-1 / PORT-ACH Tenant: المستخدم U-TCH1 يحاول استدعاء سجل /portfolio عائد لـU-TCH2",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F04-04",
+        "tier": 2,
+        "feature": "F04",
+        "docRoleRef": "6-1 / 8-1 Reload Offline",
+        "maturity": "TARGET_M5a",
+        "title": "6-1 / 8-1 Reload Offline: انقطاع الشبكة أثناء تحرير /treatment-plans أو /grade-analysis ثم استعادتها",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F04-05",
+        "tier": 2,
+        "feature": "F04",
+        "docRoleRef": "12-6 / R5 Excluded Entry",
+        "maturity": "BASELINE_3D6177C",
+        "title": "12-6 / R5 Excluded Entry: محاولة استيراد أو تشغيل مسار غير مدعوم من الكتالوج (46 بطاقة متجر أو 12-6)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F05-01",
+        "tier": 2,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (endsAt Expiry)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (endsAt Expiry): تكليف WorkAssignment#44 لـU-TCH2 انتهى في 2026-12-25؛ محاولة تحرير عمل موهبة في 2026-12-26",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F05-02",
+        "tier": 2,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (Missing Dates/Scope)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (Missing Dates/Scope): طلب إصدار تكليف بدون endsAt (ودون ربط بنهاية عام) أو بـendsAt < startsAt",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F05-03",
+        "tier": 2,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (Cross-Tenant Assignee)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (Cross-Tenant Assignee): المدير U-PRIN (مدرسة السهل) يحاول تكليف معلم ينتمي لـمدرسة الأفق (School B) فقط",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F05-04",
+        "tier": 2,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (Unauthorized Issuer)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (Unauthorized Issuer): المعلم U-TCH1 (member) يحاول إصدار أو سحب أمر تكليف لنفسه أو لزميله",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F05-05",
+        "tier": 2,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (Delete After Work)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (Delete After Work): محاولة حذف سجل تكليف نشط صدرت تحته وثيقة عمل واحدة على الأقل",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F05-06",
+        "tier": 2,
+        "feature": "F05",
+        "docRoleRef": "ORD-ASSIGN (Conflicting Reassign vs Decision)",
+        "maturity": "TARGET_M5b",
+        "title": "ORD-ASSIGN (Conflicting Reassign vs Decision): طلبان متزامنان: المراجع U-REV يعتمد WorkVersion بينما المدير U-PRIN ينفذ ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F06-01",
+        "tier": 2,
+        "feature": "F06",
+        "docRoleRef": "ShareGrant (O010 Cross-School)",
+        "maturity": "TARGET_M5b",
+        "title": "ShareGrant (O010 Cross-School): طلب مشاركة أصل من مدرسة السهل إلى حساب يعمل داخل مدرسة الأفق (مدرسة ثانية)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F06-02",
+        "tier": 2,
+        "feature": "F06",
+        "docRoleRef": "ShareGrant (PII Guard)",
+        "maturity": "TARGET_M5b",
+        "title": "ShareGrant (PII Guard): أصل مدرسي موسوم أنه يحتوي بيانات/صور طلاب (containsMinorPII = true)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F06-03",
+        "tier": 2,
+        "feature": "F06",
+        "docRoleRef": "Asset Delete Protection",
+        "maturity": "BASELINE_3D6177C",
+        "title": "Asset Delete Protection: أصل Asset#90 مرتبط بعمل approved (WorkVersion v1)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F06-04",
+        "tier": 2,
+        "feature": "F06",
+        "docRoleRef": "PORT-ACH (Unselected Item Leak)",
+        "maturity": "TARGET_M5b",
+        "title": "PORT-ACH (Unselected Item Leak): رابط ShareGrant مخصص للبندين 1 و2 من PORT-ACH؛ المتلقي يحاول طلب معرف البند 3 الخاص عبر",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F06-05",
+        "tier": 2,
+        "feature": "F06",
+        "docRoleRef": "ShareGrant (expiresAt Expired)",
+        "maturity": "TARGET_M5b",
+        "title": "ShareGrant (expiresAt Expired): ShareGrant انتهى تاريخ صلاحيته (expiresAt < NOW())",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F07-01",
+        "tier": 2,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (BR01 Self-Verify)",
+        "maturity": "TARGET_M5b",
+        "title": "TCH-EVID (BR01 Self-Verify): المعلم U-TCH1 يحاول تغيير verificationStatus لشاهده بنفسه إلى verified",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F07-02",
+        "tier": 2,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (Quarantined/Infected File)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "TCH-EVID (Quarantined/Infected File): ملف نصي يحتوي توقيع اختبار EICAR أو صيغة تنفيذية مزيفة .exe مرفوعة كـ.pdf",
+        "classification": "إصدار جزئي",
+        "impactAndResumeCondition": "ENV_GATED_WINDOWS_POSIX: تعذر التنفيذ الميداني على Windows لاعتماد الفحص على Linux POSIX (prlimit / أذونات الملفات / مسار الفحص المخبري المعزول)؛ يُستكمل التحقق التلقائي على بيئة Linux POSIX."
+      },
+      {
+        "id": "T2-F07-03",
+        "tier": 2,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (Oversized > 16 MiB)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "TCH-EVID (Oversized > 16 MiB): ملف بحجم 17 MiB يتجاوز حد الرفع الأقصى 16 MiB",
+        "classification": "إصدار جزئي",
+        "impactAndResumeCondition": "ENV_GATED_WINDOWS_POSIX: تعذر التنفيذ الميداني على Windows لاعتماد الفحص على Linux POSIX (prlimit / أذونات الملفات / مسار الفحص المخبري المعزول)؛ يُستكمل التحقق التلقائي على بيئة Linux POSIX."
+      },
+      {
+        "id": "T2-F07-04",
+        "tier": 2,
+        "feature": "F07",
+        "docRoleRef": "TCH-EVID (Missing Rationale / Date)",
+        "maturity": "TARGET_M5b",
+        "title": "TCH-EVID (Missing Rationale / Date): محاولة إرسال شاهد كـexecution_proof بدون وصف وجه الدلالة أو بتاريخ مستقبلي 2029-01-",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F07-05",
+        "tier": 2,
+        "feature": "F07",
+        "docRoleRef": "R10 / Conflicting Review Decisions",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R10 / Conflicting Review Decisions: مراجعان متزامنان (أو طلبان متزامنان: approved وchanges_requested) على نفس Review#10 ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F08-01",
+        "tier": 2,
+        "feature": "F08",
+        "docRoleRef": "SE-CYCLE (Empty Cycle 0/48)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "SE-CYCLE (Empty Cycle 0/48): دورة تقويم ذاتي فارغة (rated === 0 من 48 مؤشراً)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F08-02",
+        "tier": 2,
+        "feature": "F08",
+        "docRoleRef": "SE-CYCLE (Short Justification < 5 chars)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "SE-CYCLE (Short Justification < 5 chars): تقييم المؤشر 1-1-1-1 بدرجة 4 بمبرر من 3 أحرف «جيد» (< 5 أحرف)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F08-03",
+        "tier": 2,
+        "feature": "F08",
+        "docRoleRef": "SE-CYCLE (Unassigned Domain Edit)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "SE-CYCLE (Unassigned Domain Edit): عضو اللجنة U-DEP-AC المفوض على المجال 2-1 يحاول تعديل مؤشر في المجال 1-1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F08-04",
+        "tier": 2,
+        "feature": "F08",
+        "docRoleRef": "SE-CYCLE (Frozen v1 Immutability)",
+        "maturity": "TARGET_M5b",
+        "title": "SE-CYCLE (Frozen v1 Immutability): دورة SE-CYCLE v1 معتمدة ومجمدة؛ محاولة تعديل درجة مؤشر داخل v1 مباشرة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F08-05",
+        "tier": 2,
+        "feature": "F08",
+        "docRoleRef": "SE-IMPROVE (Close Without Post-Measure)",
+        "maturity": "TARGET_M5b",
+        "title": "SE-IMPROVE (Close Without Post-Measure): إجراء تحسين أُنشئ له تقرير مسودة (createActionReport) دون تسجيل شاهد تنفيذ وقيا",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F09-01",
+        "tier": 2,
+        "feature": "F09",
+        "docRoleRef": "PRG-REPORT (Arabic-Indic Numerals ٠-٩)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (Arabic-Indic Numerals ٠-٩): ملف PDF رقمي يحتوي «حضر ٨ من أصل ١٢ مستهدفاً بنسبة ٦٦٫٧٪» بأرقام عربية-هندية",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F09-02",
+        "tier": 2,
+        "feature": "F09",
+        "docRoleRef": "R17 (Password-Protected / Corrupt PDF)",
+        "maturity": "TARGET_M6",
+        "title": "R17 (Password-Protected / Corrupt PDF): ملف PDF مشفر بكلمة مرور أو ملف PDF تالف الترويسة (%PDF-corrupt)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F09-03",
+        "tier": 2,
+        "feature": "F09",
+        "docRoleRef": "GRADE-ANALYZE (CSV/XLSX Formula Injection)",
+        "maturity": "TARGET_M6",
+        "title": "GRADE-ANALYZE (CSV/XLSX Formula Injection): اسم طالب/ملاحظة تحتوي حقن صيغة خطرة: =CMD",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F09-04",
+        "tier": 2,
+        "feature": "F09",
+        "docRoleRef": "TRN-KIT (PPTX Leak Check)",
+        "maturity": "TARGET_M6",
+        "title": "TRN-KIT (PPTX Leak Check): حقيبة تدريب تحتوي إجابات سرية في حقل trainerAnswerKey",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F09-05",
+        "tier": 2,
+        "feature": "F09",
+        "docRoleRef": "R11 (Oversized File Rejection)",
+        "maturity": "TARGET_M6",
+        "title": "R11 (Oversized File Rejection): ملف XLSX/PDF مستورد يتجاوز الحد المقرر (> 16 MiB للـPDF أو > 5 MiB / 5000 صف للـXLSX)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F10-01",
+        "tier": 2,
+        "feature": "F10",
+        "docRoleRef": "PRG-REPORT (AI_DRAFT_RULES Anti-Fabrication)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (AI_DRAFT_RULES Anti-Fabrication): نية «خطة ورشة» قبل التنفيذ («نخطط لورشة قراءة الأسبوع القادم» بدون شواهد ت",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F10-02",
+        "tier": 2,
+        "feature": "F10",
+        "docRoleRef": "PRG-REPORT (transfer_data Conflicting Numbers)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT (transfer_data Conflicting Numbers): تقرير مرفوع يورد رقمين متعارضين في صفحتين («حضر 8/12» في ص 1 و«حضر 10/12",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F10-03",
+        "tier": 2,
+        "feature": "F10",
+        "docRoleRef": "R20 (O007 Provider Quota/Outage + Double Submit)",
+        "maturity": "TARGET_M6",
+        "title": "R20 (O007 Provider Quota/Outage + Double Submit): محاكاة انتهاء حصة AI (429) أو انقطاع مزود (503) + النقر المزدوج على «ت",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F10-04",
+        "tier": 2,
+        "feature": "F10",
+        "docRoleRef": "R18/R20 (ai-data-policy PII Redaction)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R18/R20 (ai-data-policy PII Redaction): نص يحتوي هوية طالب/هاتف/اسم مدرسة سابقة عند استدعاء معالجة AI",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F10-05",
+        "tier": 2,
+        "feature": "F10",
+        "docRoleRef": "R07/R20 (Empty Input Honest Output)",
+        "maturity": "TARGET_M6",
+        "title": "R07/R20 (Empty Input Honest Output): بدء مساعد التقارير بمدخلات فارغة تماماً أو نية غامضة بدون أي بيانات تنفيذ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F11-01",
+        "tier": 2,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (AI_DRAFT_RULES No Fake Proof)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID (AI_DRAFT_RULES No Fake Proof): طلب توليد شاهد ذكي لبند 04 بمدخل «لا توجد لدي صور أو ملفات بعد»",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F11-02",
+        "tier": 2,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (Unreachable External URL)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID (Unreachable External URL): إدخال رابط شاهد غير متاح أو غير صالح (http://invalid.local/not-found أو javascript:",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F11-03",
+        "tier": 2,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (Reject AI Suggestion)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID (Reject AI Suggestion): اقتراح شاهد ذكي للبند 06 ثم رفض المستخدم للاقتراح واختيار أصل آخر يدوياً",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F11-04",
+        "tier": 2,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (Unsupported Video Format Check)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "TCH-EVID (Unsupported Video Format Check): محاولة رفع ملف فيديو .mp4 عبر رافع الشواهد عند عدم دعمه في الرفع السحابي الحا",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F11-05",
+        "tier": 2,
+        "feature": "F11",
+        "docRoleRef": "TCH-EVID (Duplicate Link to Same Standard)",
+        "maturity": "TARGET_M6",
+        "title": "TCH-EVID (Duplicate Link to Same Standard): محاولة ربط نفس Asset#90 مرتين على البند 04 نفسه في دورة الأداء ذاتها",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F12-01",
+        "tier": 2,
+        "feature": "F12",
+        "docRoleRef": "SCH-OPERATE (Zero Due Programs)",
+        "maturity": "TARGET_M7a",
+        "title": "SCH-OPERATE (Zero Due Programs): خطة تشغيلية أول العام بـ0 برامج مستحقة في الأسبوع الأول",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F12-02",
+        "tier": 2,
+        "feature": "F12",
+        "docRoleRef": "MTG-MINUTES (No Actual Attendance)",
+        "maturity": "TARGET_M7a",
+        "title": "MTG-MINUTES (No Actual Attendance): محضر اجتماع بقائمة 5 مدعوين فقط دون تسجيل حضور فعلي أو مالك للقرار",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F12-03",
+        "tier": 2,
+        "feature": "F12",
+        "docRoleRef": "PLAN-CURR (Holiday Overlap Warning)",
+        "maturity": "TARGET_M7a",
+        "title": "PLAN-CURR (Holiday Overlap Warning): توزيع منهج علوم 6/أ يضع وحدة تعليمية في أسبوع إجازة رسمية مثبتة في SCH-CAL",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F12-04",
+        "tier": 2,
+        "feature": "F12",
+        "docRoleRef": "WAIT-DUTY (Idempotent Double-Submit on Network Drop)",
+        "maturity": "TARGET_M7a",
+        "title": "WAIT-DUTY (Idempotent Double-Submit on Network Drop): المعلم U-TCH1 يرسل تقرير حصة انتظار 3 مرتين بنفس idempotencyKey بس",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F12-05",
+        "tier": 2,
+        "feature": "F12",
+        "docRoleRef": "SUP-VISIT (403 Unauthorized School Access)",
+        "maturity": "TARGET_M7a",
+        "title": "SUP-VISIT (403 Unauthorized School Access): المشرف U-SUP المفوض لـمدرسة السهل يحاول فتح ملفات مدرسة الأفق (School B)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F13-01",
+        "tier": 2,
+        "feature": "F13",
+        "docRoleRef": "DIAG-PAIR & GRADE-ANALYZE (0 vs Empty vs Absent)",
+        "maturity": "TARGET_M7a",
+        "title": "DIAG-PAIR & GRADE-ANALYZE (0 vs Empty vs Absent): مسح الصفر القبلي لـSTU-01 في عينة paired-reading.xlsx ليصبح خانة فارغة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F13-02",
+        "tier": 2,
+        "feature": "F13",
+        "docRoleRef": "DIAG-PAIR (Arabic-Indic ٠-٩ vs ASCII 0-9 CSV)",
+        "maturity": "TARGET_M7a",
+        "title": "DIAG-PAIR (Arabic-Indic ٠-٩ vs ASCII 0-9 CSV): ملف CSV/XLSX يحوي درجات بأرقام عربية-هندية وإنجليزية مختلطة: ٠, ٩, 14, فر",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F13-03",
+        "tier": 2,
+        "feature": "F13",
+        "docRoleRef": "DIAG-PAIR (Cohort & Scale Mismatch)",
+        "maturity": "TARGET_M7a",
+        "title": "DIAG-PAIR (Cohort & Scale Mismatch): أ) مقارنة 20 طالباً قبلياً بـ18 طالباً بعدياً مختلفين (cohort mismatch). ب) سلم قبل",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F13-04",
+        "tier": 2,
+        "feature": "F13",
+        "docRoleRef": "NAFS-PLAN (Missing Baseline & Official Separation)",
+        "maturity": "TARGET_M7a",
+        "title": "NAFS-PLAN (Missing Baseline & Official Separation): صف ثالث متوسط بلا قياس نافس سابق مسجل + محاولة دمج درجة محاكاة 80% د",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F13-05",
+        "tier": 2,
+        "feature": "F13",
+        "docRoleRef": "EXAM-SPEC (Weights != 100%, Score > Max, Student Key Leak)",
+        "maturity": "TARGET_M7a",
+        "title": "EXAM-SPEC (Weights != 100%, Score > Max, Student Key Leak): جدول مواصفات أوزانه 90%؛ درجة طالب 21/20؛ ومحاولة وصول طالب/",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F13-06",
+        "tier": 2,
+        "feature": "F13",
+        "docRoleRef": "CERT-BATCH (Excel Preflight Blank & Duplicate Row)",
+        "maturity": "TARGET_M7a",
+        "title": "CERT-BATCH (Excel Preflight Blank & Duplicate Row): كشف Excel من 13 صفاً: 10 أسماء صحيحة + صف اسم فارغ + صف مكرر («سعد ا",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F14-01",
+        "tier": 2,
+        "feature": "F14",
+        "docRoleRef": "BEH-CASE (PDPL Minor Isolation & Unclassified Absence)",
+        "maturity": "TARGET_M7b",
+        "title": "BEH-CASE (PDPL Minor Isolation & Unclassified Absence): حالة غياب بدون تصنيف (بعذر/بدون عذر) + محاولة قراءة سجل BEH-CASE",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F14-02",
+        "tier": 2,
+        "feature": "F14",
+        "docRoleRef": "OBS-CHILD (3-State & General Report PII Strip)",
+        "maturity": "TARGET_M7b",
+        "title": "OBS-CHILD (3-State & General Report PII Strip): طفل الروضة KG-01 بحالتين لم تتح فرصة الملاحظة + صورة نشاط طفل مرفقة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F14-03",
+        "tier": 2,
+        "feature": "F14",
+        "docRoleRef": "SPED-IEP (Model-18 Isolation & Unauthorized Family View)",
+        "maturity": "TARGET_M7b",
+        "title": "SPED-IEP (Model-18 Isolation & Unauthorized Family View): طالب روضة عادي مقابل طالب تدخل مبكر EI-01 + محاولة أسرة SP-01 ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F14-04",
+        "tier": 2,
+        "feature": "F14",
+        "docRoleRef": "LAB-INV & LRC-INV (Double Submit & Over-Issue)",
+        "maturity": "TARGET_M7b",
+        "title": "LAB-INV & LRC-INV (Double Submit & Over-Issue): رصيد أنابيب الاختبار 3؛ أ) طلب صرف 5. ب) طلب صرف 2 مرتين بنفس idempotenc",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F14-05",
+        "tier": 2,
+        "feature": "F14",
+        "docRoleRef": "GIFT-NOM, SURV-POLL, SAFE-LOG (Logical Guards)",
+        "maturity": "TARGET_M7b",
+        "title": "GIFT-NOM, SURV-POLL, SAFE-LOG (Logical Guards): أ) طالب موهبة nominated لم يشارك ومحاولة تسجيل فوز. ب) استبانة مفتوحة بد",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F15-01",
+        "tier": 2,
+        "feature": "F15",
+        "docRoleRef": "ADJ-01 (No LMS Homework/Student Accounts)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "ADJ-01 (No LMS Homework/Student Accounts): محاولة إنشاء حساب بدور student أو parent أو استدعاء مسار واجبات تفاعلية غير م",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F15-02",
+        "tier": 2,
+        "feature": "F15",
+        "docRoleRef": "ADJ-07 (12-6 Direct Noor Scraping Block)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "ADJ-07 (12-6 Direct Noor Scraping Block): محاولة تمرير بيانات اعتماد «نور/مدرستي» أو تفعيل بطاقة 12-6 عبر API",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F15-03",
+        "tier": 2,
+        "feature": "F15",
+        "docRoleRef": "ADJ-06 (Multi-Vendor / Coupons / Wallets Blocked)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "ADJ-06 (Multi-Vendor / Coupons / Wallets Blocked): محاولة تطبيق كود خصم/كوبون أو إنشاء متجر بائع خارجي في /store أو /adm",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F15-04",
+        "tier": 2,
+        "feature": "F15",
+        "docRoleRef": "R07 («معتمد من الوزارة» Claim Forbidden)",
+        "maturity": "TARGET_M6",
+        "title": "R07 («معتمد من الوزارة» Claim Forbidden): محاولة تمرير عبارة «معتمد من وزارة التعليم» داخل ترويسة reportIdentity لتقرير ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F15-05",
+        "tier": 2,
+        "feature": "F15",
+        "docRoleRef": "O001 (Live Checkout Blocked)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "O001 (Live Checkout Blocked): محاولة استدعاء شراء حي ببطاقة حقيقية عندما livePaymentsAllowed === false",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F16-01",
+        "tier": 2,
+        "feature": "F16",
+        "docRoleRef": "RoleDiscoveryHub (R-03a/b/c Separation)",
+        "maturity": "TARGET_M8",
+        "title": "RoleDiscoveryHub (R-03a/b/c Separation): حساب الوكيل الطلابي U-DEP-ST (مكلف بالشؤون الطلابية فقط، وليس التعليمية)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F16-02",
+        "tier": 2,
+        "feature": "F16",
+        "docRoleRef": "Empty / Loading / Error / Retry States",
+        "maturity": "TARGET_M8",
+        "title": "Empty / Loading / Error / Retry States: مستخدم جديد بـ0 أعمال + محاكاة خطأ شبكة 500 عند جلب قائمة الأعمال",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F16-03",
+        "tier": 2,
+        "feature": "F16",
+        "docRoleRef": "360px Narrow Mobile Overflow & Modal",
+        "maturity": "TARGET_M8",
+        "title": "360px Narrow Mobile Overflow & Modal: عرض شاشة 360×800 مع عنوان طويل جداً (120 حرفاً) وفتح نافذة تأكيد (Dialog)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F16-04",
+        "tier": 2,
+        "feature": "F16",
+        "docRoleRef": "Keyboard Navigation & RTL A11y",
+        "maturity": "TARGET_M8",
+        "title": "Keyboard Navigation & RTL A11y: التنقل بلوحة المفاتيح فقط (Tab, Shift+Tab, Enter, Escape) عبر صفحة العمل والتقويم",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F16-05",
+        "tier": 2,
+        "feature": "F16",
+        "docRoleRef": "R19 / Gendered Arabic Phrasing (IMP-1)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R19 / Gendered Arabic Phrasing (IMP-1): حساب أنثوي (U-TCH2: المعلمة سارة) مقابل حساب ذكوري (U-TCH1: المعلم أحمد)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F17-01",
+        "tier": 2,
+        "feature": "F17",
+        "docRoleRef": "R10/R11 (Draft vs Approved Isolation)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R10/R11 (Draft vs Approved Isolation): مسودة تضم EARLIER_EDIT ← اعتماد v1 بـAPPROVED_TEXT ← تعديل المسودة لاحقاً بـDRAFT",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F17-02",
+        "tier": 2,
+        "feature": "F17",
+        "docRoleRef": "R11 (401/200/404 Brute/Invalid Token)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 (401/200/404 Brute/Invalid Token): محاولات كلمة مرور خاطئة متكررة على /output/:token + رمز مشاركة غير موجود invalid-",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F17-03",
+        "tier": 2,
+        "feature": "F17",
+        "docRoleRef": "R11 (Orphan Row Detection on 11-13 Rows)",
+        "maturity": "TARGET_M5a",
+        "title": "R11 (Orphan Row Detection on 11-13 Rows): محاكاة مستند معطوب مقصوص الصفوف (rows-12 بدون cantSplit أو بسقوط علامة من 37)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F17-04",
+        "tier": 2,
+        "feature": "F17",
+        "docRoleRef": "R11 (PDF vs DOCX Content Parity)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R11 (PDF vs DOCX Content Parity): نسختا approved-v1.pdf وapproved-v1.docx الصادرتان عن WorkVersion v1 نفسها",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F17-05",
+        "tier": 2,
+        "feature": "F17",
+        "docRoleRef": "R1 (Honest Target Contract Classification)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R1 (Honest Target Contract Classification): تشغيل اختبار TARGET_M7a على خط الأساس 3d6177c قبل بناء M7a",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F18-01",
+        "tier": 2,
+        "feature": "F18",
+        "docRoleRef": "O001 (Store Idempotent Webhook & Redirect)",
+        "maturity": "TARGET_M9",
+        "title": "O001 (Store Idempotent Webhook & Redirect): أ) إعادة إرسال Webhook دفع Sandbox صالح مرتين بنفس idempotencyKey. ب) زيارة ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F18-02",
+        "tier": 2,
+        "feature": "F18",
+        "docRoleRef": "O003 / D019 (Expired Store Entitlement & School Sub)",
+        "maturity": "TARGET_M9",
+        "title": "O003 / D019 (Expired Store Entitlement & School Sub): أ) انتهاء entitlement.expiresAt لقالب تجاري اشترته المدرسة. ب) انت",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F18-03",
+        "tier": 2,
+        "feature": "F18",
+        "docRoleRef": "R03 (Duplicate & Expired School Invitation)",
+        "maturity": "TARGET_M9",
+        "title": "R03 (Duplicate & Expired School Invitation): دعوة انضمام منتهية الصلاحية لمدرسة السهل + محاولة قبول نفس الدعوة مرتين من ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F18-04",
+        "tier": 2,
+        "feature": "F18",
+        "docRoleRef": "R17/R22 (Worker Heartbeat Stale /readyz 503)",
+        "maturity": "BASELINE_3D6177C",
+        "title": "R17/R22 (Worker Heartbeat Stale /readyz 503): ملف نبضة العامل upload-worker أقدم من 150 ثانية (محاكاة توقف العامل)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T2-F18-05",
+        "tier": 2,
+        "feature": "F18",
+        "docRoleRef": "O004 / R18 (Data Retention & Support Redaction)",
+        "maturity": "TARGET_M9",
+        "title": "O004 / R18 (Data Retention & Support Redaction): طلب عرض عطل تصدير فاشل بحساب الدعم الفني + تنفيذ حذف/إخفاء بيانات مستخد",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P01",
+        "tier": 3,
+        "feature": "F06+F07+F10+F11",
+        "docRoleRef": "PRG-REPORT → TCH-EVID → PORT-ACH (Used-in, R-01)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT → TCH-EVID → PORT-ACH (Used-in, R-01): صورة Asset#90 + تقرير نشاط «نادي القراءة 6/أ» لـU-TCH1",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P02",
+        "tier": 3,
+        "feature": "F05+F08+F10+F13",
+        "docRoleRef": "SE-CYCLE → ORD-ASSIGN → SE-IMPROVE/PRG-REPORT → DIAG-PAIR (T-01, R-04, R-01)",
+        "maturity": "TARGET_M7a",
+        "title": "SE-CYCLE → ORD-ASSIGN → SE-IMPROVE/PRG-REPORT → DIAG-PAIR (T-01, R-04, R-01): فجوة 2-1-2-1 من SE-CYCLE (الأساس 8/20 = 40",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P03",
+        "tier": 3,
+        "feature": "F01+F03+F04+F07+F17",
+        "docRoleRef": "Legacy Import → Template Switch + Rollback → Freeze → Review → Export → QR → Revoke (R-01, R-05)",
+        "maturity": "TARGET_M5a",
+        "title": "Legacy Import → Template Switch + Rollback → Freeze → Review → Export → QR → Revoke (R-01, R-05): مسودة قديمة من المركز ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P04",
+        "tier": 3,
+        "feature": "F07+F12",
+        "docRoleRef": "WAIT-DUTY (R-03a) → Teacher Report → TCH-EVID (R-01)",
+        "maturity": "TARGET_M7a",
+        "title": "WAIT-DUTY (R-03a) → Teacher Report → TCH-EVID (R-01): الوكيل التعليمي U-DEP-AC يسند حصة انتظار 3 يوم الأحد 6/أ إلى U-TCH",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P05",
+        "tier": 3,
+        "feature": "F09+F13",
+        "docRoleRef": "EXAM-SPEC + GRADE-ANALYZE + DIAG-PAIR + DIAG-PLAN + NAFS-PLAN (R-01, T-02)",
+        "maturity": "TARGET_M7a",
+        "title": "EXAM-SPEC + GRADE-ANALYZE + DIAG-PAIR + DIAG-PLAN + NAFS-PLAN (R-01, T-02): اختبار قراءة 6/أ (20 درجة، أرقام ٠-٩ + غائب)",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P06",
+        "tier": 3,
+        "feature": "F10+F13+F14",
+        "docRoleRef": "GIFT-NOM + PRG-REPORT + CERT-BATCH (R-08, R-09, T-05)",
+        "maturity": "TARGET_M7b",
+        "title": "GIFT-NOM + PRG-REPORT + CERT-BATCH (R-08, R-09, T-05): فعالية مشتركة «أولمبياد القراءة» بين U-ACT وU-TCH2 (منسقة الموهبة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P07",
+        "tier": 3,
+        "feature": "F05+F12",
+        "docRoleRef": "MTG-MINUTES → ORD-ASSIGN → SCH-OPERATE (R-04, T-01)",
+        "maturity": "TARGET_M7a",
+        "title": "MTG-MINUTES → ORD-ASSIGN → SCH-OPERATE (R-04, T-01): محضر لجنة التميز (حضور 3/5) يقرّ DEC-01 لتنفيذ برنامج «نادي القراءة",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P08",
+        "tier": 3,
+        "feature": "F14+F16",
+        "docRoleRef": "OBS-CHILD / SPED-IEP / BEH-CASE → PDPL Aggregate vs Restricted Export (R-06, R-10, R-11, R-04)",
+        "maturity": "TARGET_M7b",
+        "title": "OBS-CHILD / SPED-IEP / BEH-CASE → PDPL Aggregate vs Restricted Export (R-06, R-10, R-11, R-04): سجلات حساسة متزامنة: واق",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P09",
+        "tier": 3,
+        "feature": "F02+F03+F17",
+        "docRoleRef": "Cold Renderer + DOCX cantSplit + JSZip + jsQR (R11, R17)",
+        "maturity": "TARGET_M5a",
+        "title": "Cold Renderer + DOCX cantSplit + JSZip + jsQR (R11, R17): تشغيل الخادم بارداً وإرسال طلب تصدير مزدوج PDF+DOCX لعينة rows",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P10",
+        "tier": 3,
+        "feature": "F04+F06+F07+F16",
+        "docRoleRef": "Legacy /performance-evidence (1-1) + ShareGrant + verificationStatus + Role UI (R-01)",
+        "maturity": "TARGET_M8",
+        "title": "Legacy /performance-evidence (1-1) + ShareGrant + verificationStatus + Role UI (R-01): أ. أحمد (U-TCH1) يربط أصلاً مدرسي",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P11",
+        "tier": 3,
+        "feature": "F09+F10+F11",
+        "docRoleRef": "Digital PDF Provenance + Assistant transfer_data + Smart Evidence (R-01)",
+        "maturity": "TARGET_M6",
+        "title": "Digital PDF Provenance + Assistant transfer_data + Smart Evidence (R-01): تقرير PDF رقمي سابق + «أنشئ شاهداً ذكياً» + مص",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P12",
+        "tier": 3,
+        "feature": "F12+F16",
+        "docRoleRef": "SCH-CAL Date Shift + PLAN-CURR Published vs Draft + Mobile 390px (R-01, R-03a)",
+        "maturity": "TARGET_M8",
+        "title": "SCH-CAL Date Shift + PLAN-CURR Published vs Draft + Mobile 390px (R-01, R-03a): تعديل أسبوع إجازة في SCH-CAL مع وجود توز",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P13",
+        "tier": 3,
+        "feature": "F07+F13+F14",
+        "docRoleRef": "DEV-IND (R-01/R-04) + TCH-EVID Gap + SPED-IEP Isolation (R-11)",
+        "maturity": "TARGET_M7b",
+        "title": "DEV-IND (R-01/R-04) + TCH-EVID Gap + SPED-IEP Isolation (R-11): فجوة أداء لـU-TCH1 في البند 11 تُنشئ DEV-IND؛ بالتوازي و",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P14",
+        "tier": 3,
+        "feature": "F05+F12+F13",
+        "docRoleRef": "SUP-VISIT + ORD-ASSIGN + TCH-EVID Non-Contamination (R-05 المشرف → R-01)",
+        "maturity": "TARGET_M7a",
+        "title": "SUP-VISIT + ORD-ASSIGN + TCH-EVID Non-Contamination (R-05 المشرف → R-01): زيارة إشرافية لـU-SUP بتوصية تطويرية وتقييم أد",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P15",
+        "tier": 3,
+        "feature": "F10+F14",
+        "docRoleRef": "SURV-POLL + PRG-REPORT (Satisfaction vs Learning Impact Separation) (R-08)",
+        "maturity": "TARGET_M7b",
+        "title": "SURV-POLL + PRG-REPORT (Satisfaction vs Learning Impact Separation) (R-08): استبانة رضا ورشة قراءة (10/12 استجابة، 80% ر",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P16",
+        "tier": 3,
+        "feature": "F09+F14",
+        "docRoleRef": "TRN-KIT (TRAINER/LEARNER/DECK) + PPTX/DOCX/PDF + PRG-REPORT (T-03)",
+        "maturity": "TARGET_M7b",
+        "title": "TRN-KIT (TRAINER/LEARNER/DECK) + PPTX/DOCX/PDF + PRG-REPORT (T-03): حقيبة ورشة القراءة بـ3 جلسات: توليد DOCX/PDF للأدلة ",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P17",
+        "tier": 3,
+        "feature": "F09+F12+F14",
+        "docRoleRef": "LAB-INV & LRC-INV + SCH-OPERATE + XLSX Ledger (R-13, R-14, R-03c)",
+        "maturity": "TARGET_M7b",
+        "title": "LAB-INV & LRC-INV + SCH-OPERATE + XLSX Ledger (R-13, R-14, R-03c): عمليات صرف/استرداد جزئي/إلغاء في المختبر والمصادر مرت",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P18",
+        "tier": 3,
+        "feature": "F05+F12+F14",
+        "docRoleRef": "ADM-CORR + MTG-MINUTES + ORD-ASSIGN (R-12, R-04)",
+        "maturity": "TARGET_M7b",
+        "title": "ADM-CORR + MTG-MINUTES + ORD-ASSIGN (R-12, R-04): معاملة واردة IN-1448-050 تُحال إلى U-DEP-SC عبر محضر اجتماع وتكليف متا",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P19",
+        "tier": 3,
+        "feature": "F07+F12+F14",
+        "docRoleRef": "SAFE-LOG / THOUGHT-PLAN + SCH-OPERATE + TCH-EVID (T-04, R-03c)",
+        "maturity": "TARGET_M7b",
+        "title": "SAFE-LOG / THOUGHT-PLAN + SCH-OPERATE + TCH-EVID (T-04, R-03c): ملاحظة إخلاء ومخرج طوارئ في SAFE-LOG مسندة لـU-DEP-SC وت",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T3-P20",
+        "tier": 3,
+        "feature": "F15+F16+F18",
+        "docRoleRef": "SCOPE-ADJ + 87-Card Catalog Badges + O001 Sandbox Store (R5, R13)",
+        "maturity": "TARGET_M9",
+        "title": "SCOPE-ADJ + 87-Card Catalog Badges + O001 Sandbox Store (R5, R13): استعراض /catalog و/store في المرشح المحلي مع محاولة ت",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S01",
+        "tier": 4,
+        "feature": "F06+F07+F09+F10+F11",
+        "docRoleRef": "PRG-REPORT, TCH-EVID (R-01, R-04, R-05)",
+        "maturity": "TARGET_M6",
+        "title": "PRG-REPORT, TCH-EVID (R-01, R-04, R-05): مدخل المعلمة U-TCH1: «نفّذنا ورشة قراءة» + صورتان مرخصتان + PDF حضور 8/12 + تقر",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S02",
+        "tier": 4,
+        "feature": "F05+F07+F14+F16",
+        "docRoleRef": "ORD-ASSIGN, TCH-EVID, GIFT-NOM (R-04, R-03a, R-02, R-05, R-09)",
+        "maturity": "TARGET_M8",
+        "title": "ORD-ASSIGN, TCH-EVID, GIFT-NOM (R-04, R-03a, R-02, R-05, R-09): مدرسة السهل عبر عامين (1447هـ و1448هـ): المدير U-PRIN، ا",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S03",
+        "tier": 4,
+        "feature": "F12+F13",
+        "docRoleRef": "WAIT-DUTY + CERT-BATCH (R-03a, R-01, R-08)",
+        "maturity": "TARGET_M7a",
+        "title": "WAIT-DUTY + CERT-BATCH (R-03a, R-01, R-08): جدول انتظار الوكيل U-DEP-AC (حصة 3، الأحد 6/أ) للمعلم U-TCH1 + كشف Excel أنش",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S04",
+        "tier": 4,
+        "feature": "F09+F14",
+        "docRoleRef": "LAB-INV + LRC-INV (R-13, R-14, R-03c)",
+        "maturity": "TARGET_M7b",
+        "title": "LAB-INV + LRC-INV (R-13, R-14, R-03c): رصيد افتتاحي مختبر: 20 أنبوباً؛ رصيد مصادر: 10 كتب. حركات: طلب حجز وإلغاء، صرف 10",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S05",
+        "tier": 4,
+        "feature": "F14+F16",
+        "docRoleRef": "OBS-CHILD + SPED-IEP + BEH-TRAIN (R-10, R-11, R-04)",
+        "maturity": "TARGET_M7b",
+        "title": "OBS-CHILD + SPED-IEP + BEH-TRAIN (R-10, R-11, R-04): روضة السهل (KG-01: 3 مؤشرات أحدها «لم تتح فرصة الملاحظة» + صورة نشا",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S06",
+        "tier": 4,
+        "feature": "F15+F18",
+        "docRoleRef": "Account + O001 Sandbox Store + O003 Expiry (R02, R03, R13)",
+        "maturity": "TARGET_M9",
+        "title": "Account + O001 Sandbox Store + O003 Expiry (R02, R03, R13): معلمة جديدة بحساب شخصي فارغ U-NEW، متجر الطرف الأول بمنتج جا",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S07",
+        "tier": 4,
+        "feature": "F05+F08+F12+F13",
+        "docRoleRef": "SE-CYCLE + SE-IMPROVE + SCH-OPERATE + MTG-MINUTES (R-04, T-01)",
+        "maturity": "TARGET_M7a",
+        "title": "SE-CYCLE + SE-IMPROVE + SCH-OPERATE + MTG-MINUTES (R-04, T-01): دورة تقويم ذاتي حكومية (48 مؤشراً) تبدأ فارغة (0/48) ← م",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S08",
+        "tier": 4,
+        "feature": "F01+F02+F03+F16+F17",
+        "docRoleRef": "Output Stress Acceptance (37 markers, 11/12/13 rows, JSZip, jsQR, 360/390/1440px)",
+        "maturity": "TARGET_M5a",
+        "title": "Output Stress Acceptance (37 markers, 11/12/13 rows, JSZip, jsQR, 360/390/1440px): مجموعة عينات القبول: golden, long-rtl",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S09",
+        "tier": 4,
+        "feature": "F14+F15",
+        "docRoleRef": "BEH-CASE, ADM-CORR, SAFE-LOG, THOUGHT-PLAN, SCOPE-ADJ (R-03b/c, R-06, R-07, R-12, T-04)",
+        "maturity": "TARGET_M7b",
+        "title": "BEH-CASE, ADM-CORR, SAFE-LOG, THOUGHT-PLAN, SCOPE-ADJ (R-03b/c, R-06, R-07, R-12, T-04): حزمة وقائع المدرسة اليومية: سلو",
+        "classification": "تأكد مستقلاً"
+      },
+      {
+        "id": "T4-S10",
+        "tier": 4,
+        "feature": "F06+F13+F14+F16",
+        "docRoleRef": "RES-PLC, PORT-ACH, DEV-IND, SUP-VISIT, TRN-KIT (R-02, R-05, T-03)",
+        "maturity": "TARGET_M8",
+        "title": "RES-PLC, PORT-ACH, DEV-IND, SUP-VISIT, TRN-KIT (R-02, R-05, T-03): المعلمة المتميزة U-TCH2 وفريق T-03: بحث درس الكسور 6/",
+        "classification": "تأكد مستقلاً"
+      }
+    ]
+  }
+}

@@ -1,3 +1,5 @@
+import JSZip from "jszip";
+import { validateDocxStructure } from "../scripts/output-acceptance-helpers";
 import { ResourceLimitError } from "./bounded-work";
 import { hashProtectedOutputPassword } from "./output-password";
 import { nanoid } from "nanoid";
@@ -6,11 +8,13 @@ import { z } from "zod";
 import { protectedProcedure, router } from "./_core/trpc";
 import {
   AssetDeleteConflictError,
+  AssetVerificationError,
   copyWorkToPersonalForUser,
   createAssetForUser,
   createWorkItemForUser,
   createWorkVersionForUser,
   deleteAssetForUser,
+  DomainValidationError,
   getAssetUsageForUser,
   getWorkItemForUser,
   linkAssetToWorkForUser,
@@ -20,15 +24,51 @@ import {
   softDeleteWorkItemForUser,
   unlinkAssetFromWorkForUser,
   updateWorkItemForUser,
+  verifyWorkAssetLinkForUser,
   WorkCopyValidationError,
   WorkVersionConflictError,
 } from "./domain-db";
 import { AccountAccessError, AccountValidationError } from "./account-db";
+import {
+  AssignmentAccessError,
+  AssignmentConflictError,
+  AssignmentValidationError,
+} from "./assignment-db";
 import { reportDraftRouter } from "./report-draft-router";
 import { portfolioDraftRouter } from "./portfolio-draft-router";
 import { standardsRouter } from "./standards-router";
 import { commerceRouter } from "./commerce-router";
 import { selfEvaluationRouter } from "./self-evaluation-router";
+import { reportAssistantRouter } from "./report-assistant-router";
+import { smartEvidenceRouter } from "./smart-evidence-router";
+import { schoolModulesRouter } from "./school-modules-router";
+import {
+  getPerformanceEvidenceForUser,
+  savePerformanceEvidenceForUser,
+} from "./performance-evidence-db";
+import { loadGradeAnalysisRowsForExport } from "./m7a-diagnostics-db";
+import {
+  exportTrainingKitPptxForDomainRouter,
+  loadInventoryLedgerRowsForExport,
+} from "./m7b-support-db";
+import {
+  SchoolModuleAccessError,
+  SchoolModuleNotFoundError,
+  SchoolModuleValidationError,
+} from "./school-modules-db";
+import {
+  getPrincipalControlEntries,
+  getRoleDiscoveryItems,
+  getRoleDiscoveryTeams,
+} from "./role-discovery-service";
+import { getScopeGuardsStatus } from "../shared/scope-boundaries";
+import {
+  extractDigitalPdfProvenance,
+  MAX_PDF_IMPORT_BASE64_CHARS,
+  PdfImportValidationError,
+} from "./pdf-import-reader";
+import { exportStructuredXlsx, XlsxExportValidationError } from "./xlsx-exporter";
+import { exportStructuredPptx, PptxExportValidationError } from "./pptx-exporter";
 import {
   addReviewCommentForUser,
   createOutputForUser,
@@ -45,8 +85,13 @@ import {
 } from "./review-output-db";
 import {
   generatePrivatePdfForWorkVersion,
+  generatePrivatePptxForWorkVersion,
+  generatePrivateXlsxForWorkVersion,
   getPrivatePdfDownloadForUser,
+  getPrivatePptxDownloadForUser,
+  getPrivateXlsxDownloadForUser,
   OutputArtifactUnavailableError,
+  PrivateDocxStorageUnavailableError,
 } from "./work-version-output-service";
 
 const notFound = (message: string) => new TRPCError({ code: "NOT_FOUND", message });
@@ -56,7 +101,7 @@ const conflict = (message: string) => new TRPCError({ code: "CONFLICT", message 
 
 export const domainRouter = router({
   work: router({
-    list: protectedProcedure.input(z.object({ academicYearId: z.number().int().positive().optional(), academicTermId: z.number().int().positive().optional(), unassigned: z.boolean().optional() }).optional()).query(({ ctx, input }) => listWorkItemsForUser(ctx.user.id, input)),
+    list: protectedProcedure.input(z.object({ academicYearId: z.number().int().positive().optional(), academicTermId: z.number().int().positive().optional(), unassigned: z.boolean().optional(), assignmentId: z.number().int().positive().optional() }).optional()).query(({ ctx, input }) => listWorkItemsForUser(ctx.user.id, input)),
 
     get: protectedProcedure
       .input(z.object({ id: z.number().int().positive() }))
@@ -74,6 +119,7 @@ export const domainRouter = router({
         organizationId: z.number().int().positive().optional(),
         academicYearId: z.number().int().positive().optional(),
         academicTermId: z.number().int().positive().optional(),
+        assignmentId: z.number().int().positive().optional(),
       }).superRefine((value, ctx) => {
         if (value.ownerType === "organization" && !value.organizationId) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["organizationId"], message: "اختر المدرسة المالكة للعمل" });
@@ -84,7 +130,9 @@ export const domainRouter = router({
           return await createWorkItemForUser(ctx.user.id, input);
         } catch (error) {
           if (error instanceof AccountAccessError) throw forbidden("السنة أو الفصل لا يتبعان مساحة ملكية العمل");
-          if (error instanceof AccountValidationError) throw badRequest(error.message);
+          if (error instanceof AssignmentAccessError) throw forbidden(error.message);
+          if (error instanceof AssignmentConflictError) throw conflict(error.message);
+          if (error instanceof AssignmentValidationError || error instanceof AccountValidationError) throw badRequest(error.message);
           if (error instanceof Error && error.message.includes("access denied")) throw forbidden("لا تملك صلاحية إنشاء عمل لهذه المدرسة");
           throw error;
         }
@@ -111,7 +159,8 @@ export const domainRouter = router({
           return updated;
         } catch (error) {
           if (error instanceof AccountAccessError) throw forbidden("السنة أو الفصل لا يتبعان مساحة ملكية العمل");
-          if (error instanceof AccountValidationError) throw badRequest(error.message);
+          if (error instanceof AssignmentAccessError) throw forbidden(error.message);
+          if (error instanceof AssignmentValidationError || error instanceof AccountValidationError) throw badRequest(error.message);
           if (error instanceof WorkVersionConflictError) throw conflict("لا يمكن تعديل عمل مؤرشف");
           throw error;
         }
@@ -134,6 +183,8 @@ export const domainRouter = router({
           if (!version) throw forbidden("لا تملك صلاحية إنشاء نسخة لهذا العمل");
           return version;
         } catch (error) {
+          if (error instanceof AssignmentAccessError) throw forbidden(error.message);
+          if (error instanceof AssignmentValidationError) throw badRequest(error.message);
           if (error instanceof WorkVersionConflictError) throw conflict("تغيرت نسخة العمل أثناء الحفظ؛ أعد المحاولة بعد تحديث الصفحة");
           throw error;
         }
@@ -142,9 +193,34 @@ export const domainRouter = router({
     remove: protectedProcedure
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(async ({ ctx, input }) => {
-        const removed = await softDeleteWorkItemForUser(ctx.user.id, input.id);
-        if (!removed) throw forbidden("لا تملك صلاحية حذف هذا العمل");
-        return { success: true } as const;
+        try {
+          const removed = await softDeleteWorkItemForUser(ctx.user.id, input.id);
+          if (!removed) throw forbidden("لا تملك صلاحية حذف هذا العمل");
+          return { success: true } as const;
+        } catch (error) {
+          if (error instanceof AssignmentAccessError) throw forbidden(error.message);
+          throw error;
+        }
+      }),
+
+    verifyAssetLink: protectedProcedure
+      .input(z.object({
+        workItemId: z.number().int().positive(),
+        assetId: z.number().int().positive(),
+        decision: z.enum(["pending_review", "verified", "rejected_relevance"]),
+        note: z.string().trim().max(1000).optional(),
+      }).strict())
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await verifyWorkAssetLinkForUser(ctx.user.id, input);
+        } catch (error) {
+          if (error instanceof AssetVerificationError) {
+            if (error.code === "NOT_FOUND") throw notFound(error.message);
+            if (error.code === "BAD_REQUEST") throw badRequest(error.message);
+            throw forbidden(error.message);
+          }
+          throw error;
+        }
       }),
 
     copyToPersonal: protectedProcedure
@@ -167,6 +243,272 @@ export const domainRouter = router({
   standards: standardsRouter,
   commerce: commerceRouter,
   selfEvaluation: selfEvaluationRouter,
+  reportAssistant: reportAssistantRouter,
+  smartEvidence: smartEvidenceRouter,
+  schoolModules: schoolModulesRouter,
+  performanceEvidence: router({
+    get: protectedProcedure
+      .input(z.object({ organizationId: z.number().int().positive().optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        try {
+          return await getPerformanceEvidenceForUser(ctx.user.id, input?.organizationId);
+        } catch (error) {
+          if (error instanceof SchoolModuleAccessError) throw forbidden(error.message);
+          throw error;
+        }
+      }),
+    save: protectedProcedure
+      .input(
+        z.object({
+          organizationId: z.number().int().positive().optional(),
+          ratings: z.record(
+            z.string().min(1).max(64),
+            z.object({ score: z.number() }),
+          ),
+          assetLinks: z
+            .array(
+              z.object({
+                standardKey: z.string().trim().min(1).max(64),
+                assetId: z.number().int().positive(),
+                caption: z.string().trim().max(1000).optional(),
+              }),
+            )
+            .max(100)
+            .optional(),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await savePerformanceEvidenceForUser(ctx.user.id, input);
+        } catch (error) {
+          if (error instanceof SchoolModuleAccessError) throw forbidden(error.message);
+          if (error instanceof SchoolModuleValidationError) throw badRequest(error.message);
+          throw error;
+        }
+      }),
+  }),
+  roleDiscovery: router({
+    list: protectedProcedure
+      .input(z.object({ organizationId: z.number().int().positive().optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const res = await getRoleDiscoveryItems(ctx.user.id, input?.organizationId);
+        return { groups: res.groups };
+      }),
+    listItems: protectedProcedure
+      .input(z.object({ organizationId: z.number().int().positive().optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const res = await getRoleDiscoveryItems(ctx.user.id, input?.organizationId);
+        return { items: res.items };
+      }),
+    principalHub: protectedProcedure
+      .input(z.object({ organizationId: z.number().int().positive().optional() }).optional())
+      .query(({ ctx, input }) => getPrincipalControlEntries(ctx.user.id, input?.organizationId)),
+    teams: protectedProcedure
+      .input(z.object({ organizationId: z.number().int().positive().optional() }).optional())
+      .query(({ ctx, input }) => getRoleDiscoveryTeams(ctx.user.id, input?.organizationId)),
+  }),
+  scopeGuards: router({
+    status: protectedProcedure.query(() => getScopeGuardsStatus()),
+  }),
+
+  pdfImport: router({
+    extractProvenance: protectedProcedure
+      .input(z.object({
+        pdfBase64: z.string().max(MAX_PDF_IMPORT_BASE64_CHARS).optional(),
+        fileSizeBytes: z.number().nonnegative().optional(),
+        snippet: z.string().max(40_000).optional(),
+        fileName: z.string().max(255).optional(),
+      }).refine(v => Boolean(v.pdfBase64 || v.snippet), "أرفق ملف PDF أو نصًا لاستخراج المصادر"))
+      .mutation(async ({ input }) => {
+        try {
+          const buffer = input.pdfBase64 ? Buffer.from(input.pdfBase64, "base64") : undefined;
+          return await extractDigitalPdfProvenance({
+            buffer,
+            fileSizeBytes: input.fileSizeBytes ?? buffer?.byteLength,
+            snippet: input.snippet,
+            fileName: input.fileName,
+          });
+        } catch (error) {
+          if (error instanceof ResourceLimitError) {
+            throw new TRPCError({
+              code: error.statusCode === 413 ? "PAYLOAD_TOO_LARGE" : error.statusCode === 504 ? "TIMEOUT" : "SERVICE_UNAVAILABLE",
+              message: error.message,
+            });
+          }
+          if (error instanceof PdfImportValidationError) {
+            throw new TRPCError({
+              code: error.statusCode === 422 ? "UNPROCESSABLE_CONTENT" : "BAD_REQUEST",
+              message: error.message,
+            });
+          }
+          throw error;
+        }
+      }),
+  }),
+
+  export: router({
+    xlsx: protectedProcedure
+      .input(z.object({
+        title: z.string().trim().min(1).max(255).optional(),
+        source: z.enum(["grade-analysis", "grade_analysis", "diag-pair", "inventory-ledger", "report-metrics", "generic"]).optional(),
+        organizationId: z.number().int().positive().optional(),
+        examId: z.number().int().positive().optional(),
+        kind: z.enum(["grade-analysis", "grade_analysis", "diag-pair", "inventory-ledger", "report-metrics", "generic"]).optional(),
+        filename: z.string().trim().max(120).optional(),
+        columns: z.array(z.object({
+          header: z.string().max(255),
+          key: z.string().min(1).max(128),
+          width: z.number().positive().max(120).optional(),
+        })).max(50).optional(),
+        rows: z.array(z.record(z.string(), z.unknown())).max(5500).optional(),
+        sheets: z.array(z.object({
+          name: z.string().min(1).max(64),
+          columns: z.array(z.object({
+            header: z.string().max(255),
+            key: z.string().min(1).max(128),
+            width: z.number().positive().max(120).optional(),
+          })).max(50),
+          rows: z.array(z.record(z.string(), z.unknown())).max(5500),
+        })).max(10).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          let resolvedRows = input.rows;
+          let resolvedColumns = input.columns;
+          let resolvedTitle = input.title;
+          const effectiveKind = input.kind ?? input.source;
+
+          if ((!resolvedRows || resolvedRows.length === 0) && (!input.sheets || input.sheets.length === 0)) {
+            if (effectiveKind === "inventory-ledger") {
+              if (!input.organizationId) {
+                throw new SchoolModuleValidationError("حدد المدرسة لتصدير سجل العهد والمخزون");
+              }
+              const loaded = await loadInventoryLedgerRowsForExport(
+                ctx.user.id,
+                input.organizationId,
+                "ALL",
+              );
+              resolvedRows = loaded.rows;
+              if (!resolvedColumns || resolvedColumns.length === 0) {
+                resolvedColumns = loaded.columns;
+              }
+              if (!resolvedTitle) resolvedTitle = loaded.title;
+            } else if (input.examId) {
+              const loaded = await loadGradeAnalysisRowsForExport(ctx.user.id, {
+                organizationId: input.organizationId,
+                examId: input.examId,
+              });
+              resolvedRows = loaded.rows;
+              if (!resolvedTitle) resolvedTitle = loaded.title;
+            } else if (input.organizationId) {
+              await loadGradeAnalysisRowsForExport(ctx.user.id, {
+                organizationId: input.organizationId,
+              });
+            }
+          }
+
+          const result = await exportStructuredXlsx({
+            ...input,
+            title: resolvedTitle || "تحليل الدرجات",
+            kind: effectiveKind,
+            columns: resolvedColumns,
+            rows: resolvedRows,
+          });
+          return {
+            base64: result.base64,
+            sha256: result.sha256,
+            filename: result.filename,
+            mimeType: result.mimeType,
+            sheetNames: result.sheetNames,
+            rowCount: result.rowCount,
+          };
+        } catch (error) {
+          if (error instanceof SchoolModuleAccessError) throw forbidden(error.message);
+          if (error instanceof SchoolModuleNotFoundError) throw notFound(error.message);
+          if (error instanceof SchoolModuleValidationError) throw badRequest(error.message);
+          if (error instanceof ResourceLimitError) {
+            throw new TRPCError({
+              code: error.statusCode === 413 ? "PAYLOAD_TOO_LARGE" : error.statusCode === 504 ? "TIMEOUT" : "SERVICE_UNAVAILABLE",
+              message: error.message,
+            });
+          }
+          if (error instanceof XlsxExportValidationError) {
+            throw badRequest(error.message);
+          }
+          throw error;
+        }
+      }),
+
+    pptx: protectedProcedure
+      .input(z.object({
+        title: z.string().trim().min(1).max(255).optional(),
+        subtitle: z.string().max(500).optional(),
+        schoolName: z.string().max(200).optional(),
+        presenter: z.string().max(200).optional(),
+        source: z.enum(["training-kit", "report", "workshop"]).optional(),
+        kitId: z.number().int().positive().optional(),
+        organizationId: z.number().int().positive().optional(),
+        variant: z.enum(["TRN-TRAINER", "TRN-LEARNER", "TRN-DECK"]).optional(),
+        kind: z.enum(["report", "TRN-DECK", "workshop"]).optional(),
+        filename: z.string().trim().max(120).optional(),
+        trainerAnswerKey: z.unknown().optional(),
+        answerKey: z.unknown().optional(),
+        answerKeys: z.unknown().optional(),
+        slides: z.array(z.object({
+          title: z.string().max(255),
+          bullets: z.array(z.string().max(1200)).max(20).optional(),
+          notes: z.string().max(2000).optional(),
+          imageDataUrl: z.string().max(8_000_000).optional(),
+          isAnswerKey: z.boolean().optional(),
+          trainerOnly: z.boolean().optional(),
+        })).max(70).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const result =
+            input.source === "training-kit" || input.kitId
+              ? await (() => {
+                  if (!input.kitId) {
+                    throw new SchoolModuleValidationError("حدد معرف الحقيبة التدريبية (kitId)");
+                  }
+                  return exportTrainingKitPptxForDomainRouter(ctx.user.id, {
+                    kitId: input.kitId,
+                    organizationId: input.organizationId,
+                    title: input.title,
+                    subtitle: input.subtitle,
+                    schoolName: input.schoolName,
+                    presenter: input.presenter,
+                    filename: input.filename,
+                  });
+                })()
+              : await exportStructuredPptx({
+                  ...input,
+                  title: input.title || "عرض تقديمي",
+                });
+          return {
+            base64: result.base64,
+            sha256: result.sha256,
+            filename: result.filename,
+            mimeType: result.mimeType,
+            slideCount: result.slideCount,
+          };
+        } catch (error) {
+          if (error instanceof SchoolModuleAccessError) throw forbidden(error.message);
+          if (error instanceof SchoolModuleNotFoundError) throw notFound(error.message);
+          if (error instanceof SchoolModuleValidationError) throw badRequest(error.message);
+          if (error instanceof ResourceLimitError) {
+            throw new TRPCError({
+              code: error.statusCode === 413 ? "PAYLOAD_TOO_LARGE" : error.statusCode === 504 ? "TIMEOUT" : "SERVICE_UNAVAILABLE",
+              message: error.message,
+            });
+          }
+          if (error instanceof PptxExportValidationError) {
+            throw badRequest(error.message);
+          }
+          throw error;
+        }
+      }),
+  }),
 
   asset: router({
     list: protectedProcedure.query(({ ctx }) => listAssetsForUser(ctx.user.id)),
@@ -201,19 +543,52 @@ export const domainRouter = router({
       }),
 
     linkToWork: protectedProcedure
-      .input(z.object({ workItemId: z.number().int().positive(), assetId: z.number().int().positive(), role: z.string().trim().min(1).max(64).default("evidence"), caption: z.string().trim().max(1000).optional() }))
+      .input(z.object({
+        workItemId: z.number().int().positive(),
+        assetId: z.number().int().positive(),
+        role: z.enum(["execution_proof", "supporting_material", "evidence"]).default("supporting_material"),
+        caption: z.string().trim().max(1000).optional(),
+        observedAt: z.coerce.date().nullable().optional(),
+      }).superRefine((value, ctx) => {
+        if (value.role === "execution_proof" && (!value.caption || value.caption.trim().length === 0)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["caption"],
+            message: "أدخل وصفًا أو مسوغًا يوضح صلة شاهد التنفيذ بالعمل",
+          });
+        }
+        if (value.observedAt && value.observedAt.getTime() > Date.now()) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["observedAt"],
+            message: "لا يجوز أن يكون تاريخ الملاحظة أو التنفيذ في المستقبل",
+          });
+        }
+      }))
       .mutation(async ({ ctx, input }) => {
-        const linked = await linkAssetToWorkForUser(ctx.user.id, input);
-        if (!linked) throw forbidden("لا تملك صلاحية الربط، أو أن الشاهد والعمل لا ينتميان إلى مساحة الملكية نفسها");
-        return linked;
+        try {
+          const linked = await linkAssetToWorkForUser(ctx.user.id, input);
+          if (!linked) throw forbidden("لا تملك صلاحية الربط، أو أن الشاهد والعمل لا ينتميان إلى مساحة الملكية نفسها");
+          return linked;
+        } catch (error) {
+          if (error instanceof DomainValidationError) throw badRequest(error.message);
+          if (error instanceof AssignmentAccessError) throw forbidden(error.message);
+          if (error instanceof AssignmentValidationError) throw badRequest(error.message);
+          throw error;
+        }
       }),
 
     unlinkFromWork: protectedProcedure
-      .input(z.object({ workItemId: z.number().int().positive(), assetId: z.number().int().positive(), role: z.string().trim().min(1).max(64).default("evidence") }))
+      .input(z.object({ workItemId: z.number().int().positive(), assetId: z.number().int().positive(), role: z.string().trim().min(1).max(64).optional() }))
       .mutation(async ({ ctx, input }) => {
-        const removed = await unlinkAssetFromWorkForUser(ctx.user.id, input);
-        if (!removed) throw forbidden("لا تملك صلاحية إزالة هذا الربط");
-        return { success: true } as const;
+        try {
+          const removed = await unlinkAssetFromWorkForUser(ctx.user.id, input);
+          if (!removed) throw forbidden("لا تملك صلاحية إزالة هذا الربط");
+          return { success: true } as const;
+        } catch (error) {
+          if (error instanceof AssignmentAccessError) throw forbidden(error.message);
+          throw error;
+        }
       }),
 
     usage: protectedProcedure
@@ -331,6 +706,7 @@ export const domainRouter = router({
           return generated;
         } catch (error) {
           if (error instanceof ResourceLimitError) throw new TRPCError({ code: error.statusCode === 413 ? "PAYLOAD_TOO_LARGE" : error.statusCode === 504 ? "TIMEOUT" : "SERVICE_UNAVAILABLE", message: "تعذر إكمال التصدير ضمن حدود الخدمة. حاول لاحقًا أو قلل حجم المحتوى." });
+          if (error instanceof PrivateDocxStorageUnavailableError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
           if (error instanceof OutputArtifactUnavailableError) throw conflict(error.message);
           throw error;
         }
@@ -344,6 +720,65 @@ export const domainRouter = router({
           if (!download) throw notFound("المخرج غير موجود أو لا تملك صلاحية تنزيله");
           return download;
         } catch (error) {
+          if (error instanceof PrivateDocxStorageUnavailableError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+          if (error instanceof OutputArtifactUnavailableError) throw badRequest(error.message);
+          throw error;
+        }
+      }),
+
+    generatePrivateXlsx: protectedProcedure
+      .input(z.object({ workVersionId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const generated = await generatePrivateXlsxForWorkVersion(ctx.user.id, input.workVersionId);
+          if (!generated) throw forbidden("لا تملك صلاحية إنشاء ملف Excel لهذه النسخة");
+          return generated;
+        } catch (error) {
+          if (error instanceof ResourceLimitError) throw new TRPCError({ code: error.statusCode === 413 ? "PAYLOAD_TOO_LARGE" : error.statusCode === 504 ? "TIMEOUT" : "SERVICE_UNAVAILABLE", message: "تعذر إكمال التصدير ضمن حدود الخدمة. حاول لاحقًا أو قلل حجم المحتوى." });
+          if (error instanceof PrivateDocxStorageUnavailableError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+          if (error instanceof OutputArtifactUnavailableError) throw conflict(error.message);
+          throw error;
+        }
+      }),
+
+    downloadPrivateXlsx: protectedProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const download = await getPrivateXlsxDownloadForUser(ctx.user.id, input.id);
+          if (!download) throw notFound("المخرج غير موجود أو لا تملك صلاحية تنزيله");
+          return download;
+        } catch (error) {
+          if (error instanceof PrivateDocxStorageUnavailableError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+          if (error instanceof OutputArtifactUnavailableError) throw badRequest(error.message);
+          throw error;
+        }
+      }),
+
+    generatePrivatePptx: protectedProcedure
+      .input(z.object({ workVersionId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const generated = await generatePrivatePptxForWorkVersion(ctx.user.id, input.workVersionId);
+          if (!generated) throw forbidden("لا تملك صلاحية إنشاء عرض PPTX لهذه النسخة");
+          return generated;
+        } catch (error) {
+          if (error instanceof ResourceLimitError) throw new TRPCError({ code: error.statusCode === 413 ? "PAYLOAD_TOO_LARGE" : error.statusCode === 504 ? "TIMEOUT" : "SERVICE_UNAVAILABLE", message: "تعذر إكمال التصدير ضمن حدود الخدمة. حاول لاحقًا أو قلل حجم المحتوى." });
+          if (error instanceof PrivateDocxStorageUnavailableError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+          if (error instanceof OutputArtifactUnavailableError) throw conflict(error.message);
+          throw error;
+        }
+      }),
+
+    downloadPrivatePptx: protectedProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const download = await getPrivatePptxDownloadForUser(ctx.user.id, input.id);
+          if (!download) throw notFound("المخرج غير موجود أو لا تملك صلاحية تنزيله");
+          return download;
+        } catch (error) {
+          if (error instanceof PrivateDocxStorageUnavailableError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
           if (error instanceof OutputArtifactUnavailableError) throw badRequest(error.message);
           throw error;
         }
@@ -386,6 +821,64 @@ export const domainRouter = router({
         const revoked = await revokeOutputForUser(ctx.user.id, input.id);
         if (!revoked) throw forbidden("لا تملك صلاحية إلغاء هذا المخرج");
         return { success: true } as const;
+      }),
+  }),
+
+  docx: router({
+    validateUpload: protectedProcedure
+      .input(z.object({
+        fileName: z.string().trim().min(1).max(255),
+        base64: z.string().min(1).max(MAX_PDF_IMPORT_BASE64_CHARS),
+      }))
+      .mutation(async ({ input }) => {
+        if (!input.fileName.toLowerCase().endsWith(".docx")) {
+          throw badRequest("يجب أن يكون الملف المرفق بصيغة DOCX");
+        }
+        const rawBase64 = input.base64.includes(",")
+          ? input.base64.slice(input.base64.indexOf(",") + 1)
+          : input.base64;
+        const cleaned = rawBase64.replace(/\s+/g, "");
+        if (!cleaned || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+          throw badRequest("محتوى Base64 غير صالح لملف Word");
+        }
+        const bytes = Buffer.from(cleaned, "base64");
+        if (bytes.byteLength === 0 || bytes.byteLength > 16 * 1024 * 1024) {
+          throw badRequest("حجم ملف Word غير صالح أو يتجاوز الحد المسموح (16 ميغابايت)");
+        }
+        let zip: JSZip;
+        try {
+          zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
+        } catch {
+          throw badRequest("ملف Word تالف أو ليس أرشيف DOCX صالحًا");
+        }
+        if (Object.keys(zip.files).some(name => /vbaProject\.bin$/i.test(name))) {
+          throw badRequest("يُمنع رفع ملفات Word التي تحتوي على وحدات ماكرو (vbaProject.bin)");
+        }
+        for (const requiredPart of ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml"]) {
+          const entry = zip.files[requiredPart];
+          if (!entry || entry.dir) {
+            throw badRequest(`ملف DOCX غير مكتمل؛ الجزء المطلوب مفقود: ${requiredPart}`);
+          }
+        }
+        const structure = await validateDocxStructure(bytes);
+        if (structure.malformedParts.length > 0) {
+          throw badRequest(`يحتوي ملف Word على أجزاء XML تالفة أو غير صالحة: ${structure.malformedParts.join(", ")}`);
+        }
+        if (structure.hasVbaMacro) {
+          throw badRequest("يُمنع رفع ملفات Word التي تحتوي على وحدات ماكرو (vbaProject.bin)");
+        }
+        if (structure.missingParts.length > 0) {
+          throw badRequest(`ملف DOCX غير مكتمل؛ الأجزاء المطلوبة مفقودة: ${structure.missingParts.join(", ")}`);
+        }
+        if (structure.brokenRels.length > 0 || structure.externalRels.length > 0) {
+          throw badRequest("يحتوي ملف Word على علاقات داخلية معطلة أو روابط خارجية غير مسموحة");
+        }
+        return {
+          valid: true as const,
+          fileName: input.fileName,
+          hasVbaMacro: false as const,
+          partsCount: Object.keys(zip.files).length,
+        };
       }),
   }),
 

@@ -1,10 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ArrowLeft, Building2, CalendarDays, FileText, FolderKanban, Loader2, Plus, RefreshCw, UserRound, X } from "lucide-react";
+import { ArrowLeft, Building2, CalendarDays, FileText, FolderKanban, Loader2, Plus, RefreshCw, Sparkles, UserRound, X } from "lucide-react";
 import AppSidebar from "@/components/AppSidebar";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
 import { Link, useLocation } from "wouter";
 import { HIJRI_SCHOOL_CALENDAR_TRIGGERS } from "@shared/hijri-school-triggers";
+import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
+import { toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
+
+type PendingReportPrefill = {
+  title?: string;
+  templateId?: string;
+  summary?: string;
+  objectives?: string;
+  schoolName?: string;
+  preparer?: string;
+  showMinistryLogo?: boolean;
+};
+
+const INSTANT_PREFILL_STORAGE_KEY = "sers:instant-report-prefill";
 
 const statusLabel = {
   draft: "مسودة",
@@ -20,21 +34,75 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
   const [type, setType] = useState<"report" | "portfolio">("report");
   const [ownerType, setOwnerType] = useState<"personal" | "organization">("personal");
   const [organizationId, setOrganizationId] = useState<number | undefined>();
+  const [assignmentId, setAssignmentId] = useState<number | undefined>();
   const [academicYearId, setAcademicYearId] = useState<number | undefined>();
   const [academicTermId, setAcademicTermId] = useState<number | undefined>();
   const [yearFilter, setYearFilter] = useState("");
   const [termFilter, setTermFilter] = useState<number | undefined>();
+  const [pendingPrefill, setPendingPrefill] = useState<PendingReportPrefill | null>(null);
   const createTrigger = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const prefillTitle = params.get("prefillTitle")?.trim();
-    if (prefillTitle) {
-      setTitle(prefillTitle.slice(0, 255));
+    const prefillTitle = params.get("prefillTitle")?.trim() ?? "";
+    const prefillTemplate = params.get("prefillTemplate")?.trim() ?? "";
+    const prefillSummary = params.get("prefillSummary")?.trim() ?? "";
+    const prefillObjectives = params.get("prefillObjectives")?.trim() ?? "";
+    const prefillSchool = params.get("prefillSchool")?.trim() ?? "";
+    const prefillPreparer = params.get("prefillPreparer")?.trim() ?? "";
+    const prefillMinistryLogoRaw = params.get("prefillMinistryLogo");
+
+    let sessionPrefill: PendingReportPrefill | null = null;
+    try {
+      const rawSession = window.sessionStorage.getItem(INSTANT_PREFILL_STORAGE_KEY);
+      if (rawSession) {
+        sessionPrefill = JSON.parse(rawSession) as PendingReportPrefill;
+        window.sessionStorage.removeItem(INSTANT_PREFILL_STORAGE_KEY);
+      }
+    } catch {
+      sessionPrefill = null;
+    }
+
+    const merged: PendingReportPrefill = {
+      title: prefillTitle || sessionPrefill?.title?.trim() || undefined,
+      templateId: prefillTemplate || sessionPrefill?.templateId?.trim() || undefined,
+      summary: prefillSummary || sessionPrefill?.summary?.trim() || undefined,
+      objectives: prefillObjectives || sessionPrefill?.objectives?.trim() || undefined,
+      schoolName: prefillSchool || sessionPrefill?.schoolName?.trim() || undefined,
+      preparer: prefillPreparer || sessionPrefill?.preparer?.trim() || undefined,
+      showMinistryLogo:
+        prefillMinistryLogoRaw !== null
+          ? prefillMinistryLogoRaw === "1" || prefillMinistryLogoRaw === "true"
+          : sessionPrefill?.showMinistryLogo,
+    };
+
+    const hasTitle = Boolean(merged.title);
+    const hasExtraFields = Boolean(
+      merged.templateId ||
+        merged.summary ||
+        merged.objectives ||
+        merged.schoolName ||
+        merged.preparer ||
+        merged.showMinistryLogo !== undefined,
+    );
+
+    if (hasTitle || hasExtraFields) {
+      if (merged.title) setTitle(merged.title.slice(0, 255));
       setType("report");
       setShowCreate(true);
-      params.delete("prefillTitle");
+      setPendingPrefill(hasExtraFields ? merged : null);
+      for (const key of [
+        "prefillTitle",
+        "prefillTemplate",
+        "prefillSummary",
+        "prefillObjectives",
+        "prefillSchool",
+        "prefillPreparer",
+        "prefillMinistryLogo",
+      ]) {
+        params.delete(key);
+      }
       const nextSearch = params.toString();
       window.history.replaceState(
         null,
@@ -44,8 +112,20 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
     }
   }, []);
 
+  const closeCreate = () => {
+    setShowCreate(false);
+    setPendingPrefill(null);
+    setTitle("");
+  };
+
+  const handleDialogOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) setShowCreate(true);
+    else closeCreate();
+  };
+
   const openCreate = (event: MouseEvent<HTMLButtonElement>) => {
     createTrigger.current = event.currentTarget;
+    setPendingPrefill(null);
     setShowCreate(true);
   };
 
@@ -61,17 +141,78 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
   const works = reportsOnly ? workQuery.data?.filter(work => work.type === "report") : workQuery.data;
   const yearsQuery = trpc.account.academicYears.useQuery(undefined, { retry: false });
   const organizationsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
+  const myAssignmentsQuery = trpc.assignment.listMine.useQuery(
+    ownerType === "organization" && organizationId ? { organizationId, activeOnly: false } : undefined,
+    { enabled: ownerType === "organization" && Boolean(organizationId), retry: false },
+  );
+  const saveReportDraft = trpc.domain.reportDraft.save.useMutation();
+  const switchReportTemplate = trpc.domain.reportDraft.switchTemplate.useMutation();
   const createWork = trpc.domain.work.create.useMutation({
     onSuccess: async created => {
+      const prefillToApply = pendingPrefill;
       setTitle("");
       setType("report");
       setOwnerType("personal");
       setOrganizationId(undefined);
+      setAssignmentId(undefined);
       setAcademicYearId(undefined);
       setAcademicTermId(undefined);
+      setPendingPrefill(null);
       setShowCreate(false);
       await utils.domain.work.list.invalidate();
-      if (created?.id) setLocation(reportsOnly ? `/work/${created.id}/report` : `/work/${created.id}`);
+      if (created?.id) {
+        if (prefillToApply && created.type === "report") {
+          try {
+            const customTemplate = REPORT_TEMPLATE_DEFINITIONS.custom;
+            const fields: Record<string, string> = {};
+            if (prefillToApply.summary) fields.summary = prefillToApply.summary;
+            if (prefillToApply.objectives) fields.objectives = prefillToApply.objectives;
+            const hasIdentity = Boolean(
+              prefillToApply.schoolName ||
+                prefillToApply.preparer ||
+                prefillToApply.showMinistryLogo,
+            );
+            const saved = await saveReportDraft.mutateAsync({
+              workItemId: created.id,
+              expectedRevision: 0,
+              schemaVersion: 2,
+              templateId: "custom",
+              templateVersionId: `${customTemplate.id}@${customTemplate.version}`,
+              themeId: "formal",
+              fontFamily: "Cairo",
+              fieldDefinitions: toMutableFieldDefinitions(customTemplate.fields),
+              fields,
+              reportIdentity: hasIdentity
+                ? {
+                    version: "1",
+                    ...(prefillToApply.schoolName ? { schoolName: prefillToApply.schoolName } : {}),
+                    ...(prefillToApply.preparer ? { reportPreparer: prefillToApply.preparer } : {}),
+                    ...(prefillToApply.showMinistryLogo ? { ministryLogo: true } : {}),
+                  }
+                : undefined,
+              evidenceAssetIds: [],
+            });
+            const targetTemplate = prefillToApply.templateId as keyof typeof REPORT_TEMPLATE_DEFINITIONS | undefined;
+            if (
+              targetTemplate &&
+              targetTemplate !== "custom" &&
+              Object.prototype.hasOwnProperty.call(REPORT_TEMPLATE_DEFINITIONS, targetTemplate)
+            ) {
+              await switchReportTemplate.mutateAsync({
+                workItemId: created.id,
+                expectedRevision: saved.revision,
+                targetTemplateId: targetTemplate,
+                unmappedStrategy: "append_to_summary",
+              });
+            }
+          } catch {
+            // Non-blocking: still open the created report editor
+          }
+          setLocation(`/work/${created.id}/report`);
+          return;
+        }
+        setLocation(reportsOnly ? `/work/${created.id}/report` : `/work/${created.id}`);
+      }
     },
   });
 
@@ -89,13 +230,17 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
 
   const selectOwnerType = (next: "personal" | "organization") => {
     setOwnerType(next);
-    if (next === "personal") setOrganizationId(undefined);
+    if (next === "personal") {
+      setOrganizationId(undefined);
+      setAssignmentId(undefined);
+    }
     setAcademicYearId(undefined);
     setAcademicTermId(undefined);
   };
 
   const selectOrganization = (nextOrgId: number | undefined) => {
     setOrganizationId(nextOrgId);
+    setAssignmentId(undefined);
     setAcademicYearId(undefined);
     setAcademicTermId(undefined);
   };
@@ -111,6 +256,7 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
       type: reportsOnly ? "report" : type,
       ownerType,
       organizationId: ownerType === "organization" ? organizationId : undefined,
+      assignmentId: ownerType === "organization" ? assignmentId : undefined,
       academicYearId: validYearId,
       academicTermId: validTermId,
     });
@@ -119,7 +265,7 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-20 lg:pb-0" dir="rtl">
       <AppSidebar currentPath={location} />
-      <main className="lg:mr-72">
+      <main className="min-w-0 lg:mr-72">
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
           <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
             <div className="mr-12 lg:mr-0">
@@ -129,9 +275,17 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
                 <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-600">هذا هو مدخل التقارير الخادمي الجديد: تُحفظ الأعمال والنسخ مع ملكيتها في مساحة العمل. تبقى المسودات القديمة على هذا الجهاز منفصلة ولا تُنقل تلقائيًا.</p>
               ) : <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-600">التقارير وملفات الإنجاز لها نموذج عمل واحد، مع ملكية واضحة ونسخ محفوظة وشواهد قابلة لإعادة الاستخدام.</p>}
             </div>
-            <button type="button" onClick={openCreate} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-800">
-              <Plus className="h-4 w-4" /> {reportsOnly ? "إنشاء تقرير" : "إنشاء عمل"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                href="/assistant"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-sm font-bold text-teal-900 hover:bg-teal-100"
+              >
+                <Sparkles className="h-4 w-4" /> إنشاء بالمساعد الذكي
+              </Link>
+              <button type="button" onClick={openCreate} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-teal-800">
+                <Plus className="h-4 w-4" /> {reportsOnly ? "إنشاء تقرير" : "إنشاء عمل"}
+              </button>
+            </div>
           </header>
 
           {reportsOnly && (
@@ -154,6 +308,7 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
                   type="button"
                   onClick={event => {
                     createTrigger.current = event.currentTarget;
+                    setPendingPrefill(null);
                     setType("report");
                     setTitle(trigger.suggestedTitle);
                     setShowCreate(true);
@@ -170,16 +325,16 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
           </div>
 
           <div className="mt-6 flex flex-wrap gap-3">
-            <label className="text-xs font-bold text-slate-700">السنة الدراسية
-              <select aria-label="تصفية حسب السنة الدراسية" value={yearFilter} onChange={event => { setYearFilter(event.target.value); setTermFilter(undefined); }} className="mr-2 rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal">
+            <label className="min-w-0 max-w-full text-xs font-bold text-slate-700">السنة الدراسية
+              <select aria-label="تصفية حسب السنة الدراسية" value={yearFilter} onChange={event => { setYearFilter(event.target.value); setTermFilter(undefined); }} className="mr-2 max-w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal">
                 <option value="">كل السنوات</option>
                 <option value="unassigned">أعمال دون سنة دراسية</option>
                 {yearsQuery.data?.map(year => <option key={year.id} value={year.id}>{year.label} — {year.ownerUserId ? "شخصي" : organizationsQuery.data?.find(org => org.id === year.organizationId)?.name || "مدرسي"}</option>)}
               </select>
             </label>
             {filterYear && (
-              <label className="text-xs font-bold text-slate-700">الفصل
-                <select aria-label="تصفية حسب الفصل الدراسي" value={termFilter ?? ""} onChange={event => setTermFilter(Number(event.target.value) || undefined)} className="mr-2 rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal">
+              <label className="min-w-0 max-w-full text-xs font-bold text-slate-700">الفصل
+                <select aria-label="تصفية حسب الفصل الدراسي" value={termFilter ?? ""} onChange={event => setTermFilter(Number(event.target.value) || undefined)} className="mr-2 max-w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal">
                   <option value="">كل الفصول</option>
                   {filterYear.terms.map(term => <option key={term.id} value={term.id}>{term.label}</option>)}
                 </select>
@@ -219,7 +374,7 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
               {works.map(work => {
                 const Icon = work.type === "report" ? FileText : FolderKanban;
                 return (
-                  <article key={work.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-teal-200 hover:shadow-md">
+                  <article key={work.id} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-teal-200 hover:shadow-md">
                     <div className="flex items-start gap-3">
                       <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700"><Icon className="h-5 w-5" /></div>
                       <div className="min-w-0 flex-1">
@@ -232,7 +387,7 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
                           {work.type === "report"
                             ? "تقرير"
                             : work.metadata?.module === "self_evaluation"
-                              ? "دورة تقويم ذاتي (ETEC)"
+                              ? "دورة تقويم ذاتي مدرسي"
                               : "ملف إنجاز"}
                         </p>
                         <p className="mt-2 text-xs text-teal-800">{work.academicContext ? `${work.academicContext.yearLabel} · ${work.academicContext.termLabel || "السنة كاملة"}` : "دون سنة دراسية محددة"}</p>
@@ -270,7 +425,7 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
         </div>
       </main>
 
-      <Dialog open={showCreate} onOpenChange={setShowCreate}>
+      <Dialog open={showCreate} onOpenChange={handleDialogOpenChange}>
         <DialogContent
           showCloseButton={false}
           dir="rtl"
@@ -285,7 +440,7 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
                 {reportsOnly ? "أنشئ تقريرًا محفوظًا في مساحة العمل. يمكنك ربط الشواهد لاحقًا دون نسخها." : "اختر نوع العمل وملكيته. يمكن إضافة الشواهد لاحقًا دون نسخها."}
               </DialogDescription>
             </div>
-            <button type="button" onClick={() => setShowCreate(false)} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+            <button type="button" onClick={closeCreate} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -315,21 +470,45 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
           </div>
 
           {ownerType === "organization" && (
-            <select aria-label="مدرسة العمل" value={organizationId ?? ""} onChange={event => selectOrganization(Number(event.target.value) || undefined)} className="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
-              <option value="">اختر المدرسة</option>
-              {organizations.map(org => <option key={org.id} value={org.id}>{org.name} — {org.role}</option>)}
-            </select>
+            <>
+              <select aria-label="مدرسة العمل" value={organizationId ?? ""} onChange={event => selectOrganization(Number(event.target.value) || undefined)} className="mt-3 w-full max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                <option value="">اختر المدرسة</option>
+                {organizations.map(org => <option key={org.id} value={org.id}>{org.name} — {org.role}</option>)}
+              </select>
+              {organizationId && (myAssignmentsQuery.data?.length ?? 0) > 0 && (
+                <label className="mt-3 block min-w-0 text-xs font-bold text-slate-700">
+                  التكليف المدرسي المرتبط (اختياري)
+                  <select
+                    aria-label="التكليف المدرسي"
+                    value={assignmentId ?? ""}
+                    onChange={event => setAssignmentId(Number(event.target.value) || undefined)}
+                    className="mt-1.5 w-full max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal"
+                  >
+                    <option value="">دون تكليف محدد (عضوية المدرسة العامة)</option>
+                    {(myAssignmentsQuery.data ?? []).map(assign => (
+                      <option
+                        key={assign.id}
+                        value={assign.id}
+                        disabled={!assign.writable}
+                      >
+                        {assign.rolePackTitleAr} — {assign.title || assign.rolePackId} ({assign.writable ? "نشط" : "منتهٍ / موقوف"})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </>
           )}
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <label className="text-xs font-bold text-slate-700">السنة الدراسية (اختياري)
-              <select aria-label="سنة العمل" value={academicYearId ?? ""} onChange={event => { setAcademicYearId(Number(event.target.value) || undefined); setAcademicTermId(undefined); }} className="mt-2 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal">
+            <label className="min-w-0 text-xs font-bold text-slate-700">السنة الدراسية (اختياري)
+              <select aria-label="سنة العمل" value={academicYearId ?? ""} onChange={event => { setAcademicYearId(Number(event.target.value) || undefined); setAcademicTermId(undefined); }} className="mt-2 w-full max-w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal">
                 <option value="">دون تحديد الآن</option>
                 {scopeYears.map(year => <option key={year.id} value={year.id}>{year.label}</option>)}
               </select>
             </label>
-            <label className="text-xs font-bold text-slate-700">الفصل الدراسي (اختياري)
-              <select aria-label="فصل العمل" value={academicTermId ?? ""} disabled={!chosenYear} onChange={event => setAcademicTermId(Number(event.target.value) || undefined)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal disabled:opacity-50">
+            <label className="min-w-0 text-xs font-bold text-slate-700">الفصل الدراسي (اختياري)
+              <select aria-label="فصل العمل" value={academicTermId ?? ""} disabled={!chosenYear} onChange={event => setAcademicTermId(Number(event.target.value) || undefined)} className="mt-2 w-full max-w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal disabled:opacity-50">
                 <option value="">دون تحديد الآن</option>
                 {chosenYear?.terms.map(term => <option key={term.id} value={term.id}>{term.label}</option>)}
               </select>
@@ -344,9 +523,15 @@ export default function WorkHub({ reportsOnly = false }: { reportsOnly?: boolean
           )}
           {yearsQuery.error && <p role="alert" className="mt-3 text-xs text-red-700">تعذر تحميل السنوات الدراسية. يمكنك المتابعة بإنشاء العمل دون تحديد سنة.</p>}
 
+          {pendingPrefill && (
+            <p className="mt-3 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs leading-6 text-teal-900">
+              سيتم نقل القالب والملخص والأهداف وهوية التقرير من المعاينة الفورية إلى محرر التقرير بعد الإنشاء مباشرة.
+            </p>
+          )}
+
           {createWork.error && <p role="alert" className="mt-3 text-xs leading-6 text-red-700">{createWork.error.message}</p>}
           <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 pt-4">
-            <button type="button" onClick={() => setShowCreate(false)} className="min-h-11 rounded-xl px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100">إلغاء</button>
+            <button type="button" onClick={closeCreate} className="min-h-11 rounded-xl px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100">إلغاء</button>
             <button type="button" onClick={submit} disabled={!canSubmit || createWork.isPending} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">{createWork.isPending && <Loader2 className="h-4 w-4 animate-spin" />}إنشاء</button>
           </div>
         </DialogContent>

@@ -41,9 +41,9 @@ export default function UserDashboard() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-white dark:from-gray-950 dark:to-gray-900">
+      <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-white dark:from-gray-950 dark:to-gray-900">
         <div className="w-8 h-8 border-4 border-teal-200 dark:border-teal-800 border-t-teal-600 rounded-full animate-spin" />
-      </div>
+      </main>
     );
   }
 
@@ -67,7 +67,7 @@ export default function UserDashboard() {
       <header className="sticky top-0 z-30 bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl border-b border-gray-200/50 dark:border-gray-700/50">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 flex items-center justify-between h-14">
           <div className="flex items-center gap-3">
-            <button onClick={() => navigate('/')} className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+            <button type="button" aria-label="العودة للرئيسية" onClick={() => navigate('/')} className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
               <Home className="w-4 h-4 text-gray-500 dark:text-gray-400" />
             </button>
             <h1 className="text-sm font-black text-gray-900 dark:text-white" style={{ fontFamily: "'Tajawal', sans-serif" }}>لوحة المستخدم</h1>
@@ -80,7 +80,7 @@ export default function UserDashboard() {
         </div>
       </header>
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* Profile Card */}
         <div className="bg-white dark:bg-gray-800/50 rounded-2xl shadow-xl shadow-gray-200/30 dark:shadow-black/20 border border-gray-100 dark:border-gray-700/50 overflow-hidden" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
           <div className="h-24 bg-gradient-to-l from-teal-500 via-cyan-600 to-teal-700 dark:from-teal-900 dark:via-gray-800 dark:to-gray-900 relative overflow-hidden">
@@ -171,7 +171,7 @@ export default function UserDashboard() {
             <LogOut className="w-4 h-4" />تسجيل الخروج
           </Button>
         </div>
-      </div>
+      </main>
 
       <style>{`
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }

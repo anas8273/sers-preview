@@ -128,6 +128,9 @@ jobs:
       - name: Browser account invitations, academic years, work and suspension
         if: ${{ !cancelled() && steps.browser-build.outcome == 'success' }}
         run: pnpm exec tsx --test tests/browser/account-mysql.mts
+      - name: Browser catalog entries and persisted named reports
+        if: ${{ !cancelled() && steps.browser-build.outcome == 'success' }}
+        run: pnpm exec tsx --test tests/browser/catalog-entry-mysql.mts
       - name: Browser OAuth, persisted session, work creation, logout and replay denial
         if: ${{ !cancelled() && steps.browser-build.outcome == 'success' }}
         run: pnpm exec tsx --test tests/browser/auth-mysql.mts

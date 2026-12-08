@@ -334,7 +334,7 @@ export const sections: Section[] = [
       { id: "12-3", slug: "create-qr", title: "إنشاء كود QR", description: "إنشاء كود QR لأي رابط", mode: "interactive", price: 0, roles: ["all"] },
       { id: "12-4", slug: "contact-qr-card", title: "بطاقة التواصل QR", description: "إنشاء بطاقة تواصل بكود QR", mode: "interactive", price: 0, roles: ["all"] },
       { id: "12-5", slug: "pdf-signature", title: "توقيع ملفات PDF", description: "توقيع ملفات PDF أونلاين", mode: "interactive", price: 0, roles: ["all"] },
-      { id: "12-6", slug: "noor-reports-export", title: "تصدير تقارير نظام نور", description: "تصدير تقارير نظام نور", mode: "interactive", price: 0, roles: ["teacher", "admin"] },
+      { id: "12-6", slug: "noor-reports-export", title: "تصدير تقارير نظام نور", description: "محجوب ضمن حدود النطاق المعتمدة (ADJ-07): لا يُسمح بالسحب الآلي أو التكامل غير المصرح به مع نظام نور أو مدرستي.", mode: "interactive", price: 0, comingSoon: true, roles: ["teacher", "admin"] },
       { id: "12-7", slug: "weighted-percentage-calc", title: "حاسبة النسبة الموزونة", description: "حاسبة النسبة الموزونة", mode: "interactive", price: 0, roles: ["all"] },
       { id: "12-8", slug: "retirement-calc", title: "حاسبة التقاعد", description: "حاسبة التقاعد للمعلمين", mode: "interactive", price: 0, roles: ["all"] },
       { id: "12-9", slug: "image-compress-convert", title: "ضغط وتحويل الصور", description: "ضغط وتحويل تنسيق الصور", mode: "interactive", price: 0, roles: ["all"] },
@@ -397,6 +397,36 @@ export function getServiceAvailability(section: Section, service: Service): Serv
   return "local";
 }
 
+export function getServiceEntryRoute(section: Section, service: Service): string | undefined {
+  const status = getServiceAvailability(section, service);
+  if (status === "planned" || status === "catalog") return undefined;
+  const route = getSectionEntryRoute(section);
+  if (status === "server" && service.slug !== "ai-report-builder") {
+    return `${route}?prefillTitle=${encodeURIComponent(service.title)}`;
+  }
+  return route;
+}
+
+const currentToolDescriptions: Record<string, string> = {
+  "1-1": "اربط الأصل ببند الأداء وراجع دلالته. يعرض الملف تقديرك الذاتي (نموذج 11 عنصرًا) وتغطية الشواهد كلًّا على حدة مع حفظ ومزامنة سحابية في أعمالي.",
+  "2-1": "احفظ ملف الإنجاز مشفرًا في متصفحك، واربِطه اختياريًا بملف الإنجاز السحابي في أعمالي لتثبيت النسخ وتصدير PDF.",
+  "4-1": "حرّر الشهادة مع حفظ تلقائي مشفر في متصفحك، أو أصدر دفعة شهادات جماعية من CSV مع فحص الأخطاء وQR قابل للإبطال.",
+  "5-1": "احفظ السيرة في هذا المتصفح وأعد فتحها هنا أو صدّرها إلى PDF.",
+  "6-1": "أعد خطة علاج (<50%) أو إثراء (100%) مرتبطة بالقياس القبلي والبعدي مع حفظ تلقائي مشفر في متصفحك، ومعزولة عن SPED-IEP.",
+  "7-1": "احفظ مسودة الاختبار في متصفحك. نشر الاختبار الإلكتروني خطوة منفصلة في المحرر.",
+  "7-2": "بناء جدول مواصفات باعتماد وزن 100% وعزل مفتاح الإجابة وفق دليل الاختبارات 2025 قبل التصدير.",
+  "8-1": "تحليل نتائج الطلاب والقياس القبلي والبعدي وتصدير Excel RTL مع حفظ تلقائي مشفر في متصفحك ومزامنة أعمالي.",
+  "8-2": "استخرج درجات مكتوبة من صورة أو PDF وراجعها بشريًا قبل إضافتها إلى تحليل القياس.",
+  "8-3": "قياس التغيّر الفعلي لنفس المتعلمين (DIAG-PAIR) مع تمييز 0 الصالح عن الغياب والفراغ ومتابعة نافس.",
+  "8-4": "يصنّف محلل الدرجات نتائج القياس الحالي وفق سلّم المادة، ويحفظ المسودة محليًا مع تصدير PDF وXLSX.",
+  "9-1": "احفظ برنامج الإذاعة في هذا المتصفح واطبع النسخة التي راجعتها.",
+  "13-1": "جهّز الغلاف مع حفظ تلقائي مشفر في متصفحك، وخيار حفظه في أعمالي وتصدير PDF.",
+};
+
+export function getServiceDescription(service: Service): string {
+  return currentToolDescriptions[service.id] ?? service.description;
+}
+
 export function getAllServices(): Service[] {
   return sections.flatMap((s) => s.services);
 }
@@ -455,19 +485,58 @@ export function getStoreCategories(): string[] {
   return Array.from(cats);
 }
 
+const ARABIC_SEARCH_SYNONYMS: ReadonlyArray<readonly string[]> = [
+  ["شهاده", "شهادات"],
+  ["خطه", "خطط"],
+  ["شاهد", "شواهد"],
+  ["اختبار", "اختبارات"],
+  ["تقرير", "تقارير"],
+  ["مبادره", "مبادرات"],
+  ["زياره", "زيارات"],
+  ["معلم", "معلمين", "معلمات"],
+  ["غلاف", "اغلفه"],
+  ["سجل", "سجلات"],
+];
+
+export function normalizeArabicText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .trim();
+}
+
+export function expandArabicQueryTerms(rawQuery: string): string[] {
+  const normalized = normalizeArabicText(rawQuery);
+  if (!normalized) return [];
+  const terms = new Set<string>([normalized]);
+  for (const group of ARABIC_SEARCH_SYNONYMS) {
+    if (group.some((word) => normalized.includes(word))) {
+      for (const word of group) {
+        terms.add(normalized.replace(group.find((w) => normalized.includes(w))!, word));
+      }
+    }
+  }
+  return Array.from(terms);
+}
+
 export function searchServices(query: string): { section: Section; service: Service }[] {
-  const q = query.toLowerCase().trim();
-  if (!q) return [];
+  const queryTerms = expandArabicQueryTerms(query);
+  if (queryTerms.length === 0) return [];
   const results: { section: Section; service: Service }[] = [];
   for (const section of sections) {
+    const sectionNorm = normalizeArabicText(section.title);
     for (const service of section.services) {
-      if (
-        service.title.toLowerCase().includes(q) ||
-        service.description.toLowerCase().includes(q) ||
-        section.title.toLowerCase().includes(q) ||
-        (service.category && service.category.toLowerCase().includes(q)) ||
-        (service.tags && service.tags.some((t) => t.toLowerCase().includes(q)))
-      ) {
+      const haystack = [
+        normalizeArabicText(service.title),
+        normalizeArabicText(service.description),
+        sectionNorm,
+        service.category ? normalizeArabicText(service.category) : "",
+        ...(service.tags ?? []).map((t) => normalizeArabicText(t)),
+      ].join(" ");
+      if (queryTerms.some((term) => haystack.includes(term))) {
         results.push({ section, service });
       }
     }

@@ -51,7 +51,7 @@ export default function LegacyReportImportDialog({
       <DialogContent
         showCloseButton={false}
         dir="rtl"
-        className="z-[80] block max-h-[calc(100dvh-2rem)] max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
+        className="z-[80] block max-h-[calc(100dvh-2rem)] sm:max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
         onCloseAutoFocus={event => {
           if (returnFocusRef?.current) {
             event.preventDefault();

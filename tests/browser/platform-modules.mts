@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
 import express from "express";
-import puppeteer from "puppeteer";
+import puppeteer, { type Page } from "puppeteer";
 import superjson from "superjson";
 import {
   computeSelfEvaluationSummary,
@@ -34,6 +34,8 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
   let linkedReportCreated = false;
   let reviewReviewerId = 2;
   let copiedPersonalCreated = false;
+  let legacyTeacherPortfolio: Record<string, any> | undefined;
+  let legacyShareCalls = 0;
   let exportCalls = 0;
   const linkedStandards = new Set<number>([101]);
 
@@ -82,6 +84,7 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
     assets: [],
   };
 
+  const currentTeacherItems = OFFICIAL_SAUDI_STANDARD_SEEDS.filter(s => s.packId === "saudi-teacher-performance-11");
   const eval7Items = OFFICIAL_SAUDI_STANDARD_SEEDS.filter(s => s.packId === "saudi-teacher-eval-7");
   const license11Items = OFFICIAL_SAUDI_STANDARD_SEEDS.filter(s => s.packId === "saudi-teacher-standards-11");
   const etec10Items = OFFICIAL_SAUDI_STANDARD_SEEDS.filter(s => s.packId === "etec-school-accreditation-10");
@@ -97,6 +100,18 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
         const input: any = serializedInput ? superjson.deserialize(serializedInput) : undefined;
 
         switch (path) {
+          case "portfolio.create":
+            legacyTeacherPortfolio = { ...input, id: 72 };
+            return ok({ id: 72 });
+          case "portfolio.update":
+            legacyTeacherPortfolio = { ...legacyTeacherPortfolio, ...input, id: 72 };
+            return ok({ success: true });
+          case "share.create":
+            assert.equal(input.portfolioId, 72);
+            legacyShareCalls++;
+            return ok({ token: "teacher-synthetic" });
+          case "share.view":
+            return ok({ portfolio: legacyTeacherPortfolio, files: [], error: null });
           case "auth.me":
             return ok({ id: 1, name: "أ. سارة العتيبي", email: "sara@school.edu.sa", role: "user" });
           case "auth.browserStorageKey":
@@ -177,19 +192,19 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
                 ? "saudi-teacher-standards-11"
                 : input?.packId === "etec-school-accreditation-10"
                   ? "etec-school-accreditation-10"
-                  : "saudi-teacher-eval-7";
+                  : input?.packId === "saudi-teacher-eval-7" ? "saudi-teacher-eval-7" : "saudi-teacher-performance-11";
             const items =
               packId === "saudi-teacher-standards-11"
                 ? license11Items
                 : packId === "etec-school-accreditation-10"
                   ? etec10Items
-                  : eval7Items;
+                  : packId === "saudi-teacher-eval-7" ? eval7Items : currentTeacherItems;
             const baseId =
               packId === "saudi-teacher-standards-11"
                 ? 201
                 : packId === "etec-school-accreditation-10"
                   ? 301
-                  : 101;
+                  : packId === "saudi-teacher-eval-7" ? 101 : 401;
             const rows = items.map((item, idx) => {
               const svId = baseId + idx;
               const covered = linkedStandards.has(svId);
@@ -201,9 +216,9 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
                 packId: item.packId,
                 domainLabel: item.domainLabel,
                 weightPercent: item.weightPercent ?? null,
-                status: covered ? ("verified" as const) : ("missing" as const),
+                status: covered ? ("file_linked" as const) : ("missing" as const),
                 linkedAssets: covered
-                  ? [{ assetId: 51, title: "ملف شواهد الحضور الموثق", kind: "file", isVerifiedFile: true, note: null }]
+                  ? [{ assetId: 51, title: "ملف شواهد الحضور الموثق", kind: "file", isFile: true, note: null }]
                   : [],
               };
             });
@@ -212,9 +227,9 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
               packId,
               totalStandards: rows.length,
               coveredStandards: coveredCount,
-              verifiedStandards: coveredCount,
+              standardsWithFile: coveredCount,
               coveragePercent: Math.round((coveredCount / rows.length) * 100),
-              weightedScorePercent: packId === "saudi-teacher-standards-11" ? null : (coveredCount > 0 ? 10 : 0),
+              weightedCoveragePercent: packId === "saudi-teacher-standards-11" ? null : (coveredCount > 0 ? 10 : 0),
               rows,
             });
           }
@@ -333,6 +348,7 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
               },
               canEdit: true,
               canManageCommittee: true,
+              editableDomain: "all",
               schoolMembers: [
                 { userId: 1, name: "أ. سارة العتيبي", role: "owner" },
                 { userId: 2, name: "أ. نورة الشهري", role: "reviewer" },
@@ -354,6 +370,7 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
               },
               canEdit: true,
               canManageCommittee: true,
+              editableDomain: "all",
               schoolMembers: [
                 { userId: 1, name: "أ. سارة العتيبي", role: "owner" },
                 { userId: 2, name: "أ. نورة الشهري", role: "reviewer" },
@@ -385,7 +402,7 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
               ...selfEvalDraft,
               revision: selfEvalDraft.revision + 1,
               improvementActions: selfEvalDraft.improvementActions.map(a =>
-                a.id === input.actionId ? { ...a, linkedWorkItemId: 77, status: "in_progress" } : a,
+                a.id === input.actionId ? { ...a, linkedWorkItemId: 77 } : a,
               ),
               updatedAt: new Date().toISOString(),
             });
@@ -416,12 +433,15 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
     browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
     const page = await browser.newPage();
     page.setDefaultTimeout(25_000);
-    await page.setRequestInterception(true);
-    page.on("request", req => {
-      const url = req.url();
-      if (url.startsWith(base) || url.startsWith("data:") || url.startsWith("blob:")) void req.continue();
-      else void req.abort();
-    });
+    async function allowLocalRequests(target: Page) {
+      await target.setRequestInterception(true);
+      target.on("request", req => {
+        const url = req.url();
+        if (url.startsWith(base + "/") || url === base || url.startsWith("data:") || url.startsWith("blob:")) void req.continue();
+        else void req.abort();
+      });
+    }
+    await allowLocalRequests(page);
 
     const pageErrors: string[] = [];
     page.on("pageerror", err => pageErrors.push(err.message));
@@ -454,18 +474,65 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
       await assertNoHorizontalOverflow("Home 360px");
     });
 
-    await t.test("EvidenceLibrary SmartEvidenceMatrixPanel renders 7-element, 11-standard, & ETEC 10-standard packs at 360px", async () => {
+    await t.test("Teacher edits a saved portfolio and shares the current weighted self-estimate independently of evidence coverage", async () => {
+      await page.setViewport({ width: 1280, height: 800 });
+      await page.goto(`${base}/performance-evidence`);
+      await page.locator("::-p-text(معلم / معلمة)").click();
+      await page.locator("::-p-text(أداء الواجبات الوظيفية)").click();
+      for (let index = 0; index < 11; index++) {
+        await page.click('button[aria-label="تقدير ذاتي 5 من 5"]');
+        if (index < 10) await page.click('button[aria-label="البند التالي"]');
+      }
+      await clickButtonContaining("ملخص الشواهد");
+      await visible("التقدير الذاتي الموزون 5.00 من 5");
+      await clickButtonContaining("حفظ");
+      await visible("تم حفظ البيانات في السحابة");
+      await page.locator("::-p-text(التنويع في استراتيجيات التدريس)").click();
+      await page.click('button[aria-label="تقدير ذاتي 4 من 5"]');
+      await clickButtonContaining("العودة للبنود");
+      await clickButtonContaining("ملخص الشواهد");
+      await visible("التقدير الذاتي الموزون 4.90 من 5");
+      await Promise.all([
+        page.waitForResponse(response => response.url().includes("share.create")),
+        clickButtonContaining("مشاركة"),
+      ]);
+      assert.equal(legacyShareCalls, 1);
+      assert.equal(legacyTeacherPortfolio?.criteriaData["std-4"].score, 4);
+      assert.equal(legacyTeacherPortfolio?.completionPercentage, 0);
+      const shareField = await page.waitForSelector('input[readonly][dir="ltr"]');
+      assert(shareField);
+      const shareUrl = await shareField.evaluate(field => (field as HTMLInputElement).value);
+      assert.equal(shareUrl, `${base}/share/teacher-synthetic`);
+      await page.click('button[aria-label="إعدادات رابط المشاركة"]');
+      await page.type('input[type="password"]', "synthetic-code");
+      await visible("الرابط متاح لمن يحمله دون رمز وصول");
+      assert.equal(legacyShareCalls, 1);
+      const visitor = await browser!.newPage();
+      try {
+        await allowLocalRequests(visitor);
+        await visitor.goto(shareUrl);
+        await visitor.waitForFunction(() => document.body.innerText.includes("4.90 من 5") && document.body.innerText.includes("0 من 11 بندًا"));
+      } finally {
+        await visitor.close();
+      }
+    });
+
+    await t.test("EvidenceLibrary SmartEvidenceMatrixPanel renders the versioned teacher, legacy, professional and school packs at 360px", async () => {
       await page.setViewport({ width: 360, height: 780 });
       await page.goto(`${base}/evidence`, { waitUntil: "domcontentloaded" });
       await visible("مصفوفة التغطية الذكية (SmartEvidence)");
+      await visible("SA-TEACHER-PERF-11");
+      await visible("دليل وزارة التعليم، الإصدار الثاني، ص 14");
+      await clickButtonContaining("الأرشيف · 7 بنود داخلية");
+      await visible("SA-EVAL7-07");
       await clickButtonContaining("المعايير المهنية الـ 11");
       await visible("SA-STD11-01");
-      await clickButtonContaining("معايير الاعتماد المدرسي الـ 10 (ETEC)");
+      await clickButtonContaining("معايير التقويم المدرسي الداخلي");
       await visible("ETEC-SCH-1-1");
       await assertNoHorizontalOverflow("Evidence 360px");
     });
 
-    await t.test("SelfEvaluationPage renders official ETEC indicators, enforces rationale, saves cycle & action, and links report", async () => {
+    await t.test("SelfEvaluationPage renders internal school indicators, enforces rationale, saves cycle & action, and links report", async () => {
       await page.setViewport({ width: 360, height: 780 });
       await page.goto(`${base}/self-evaluation`);
       await visible(SELF_EVALUATION_FRAMEWORK_META.titleAr);
@@ -474,20 +541,26 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
       await clickButtonContaining("إنشاء الدورة والبدء بالتقييم");
       await visible("مؤشر 1-1-1-1");
       await visible("المعيار 1-1: التخطيط");
+      await visible("لم يُسجّل تقدير مبرر بعد");
 
       // Form the Self-Evaluation & Excellence Committee (R09 / NEXT-19)
       await clickButtonContaining("+ إضافة عضو للجنة");
       await page.waitForSelector('select[aria-label="ربط بعضو المدرسة"] option[value="2"]');
       await page.select('select[aria-label="ربط بعضو المدرسة"]', "2");
 
-      // Rate indicator 1-1 as level 2 (الانطلاق) and verify mandatory rationale warning
-      await clickButtonContaining("الانطلاق");
+      await clickButtonContaining("التميز");
       await visible("أدخل مبررًا واضحًا (5 أحرف على الأقل)");
 
       // Enter factual rationale
       const rationaleSelector = "article textarea";
       await page.waitForSelector(rationaleSelector);
       await page.type(rationaleSelector, "تم إعداد الخطة التشغيلية ويجري استكمال المتابعة الشهرية للمؤشرات.");
+      await visible("متوسط حسابي داخلي لـ 1 من 48 مؤشرًا");
+      const summaryText = await page.$eval('[aria-label="ملخص التقويم الذاتي"]', el => el.textContent ?? "");
+      assert.match(summaryText, /4 من 4/);
+      assert.match(summaryText, /2%/);
+      assert.doesNotMatch(summaryText, /نطاق التميز|100%/);
+      await clickButtonContaining("الانطلاق");
 
       // Add an improvement action and fill its execution step
       await clickButtonContaining("+ إضافة إجراء لخطة التحسين");
@@ -509,6 +582,7 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
       await clickButtonContaining("إنشاء تقرير تنفيذ مرتبط في أعمالي");
       await page.waitForFunction(() => window.location.pathname === "/work/77/report");
       assert.equal(linkedReportCreated, true);
+      assert.equal(selfEvalDraft.improvementActions[0]?.status, "planned");
     });
 
     await t.test("ReviewsHub reassigns a pending school review to an eligible substitute reviewer (O002)", async () => {

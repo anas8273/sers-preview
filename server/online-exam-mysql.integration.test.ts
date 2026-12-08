@@ -7,6 +7,7 @@ import {
   getDb,
   getOnlineExamResponses,
 } from "./db";
+import { assertDisposableMySQL } from "../tests/fixtures/assert-disposable-mysql";
 
 const suite = process.env.SERS_INTEGRATION === "1" ? describe : describe.skip;
 
@@ -15,11 +16,7 @@ suite("online exam submission hardening on disposable MySQL", () => {
   const token = `exam-integration-${randomUUID()}`;
 
   beforeAll(async () => {
-    const ci = process.env.GITHUB_ACTIONS === "true" && process.env.DATABASE_URL === "mysql://root:root@127.0.0.1:3306/sers_test";
-    const local = process.env.SERS_DISPOSABLE_LOCAL_MYSQL === "1" && process.env.DATABASE_URL === "mysql://root:sers-loopback-test-only@127.0.0.1:3307/sers_test";
-    if (!ci && !local) {
-      throw new Error("Online exam integration requires disposable CI MySQL");
-    }
+    assertDisposableMySQL();
     const db = (await getDb())!;
     const [inserted] = await db.insert(onlineExams).values({
       userId: 900001,

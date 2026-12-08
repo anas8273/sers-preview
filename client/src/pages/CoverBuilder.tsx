@@ -4,12 +4,22 @@
  * كل نوع غلاف له تصميم مختلف فعلياً (ليس فقط تغيير ألوان)
  * حذف الثيمات المكررة - 3 ثيمات فقط مختلفة تماماً
  */
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Download, Printer, Palette } from "lucide-react";
 import { useLocation } from "wouter";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { generateQRDataURL } from "@/lib/qr-utils";
 import { MoeLogo } from "@/components/MoeLogo";
+import { ToolPersistenceBanner } from "@/components/ToolPersistenceBanner";
+import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
+import { clearToolDraft, loadToolDraft, mergeUpdatedReportIdentity, saveToolDraftDurably, saveToolDraftSync, toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
+import { trpc } from "@/lib/trpc";
+import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
+import { toast } from "sonner";
+
+const COVER_DRAFT_KEY = "sers:tool-draft:covers:v1";
 
 const COVER_TYPES = [
   { id: "portfolio", title: "غلاف ملف إنجاز", icon: "📁" },
@@ -62,6 +72,15 @@ export default function CoverBuilder() {
   const [selectedType, setSelectedType] = useState(COVER_TYPES[0]);
   const [selectedTheme, setSelectedTheme] = useState(COVER_THEMES[0]);
   const [isExporting, setIsExporting] = useState(false);
+  const [cloudWorkId, setCloudWorkId] = useState<number | null>(null);
+  const [cloudRevision, setCloudRevision] = useState<number | null>(null);
+  const [cloudConflictMessage, setCloudConflictMessage] = useState<string | null>(null);
+  const [copiedLocalConflict, setCopiedLocalConflict] = useState(false);
+  const [copyLocalConflictError, setCopyLocalConflictError] = useState(false);
+  const [isReloadingConflict, setIsReloadingConflict] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [isSavingCloud, setIsSavingCloud] = useState(false);
+  const hydratedRef = useRef(false);
 
   const [formData, setFormData] = useState({
     title: "",
@@ -74,6 +93,235 @@ export default function CoverBuilder() {
     semester: "الأول",
     dividerTitle: "",
   });
+
+  const utils = trpc.useUtils();
+  const { isAuthenticated } = useAuth();
+  const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { enabled: isAuthenticated, retry: false });
+  const didAutoFillRef = useRef(false);
+  const createWorkMutation = trpc.domain.work.create.useMutation();
+  const saveReportDraftMutation = trpc.domain.reportDraft.save.useMutation();
+
+  const currentDraftPayload = useMemo(() => ({
+    selectedTypeId: selectedType.id,
+    selectedThemeId: selectedTheme.id,
+    formData,
+    cloudWorkId,
+    cloudRevision,
+  }), [selectedType.id, selectedTheme.id, formData, cloudWorkId, cloudRevision]);
+
+  useEffect(() => {
+    const stored = loadToolDraft<typeof currentDraftPayload>(COVER_DRAFT_KEY);
+    if (stored?.draft) {
+      const coverType = COVER_TYPES.find(item => item.id === stored.draft.selectedTypeId);
+      const coverTheme = COVER_THEMES.find(item => item.id === stored.draft.selectedThemeId);
+      if (coverType) setSelectedType(coverType);
+      if (coverTheme) setSelectedTheme(coverTheme);
+      if (stored.draft.formData) setFormData(prev => ({ ...prev, ...stored.draft.formData }));
+      if (typeof stored.draft.cloudWorkId === "number") {
+        setCloudWorkId(stored.draft.cloudWorkId);
+      }
+      if (typeof stored.draft.cloudRevision === "number") {
+        setCloudRevision(stored.draft.cloudRevision);
+      }
+      setLastSavedAt(stored.updatedAt);
+    }
+    hydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current || didAutoFillRef.current) return;
+    if (isAuthenticated && orgsQuery.isLoading) return;
+    didAutoFillRef.current = true;
+    const primaryOrg = Array.isArray(orgsQuery.data) ? orgsQuery.data[0] : undefined;
+    const patch = resolveAutoFillIdentity({
+      org: primaryOrg ?? null,
+      current: {
+        schoolName: formData.school,
+        reportPreparer: formData.name,
+      },
+    });
+    if (!patch.schoolName && !patch.reportPreparer) return;
+    setFormData(prev => ({
+      ...prev,
+      ...(prev.school.trim() ? {} : patch.schoolName ? { school: patch.schoolName } : {}),
+      ...(prev.name.trim() ? {} : patch.reportPreparer ? { name: patch.reportPreparer } : {}),
+    }));
+  }, [isAuthenticated, orgsQuery.data, orgsQuery.isLoading, formData.school, formData.name]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const saved = saveToolDraftSync(COVER_DRAFT_KEY, currentDraftPayload);
+    if (saved) setLastSavedAt(saved.updatedAt);
+  }, [currentDraftPayload]);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (!hydratedRef.current) return;
+      void saveToolDraftDurably(COVER_DRAFT_KEY, currentDraftPayload);
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [currentDraftPayload]);
+
+  const handleSaveLocal = async () => {
+    const saved = await saveToolDraftDurably(COVER_DRAFT_KEY, currentDraftPayload);
+    if (saved) {
+      setLastSavedAt(saved.updatedAt);
+      toast.success("تم حفظ مسودة الغلاف محليًا (مشفر)");
+    } else {
+      toast.error("تعذر الحفظ المحلي الآن");
+    }
+  };
+
+  const handleSaveCloud = async () => {
+    setIsSavingCloud(true);
+    setCloudConflictMessage(null);
+    try {
+      const customTemplate = REPORT_TEMPLATE_DEFINITIONS.custom;
+      const mainTitle = selectedType.id === "divider" ? formData.dividerTitle : formData.title;
+      const workTitle = `${selectedType.title}${mainTitle.trim() ? ` — ${mainTitle.trim()}` : ""}`.slice(0, 255);
+      let targetWorkId = cloudWorkId;
+      if (!targetWorkId) {
+        const created = await createWorkMutation.mutateAsync({
+          title: workTitle,
+          type: "report",
+          ownerType: "personal",
+        });
+        targetWorkId = created?.id ?? null;
+      }
+      if (!targetWorkId) {
+        toast.error("تعذر إنشاء سجل الغلاف في أعمالي");
+        return;
+      }
+      const summaryLines = [
+        `النوع: ${selectedType.title}`,
+        mainTitle ? `العنوان: ${mainTitle}` : "",
+        formData.subtitle ? `العنوان الفرعي: ${formData.subtitle}` : "",
+        formData.role ? `الصفة: ${formData.role}` : "",
+        formData.department ? `إدارة التعليم: ${formData.department}` : "",
+        `العام: ${formData.year} · الفصل: ${formData.semester}`,
+      ].filter(Boolean).join("\n");
+      const existingDraft = cloudWorkId
+        ? await utils.domain.reportDraft.get.fetch({ workItemId: targetWorkId }).catch(() => null)
+        : null;
+      const activeTemplateId = existingDraft?.draft.templateId ?? "custom";
+      const activeTemplateVersionId = existingDraft?.draft.templateVersionId ?? `${customTemplate.id}@${customTemplate.version}`;
+      const activeFieldDefs = toMutableFieldDefinitions(
+        existingDraft?.draft.fieldDefinitions?.length
+          ? existingDraft.draft.fieldDefinitions
+          : customTemplate.fields,
+      );
+      const savePayload = {
+        workItemId: targetWorkId,
+        expectedRevision: existingDraft?.draft.revision ?? 0,
+        schemaVersion: 2 as const,
+        templateId: activeTemplateId,
+        templateVersionId: activeTemplateVersionId,
+        themeId: existingDraft?.draft.themeId ?? "formal",
+        fontFamily: existingDraft?.draft.fontFamily ?? "Cairo",
+        fieldDefinitions: activeFieldDefs,
+        fields: { ...(existingDraft?.draft.fields ?? {}), summary: summaryLines },
+        reportIdentity: mergeUpdatedReportIdentity(existingDraft?.draft.reportIdentity, {
+          schoolName: formData.school,
+          reportPreparer: formData.name,
+        }),
+        evidenceAssetIds: existingDraft?.draft.evidenceAssetIds ?? [],
+      };
+      if (cloudRevision !== null) {
+        savePayload.expectedRevision = cloudRevision;
+      }
+      const savedCloud = await saveReportDraftMutation.mutateAsync(savePayload);
+      const nextRevision = typeof savedCloud?.revision === "number" ? savedCloud.revision : savePayload.expectedRevision + 1;
+      setCloudWorkId(targetWorkId);
+      setCloudRevision(nextRevision);
+      setCloudConflictMessage(null);
+      const saved = await saveToolDraftDurably(COVER_DRAFT_KEY, {
+        ...currentDraftPayload,
+        cloudWorkId: targetWorkId,
+        cloudRevision: nextRevision,
+      });
+      if (saved) setLastSavedAt(saved.updatedAt);
+      toast.success(`تم حفظ الغلاف في أعمالي (#${targetWorkId})`);
+    } catch (error) {
+      if (isTrpcConflictError(error)) {
+        setCloudConflictMessage(
+          extractConflictMessage(
+            error,
+            "تختلف مراجعة الخادم عن مسودتك المحلية في أعمالي السحابية. انسخ تعديلاتك المحلية أو حدّث مراجعة الخادم قبل إعادة الحفظ.",
+          ),
+        );
+        toast.error("تعارض في المراجعة (409) — تم الاحتفاظ بتعديلاتك المحلية");
+      } else {
+        toast.error("تعذر الحفظ في أعمالي السحابية");
+      }
+    } finally {
+      setIsSavingCloud(false);
+    }
+  };
+
+  const handleCopyLocalConflict = async () => {
+    setCopyLocalConflictError(false);
+    const mainTitle = selectedType.id === "divider" ? formData.dividerTitle : formData.title;
+    const payload = [
+      `النوع: ${selectedType.title}`,
+      mainTitle ? `العنوان: ${mainTitle}` : "",
+      formData.subtitle ? `العنوان الفرعي: ${formData.subtitle}` : "",
+      formData.school ? `المدرسة: ${formData.school}` : "",
+      formData.name ? `الاسم: ${formData.name}` : "",
+    ].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(payload || JSON.stringify(currentDraftPayload, null, 2));
+      setCopiedLocalConflict(true);
+      window.setTimeout(() => setCopiedLocalConflict(false), 2500);
+    } catch {
+      setCopyLocalConflictError(true);
+    }
+  };
+
+  const handleReloadServerRevision = async () => {
+    if (!cloudWorkId) return;
+    setIsReloadingConflict(true);
+    try {
+      const fresh = await utils.domain.reportDraft.get.fetch({ workItemId: cloudWorkId });
+      const freshRev = fresh?.draft?.revision;
+      if (typeof freshRev === "number") {
+        setCloudRevision(freshRev);
+        const saved = await saveToolDraftDurably(COVER_DRAFT_KEY, {
+          ...currentDraftPayload,
+          cloudRevision: freshRev,
+        });
+        if (saved) setLastSavedAt(saved.updatedAt);
+      }
+      setCloudConflictMessage(null);
+      toast.success("تم تحديث مراجعة الخادم مع الاحتفاظ بتعديلاتك المحلية — يمكنك إعادة الحفظ الآن.");
+    } catch {
+      toast.error("تعذر تحديث المراجعة من الخادم");
+    } finally {
+      setIsReloadingConflict(false);
+    }
+  };
+
+  const handleResetDraft = () => {
+    clearToolDraft(COVER_DRAFT_KEY);
+    setSelectedType(COVER_TYPES[0]);
+    setSelectedTheme(COVER_THEMES[0]);
+    setCloudWorkId(null);
+    setCloudRevision(null);
+    setCloudConflictMessage(null);
+    setLastSavedAt(null);
+    setFormData({
+      title: "",
+      subtitle: "",
+      name: "",
+      role: "",
+      school: "",
+      department: "",
+      year: "1446-1447",
+      semester: "الأول",
+      dividerTitle: "",
+    });
+    toast.info("تم مسح مسودة الغلاف");
+  };
 
   const qrData = useMemo(
     () => generateQRDataURL(`SERS-COVER|${formData.title}|${formData.name}|${formData.year}`),
@@ -102,7 +350,27 @@ export default function CoverBuilder() {
           <h1 className="text-xl font-black text-gray-900 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>
             أغلفة وفواصل
           </h1>
-          <p className="text-xs text-gray-500 mb-5">صمم غلافك أو فاصلك → معاينة فورية → تصدير PDF</p>
+          <p className="text-xs text-gray-500 mb-4">صمم غلافك أو فاصلك → معاينة فورية → تصدير PDF</p>
+
+          <div className="mb-4">
+            <ToolPersistenceBanner
+              lastSavedAt={lastSavedAt}
+              cloudWorkId={cloudWorkId}
+              isSavingCloud={isSavingCloud}
+              onSaveLocal={() => void handleSaveLocal()}
+              onSaveCloud={() => void handleSaveCloud()}
+              onResetDraft={handleResetDraft}
+              cloudConflict={cloudConflictMessage ? {
+                message: cloudConflictMessage,
+                copiedLocal: copiedLocalConflict,
+                copyError: copyLocalConflictError,
+                isReloading: isReloadingConflict,
+                onCopyLocal: () => void handleCopyLocalConflict(),
+                onReloadServerRevision: () => void handleReloadServerRevision(),
+              } : null}
+              compact
+            />
+          </div>
 
           {/* نوع الغلاف */}
           <div className="mb-4">

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { aiProviderState } from "../drizzle/ai";
 import { PNG } from "pngjs";
 import { startAiHarness } from "../tests/fixtures/ai-http-harness";
 import { assertDisposableMySQL } from "../tests/fixtures/assert-disposable-mysql";
@@ -155,9 +156,9 @@ suite.sequential("production AI HTTP admission against disposable MySQL and a sy
     for (let index = 0; index < 3; index++) expectSafeFailure(await request());
     harness.setDefault("success"); expectSafeFailure(await request());
     expect(harness.calls).toHaveLength(before + 3);
-    const [rows] = await harness.db.execute(sql`SELECT * FROM ai_provider_state WHERE provider='manus-forge'`);
-    const state = (rows as unknown as Array<{ failureCount: number; openUntil: Date }>)[0];
-    expect(state.failureCount).toBeGreaterThanOrEqual(3); expect(new Date(state.openUntil).getTime()).toBeGreaterThan(Date.now());
+    const [state] = await harness.db.select().from(aiProviderState).where(eq(aiProviderState.provider, "manus-forge"));
+    expect(state.failureCount).toBeGreaterThanOrEqual(3);
+    expect(state.openUntil?.getTime()).toBeGreaterThan(Date.now());
   });
 
   it("refuses provider I/O when durable admission storage is actually unavailable", async () => {

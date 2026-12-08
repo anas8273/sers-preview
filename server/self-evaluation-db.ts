@@ -1,11 +1,16 @@
 import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   assets,
   contentBlocks,
   memberships,
   organizations,
   workItems,
+  workVersions,
 } from "../drizzle/domain-core";
+import { uploadIntents } from "../drizzle/upload-intents";
+import { schoolModuleRecords, workAssignments } from "../drizzle/school-modules";
 import { auditLogs, users } from "../drizzle/schema";
 import { captureAcademicContext } from "./account-db";
 import { getDb } from "./db";
@@ -15,12 +20,15 @@ import {
   computeSelfEvaluationSummary,
   normalizeSelfEvaluationDraft,
   SELF_EVALUATION_FRAMEWORK_ID,
+  SELF_EVALUATION_FRAMEWORK_META,
   SELF_EVALUATION_INDICATORS,
   SelfEvaluationValidationError,
   type ImprovementAction,
   type IndicatorAssessment,
   type SelfEvaluationCommitteeMember,
   type SelfEvaluationDraftData,
+  type SelfEvaluationDomainKey,
+  type SelfEvaluationFrozenSnapshot,
   type SelfEvaluationSchoolCategory,
   type SelfEvaluationSummary,
 } from "../shared/self-evaluation";
@@ -51,6 +59,27 @@ export class SelfEvaluationConflictError extends Error {
  */
 function canManageSchoolSelfEvaluation(role: string) {
   return role === "owner" || role === "admin";
+}
+
+function getEditableDomain(draft: SelfEvaluationDraftData, userId: number, canManageCommittee: boolean) {
+  if (canManageCommittee) return "all" as const;
+  return draft.committeeMembers.find(member => member.userId === userId)?.assignedDomainKey ?? null;
+}
+
+function assertContributionInDomain(
+  domain: SelfEvaluationDomainKey,
+  current: SelfEvaluationDraftData,
+  next: SelfEvaluationDraftData,
+) {
+  const outsideKeys = SELF_EVALUATION_INDICATORS.filter(ind => ind.domainKey !== domain).map(ind => ind.key);
+  const outside = new Set(outsideKeys);
+  const outsideActions = (draft: SelfEvaluationDraftData) =>
+    draft.improvementActions.filter(action => outside.has(action.indicatorKey)).sort((a, b) => a.id.localeCompare(b.id));
+  if (current.executiveSummary !== next.executiveSummary
+      || outsideKeys.some(key => !isDeepStrictEqual(current.assessments[key], next.assessments[key]))
+      || !isDeepStrictEqual(outsideActions(current), outsideActions(next))) {
+    throw new SelfEvaluationAccessError("تقتصر مساهمتك على المؤشرات وإجراءات التحسين في المجال المسند إليك");
+  }
 }
 
 function isSelfEvaluationWork(work: { type: string; metadata: Record<string, unknown> | null }) {
@@ -191,6 +220,10 @@ async function sanitizeAndAssertReferencesSameScope(
   for (const assessment of Object.values(draft.assessments)) {
     for (const assetId of assessment.evidenceAssetIds) allAssetIds.add(assetId);
   }
+  for (const action of draft.improvementActions) {
+    if (action.executionProofAssetId) allAssetIds.add(action.executionProofAssetId);
+    if (action.postMeasureEvidenceAssetId) allAssetIds.add(action.postMeasureEvidenceAssetId);
+  }
   const activeSameScopeAssets = new Set<number>();
   if (allAssetIds.size > 0) {
     const ids = Array.from(allAssetIds);
@@ -240,27 +273,62 @@ async function sanitizeAndAssertReferencesSameScope(
     ...item,
     linkedWorkItemId:
       item.linkedWorkItemId && activeSameScopeWorks.has(item.linkedWorkItemId) ? item.linkedWorkItemId : null,
+    executionProofAssetId:
+      item.executionProofAssetId && activeSameScopeAssets.has(item.executionProofAssetId) ? item.executionProofAssetId : null,
+    postMeasureEvidenceAssetId:
+      item.postMeasureEvidenceAssetId && activeSameScopeAssets.has(item.postMeasureEvidenceAssetId) ? item.postMeasureEvidenceAssetId : null,
   }));
 
   let sanitizedCommittee: SelfEvaluationCommitteeMember[] = draft.committeeMembers;
   if (cycleWork.ownerType === "personal") {
+    if (prunedActions.some(a => a.assignmentId != null)) {
+      throw new SelfEvaluationValidationError("لا يمكن ربط إجراء التحسين الشخصي بتكليف مدرسي");
+    }
     sanitizedCommittee = draft.committeeMembers.map(m => ({ ...m, userId: null }));
   } else if (cycleWork.ownerOrganizationId) {
+    const actionAssignmentIds = Array.from(
+      new Set(prunedActions.map(a => a.assignmentId).filter((id): id is number => typeof id === "number" && id > 0)),
+    );
+    if (actionAssignmentIds.length > 0) {
+      const assignmentRows = await tx
+        .select({ id: workAssignments.id, organizationId: workAssignments.organizationId })
+        .from(workAssignments)
+        .where(inArray(workAssignments.id, actionAssignmentIds));
+      const assignmentOrgById = new Map<number, number>(
+        assignmentRows.map((r: any) => [r.id, r.organizationId]),
+      );
+      for (const aid of actionAssignmentIds) {
+        if (assignmentOrgById.get(aid) !== cycleWork.ownerOrganizationId) {
+          throw new SelfEvaluationValidationError(
+            "التكليف المدرسي المحدد لإجراء التحسين غير موجود أو لا يتبع هذه المدرسة",
+          );
+        }
+      }
+    }
+    const actionOwnerUserIds = Array.from(
+      new Set(prunedActions.map(a => a.ownerUserId).filter((id): id is number => typeof id === "number" && id > 0)),
+    );
     const committeeUserIds = Array.from(
       new Set(draft.committeeMembers.map(m => m.userId).filter((id): id is number => typeof id === "number" && id > 0)),
     );
-    if (committeeUserIds.length > 0) {
+    const allMemberCheckIds = Array.from(new Set([...committeeUserIds, ...actionOwnerUserIds]));
+    if (allMemberCheckIds.length > 0) {
       const memberRows = await tx
         .select({ userId: memberships.userId, status: memberships.status })
         .from(memberships)
         .where(and(
           eq(memberships.organizationId, cycleWork.ownerOrganizationId),
-          inArray(memberships.userId, committeeUserIds),
+          inArray(memberships.userId, allMemberCheckIds),
         ));
       const statusByUser = new Map<number, string>(memberRows.map((r: any) => [r.userId, r.status]));
       for (const uid of committeeUserIds) {
         if (!statusByUser.has(uid)) {
           throw new SelfEvaluationValidationError("أحد أعضاء لجنة التقويم المحددين لا ينتمي إلى هذه المدرسة");
+        }
+      }
+      for (const uid of actionOwnerUserIds) {
+        if (statusByUser.get(uid) !== "active") {
+          throw new SelfEvaluationValidationError("مسؤول إجراء التحسين يجب أن يكون عضوًا نشطًا في المدرسة");
         }
       }
       sanitizedCommittee = draft.committeeMembers.map(m => ({
@@ -471,10 +539,8 @@ export async function getSelfEvaluationCycleForUser(userId: number, workItemId: 
   const summary = computeSelfEvaluationSummary(draft);
   const canManageCommittee =
     work.ownerType === "personal" || canManageSchoolSelfEvaluation(work.viewerRole);
-  const isDelegatedCommitteeMember =
-    work.ownerType === "organization" &&
-    draft.committeeMembers.some(member => member.userId === userId);
-  const canEdit = canManageCommittee || isDelegatedCommitteeMember;
+  const editableDomain = getEditableDomain(draft, userId, canManageCommittee);
+  const canEdit = editableDomain !== null && work.status !== "archived";
 
   const schoolMembers =
     canManageCommittee && work.ownerType === "organization" && work.ownerOrganizationId
@@ -495,6 +561,23 @@ export async function getSelfEvaluationCycleForUser(userId: number, workItemId: 
           .orderBy(asc(users.name))
       : [];
 
+  const schoolAssignments =
+    work.ownerType === "organization" && work.ownerOrganizationId
+      ? await db
+          .select({
+            id: workAssignments.id,
+            title: workAssignments.title,
+            rolePackId: workAssignments.rolePackId,
+            assigneeUserId: workAssignments.assigneeUserId,
+            assigneeName: users.name,
+            status: workAssignments.status,
+          })
+          .from(workAssignments)
+          .leftJoin(users, eq(users.id, workAssignments.assigneeUserId))
+          .where(eq(workAssignments.organizationId, work.ownerOrganizationId))
+          .orderBy(desc(workAssignments.createdAt))
+      : [];
+
   return {
     work: {
       id: work.id,
@@ -506,8 +589,10 @@ export async function getSelfEvaluationCycleForUser(userId: number, workItemId: 
       updatedAt: work.updatedAt,
     },
     canEdit,
+    editableDomain,
     canManageCommittee,
     schoolMembers,
+    schoolAssignments,
     draft,
     summary,
     linkedWorks,
@@ -544,10 +629,8 @@ export async function saveSelfEvaluationCycleForUser(
       .for("update");
 
     const current = normalizeSelfEvaluationDraft(block?.data);
-    const isDelegatedCommitteeMember =
-      work.ownerType === "organization" &&
-      current.committeeMembers.some(member => member.userId === userId);
-    if (!canManageCommittee && !isDelegatedCommitteeMember) {
+    const editableDomain = getEditableDomain(current, userId, canManageCommittee);
+    if (editableDomain === null) {
       throw new SelfEvaluationAccessError();
     }
     if (current.revision !== input.expectedRevision) {
@@ -561,6 +644,31 @@ export async function saveSelfEvaluationCycleForUser(
       ? (input.committeeMembers ?? current.committeeMembers)
       : current.committeeMembers;
 
+  const currentActionsById = new Map(current.improvementActions.map(a => [a.id, a]));
+  const guardedActions = input.improvementActions.map(action => {
+    const prev = currentActionsById.get(action.id);
+    if (action.status === "closed") {
+      const alreadyClosedWithProof =
+        prev &&
+        prev.status === "closed" &&
+        prev.closureApproval &&
+        prev.postMeasure !== null &&
+        prev.postMeasure !== undefined &&
+        prev.executionProofAssetId != null &&
+        prev.postMeasureEvidenceAssetId != null &&
+        prev.postMeasure === action.postMeasure &&
+        prev.executionProofAssetId === action.executionProofAssetId &&
+        prev.postMeasureEvidenceAssetId === action.postMeasureEvidenceAssetId;
+      if (!alreadyClosedWithProof) {
+        throw new SelfEvaluationValidationError(
+          "لا يمكن إغلاق إجراء التحسين مباشرة عبر الحفظ؛ يلزم استيفاء القياس البعدي ودليليه ثم اعتماد الإغلاق من المراجع",
+        );
+      }
+      return { ...action, closureApproval: prev.closureApproval };
+    }
+    return { ...action, closureApproval: null };
+  });
+
     const validated = normalizeSelfEvaluationDraft(
       {
         schemaVersion: 2,
@@ -570,13 +678,18 @@ export async function saveSelfEvaluationCycleForUser(
         executiveSummary: input.executiveSummary,
         committeeMembers: effectiveCommittee,
         assessments: input.assessments,
-        improvementActions: input.improvementActions,
+        improvementActions: guardedActions,
         updatedAt: new Date().toISOString(),
       },
       { strictValidation: true },
     );
 
     const normalized = await sanitizeAndAssertReferencesSameScope(tx, work, validated);
+    if (editableDomain !== "all") {
+      // getCycle omits references since deleted; compare the same live view under the write lock.
+      const previous = await sanitizeAndAssertReferencesSameScope(tx, work, current);
+      assertContributionInDomain(editableDomain, previous, normalized);
+    }
 
     if (block) {
       await tx
@@ -607,13 +720,51 @@ export async function saveSelfEvaluationCycleForUser(
   });
 }
 
-/**
- * Creates a linked SERS Report `workItem` directly from an improvement plan action,
- * pre-filling its initial v2 report draft with the indicator goal and execution steps.
- */
+export function buildImprovementReportDraft(action: ImprovementAction) {
+  const indicator = SELF_EVALUATION_INDICATORS.find(item => item.key === action.indicatorKey);
+  const measureLines = [
+    action.unit ? `وحدة القياس: ${action.unit}` : "",
+    action.baseline !== null && action.baseline !== undefined ? `القياس القبلي (الأساس): ${action.baseline}${action.unit ? ` ${action.unit}` : ""}` : "",
+    action.target !== null && action.target !== undefined ? `المستهدف: ${action.target}${action.unit ? ` ${action.unit}` : ""}` : "",
+  ].filter(Boolean);
+  return normalizeReportDraft({
+    schemaVersion: 1,
+    templateId: "program-report",
+    themeId: "formal",
+    fontFamily: "Cairo",
+    fields: {
+      subject: action.goal,
+      field: indicator ? `${indicator.code} (${indicator.standardTitle}): ${indicator.title}` : "",
+      objectives: [action.goal, ...measureLines].filter(Boolean).join("\n"),
+      recommendations: [
+        `الإجراء المخطط: ${action.action}`,
+        action.ownerName && `مسؤول الخطة: ${action.ownerName}`,
+        action.dueDate && `موعد الاستحقاق: ${action.dueDate}`,
+        ...measureLines,
+      ].filter(Boolean).join("\n"),
+    },
+    evidenceAssetIds: [],
+  });
+}
+
 export async function createReportFromImprovementActionForUser(
   userId: number,
-  input: { workItemId: number; expectedRevision: number; actionId: string },
+  input: {
+    workItemId: number;
+    expectedRevision?: number;
+    actionId?: string;
+    indicatorKey?: string;
+    goal?: string;
+    action?: string;
+    unit?: string;
+    baseline?: number | null;
+    baselineTotal?: number | null;
+    target?: number | null;
+    targetTotal?: number | null;
+    ownerUserId?: number | null;
+    ownerName?: string;
+    dueDate?: string;
+  },
 ) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -632,22 +783,109 @@ export async function createReportFromImprovementActionForUser(
       .limit(1)
       .for("update");
 
-    const current = normalizeSelfEvaluationDraft(block?.data);
-    const isDelegatedCommitteeMember =
-      work.ownerType === "organization" &&
-      current.committeeMembers.some(member => member.userId === userId);
-    if (!canManageCommittee && !isDelegatedCommitteeMember) {
+    let current = normalizeSelfEvaluationDraft(block?.data);
+    const editableDomain = getEditableDomain(current, userId, canManageCommittee);
+    if (editableDomain === null) {
       throw new SelfEvaluationAccessError();
     }
-    if (current.revision !== input.expectedRevision) {
+    if (input.expectedRevision !== undefined && current.revision !== input.expectedRevision) {
       throw new SelfEvaluationConflictError();
     }
 
-    const actionIndex = current.improvementActions.findIndex(item => item.id === input.actionId);
-    if (actionIndex === -1) {
+    let actionIndex = input.actionId
+      ? current.improvementActions.findIndex(item => item.id === input.actionId)
+      : -1;
+
+    if (input.actionId && actionIndex === -1 && (!input.indicatorKey || !input.goal || !input.action)) {
       throw new SelfEvaluationValidationError("إجراء التحسين المطلوب غير موجود؛ احفظ الخطة أولًا");
     }
+
+    if (actionIndex === -1) {
+      if (!input.indicatorKey || !input.goal || !input.action) {
+        throw new SelfEvaluationValidationError("أدخل بيانات إجراء التحسين كاملة");
+      }
+      if (input.ownerUserId != null) {
+        if (work.ownerType !== "organization" || !work.ownerOrganizationId) {
+          throw new SelfEvaluationValidationError("لا يمكن إسناد إجراء التحسين الشخصي لمستخدم آخر");
+        }
+        const [ownerMembership] = await tx
+          .select({ status: memberships.status })
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.organizationId, work.ownerOrganizationId),
+              eq(memberships.userId, input.ownerUserId),
+              eq(memberships.status, "active"),
+            ),
+          )
+          .limit(1);
+        if (!ownerMembership) {
+          throw new SelfEvaluationValidationError("مسؤول إجراء التحسين يجب أن يكون عضوًا نشطًا في المدرسة");
+        }
+      }
+      let resolvedOwnerName = input.ownerName?.trim() || "";
+      if (!resolvedOwnerName && input.ownerUserId) {
+        const [ownerRow] = await tx
+          .select({ name: users.name })
+          .from(users)
+          .where(eq(users.id, input.ownerUserId))
+          .limit(1);
+        resolvedOwnerName = ownerRow?.name || `مستخدم #${input.ownerUserId}`;
+      }
+      if (!resolvedOwnerName) resolvedOwnerName = "فريق التحسين";
+
+      const baselineVal =
+        input.baseline != null && input.baselineTotal && input.baselineTotal > 0
+          ? Math.round((input.baseline / input.baselineTotal) * 1000) / 10
+          : (input.baseline ?? null);
+      const targetVal =
+        input.target != null && input.targetTotal && input.targetTotal > 0
+          ? Math.round((input.target / input.targetTotal) * 1000) / 10
+          : (input.target ?? null);
+      const dueDateClean =
+        input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate.trim())
+          ? input.dueDate.trim()
+          : new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
+      const newId = input.actionId?.trim() || `act-${randomUUID().slice(0, 8)}`;
+      const appended = normalizeSelfEvaluationDraft(
+        {
+          ...current,
+          improvementActions: [
+            ...current.improvementActions,
+            {
+              id: newId,
+              indicatorKey: input.indicatorKey,
+              goal: input.goal,
+              action: input.action,
+              ownerName: resolvedOwnerName,
+              ownerUserId: input.ownerUserId ?? null,
+              assignmentId: null,
+              dueDate: dueDateClean,
+              status: "planned",
+              linkedWorkItemId: null,
+              unit: input.unit?.trim() || (input.baselineTotal ? "٪" : ""),
+              baseline: baselineVal,
+              target: targetVal,
+              postMeasure: null,
+              executionProofAssetId: null,
+              postMeasureEvidenceAssetId: null,
+              closureApproval: null,
+            },
+          ],
+        },
+        { strictValidation: true },
+      );
+      current = appended;
+      actionIndex = current.improvementActions.findIndex(item => item.id === newId);
+    }
+
     const targetAction = current.improvementActions[actionIndex]!;
+    if (editableDomain !== "all" && !SELF_EVALUATION_INDICATORS.some(
+      indicator => indicator.key === targetAction.indicatorKey && indicator.domainKey === editableDomain,
+    )) {
+      throw new SelfEvaluationAccessError("يخص هذا الإجراء مجالًا مسندًا إلى عضو آخر");
+    }
     if (targetAction.linkedWorkItemId) {
       const [existingReport] = await tx
         .select()
@@ -656,15 +894,17 @@ export async function createReportFromImprovementActionForUser(
         .limit(1);
       if (existingReport && sameScope(work, existingReport)) {
         return {
+          id: targetAction.id,
+          workItemId: existingReport.id,
           reportWorkItemId: existingReport.id,
+          status: targetAction.status,
           draft: current,
           summary: computeSelfEvaluationSummary(current),
         };
       }
     }
 
-    const indicator = SELF_EVALUATION_INDICATORS.find(item => item.key === targetAction.indicatorKey);
-    const reportTitle = `تقرير تحسين (${indicator?.code ?? "مؤشر"}): ${targetAction.goal}`.slice(0, 255);
+    const reportTitle = `تقرير تحسين (${targetAction.indicatorKey}): ${targetAction.goal}`.slice(0, 255);
 
     const [insertedReport] = await tx.insert(workItems).values({
       creatorUserId: userId,
@@ -686,21 +926,7 @@ export async function createReportFromImprovementActionForUser(
     });
     const reportWorkItemId = Number(insertedReport.insertId);
 
-    const initialReportDraft = normalizeReportDraft({
-      schemaVersion: 1,
-      templateId: "program-report",
-      themeId: "formal",
-      fontFamily: "Cairo",
-      fields: {
-        subject: targetAction.goal,
-        executionDate: targetAction.dueDate || "",
-        field: indicator ? `${indicator.code} (${indicator.standardTitle}): ${indicator.title}` : "",
-        executor: targetAction.ownerName || "",
-        objectives: targetAction.goal,
-        implementation: targetAction.action,
-      },
-      evidenceAssetIds: [],
-    });
+    const initialReportDraft = buildImprovementReportDraft(targetAction);
     const { migratedFromSchemaVersion: _droppedMigration, ...cleanReportDraft } = initialReportDraft;
 
     await tx.insert(contentBlocks).values({
@@ -716,7 +942,7 @@ export async function createReportFromImprovementActionForUser(
 
     const updatedActions = current.improvementActions.map((item, idx) =>
       idx === actionIndex
-        ? { ...item, linkedWorkItemId: reportWorkItemId, status: item.status === "planned" ? "in_progress" as const : item.status }
+        ? { ...item, linkedWorkItemId: reportWorkItemId }
         : item,
     );
 
@@ -756,9 +982,474 @@ export async function createReportFromImprovementActionForUser(
     });
 
     return {
+      id: targetAction.id,
+      workItemId: reportWorkItemId,
       reportWorkItemId,
+      status: targetAction.status,
       draft: nextDraft,
       summary: computeSelfEvaluationSummary(nextDraft),
+    };
+  });
+}
+
+function getAffectedRows(result: unknown): number {
+  const candidate = Array.isArray(result) ? result[0] : result;
+  if (candidate && typeof candidate === "object" && "affectedRows" in candidate) {
+    return Number((candidate as { affectedRows?: number }).affectedRows ?? 0);
+  }
+  return 0;
+}
+
+async function assertValidClosureEvidenceAsset(
+  tx: any,
+  cycleWork: { ownerType: string; ownerUserId: number | null; ownerOrganizationId: number | null },
+  assetId: number | null | undefined,
+  label: string,
+) {
+  if (!assetId) {
+    throw new SelfEvaluationValidationError(`يلزم إرفاق ${label} قبل اعتماد إغلاق الإجراء`);
+  }
+  const [asset] = await tx
+    .select()
+    .from(assets)
+    .where(and(eq(assets.id, assetId), isNull(assets.deletedAt)))
+    .limit(1)
+    .for("update");
+  if (!asset || !sameScope(cycleWork, asset)) {
+    throw new SelfEvaluationValidationError(`${label} غير موجود أو لا يتبع نفس المدرسة`);
+  }
+  if (asset.kind === "file") {
+    const [intent] = await tx
+      .select({ state: uploadIntents.state, tombstonedAt: uploadIntents.tombstonedAt })
+      .from(uploadIntents)
+      .where(eq(uploadIntents.assetId, asset.id))
+      .limit(1);
+    if (!intent || intent.state !== "ready" || intent.tombstonedAt) {
+      throw new SelfEvaluationValidationError(`${label} لم يجتز الفحص التقني أو غير جاهز`);
+    }
+  }
+  return asset;
+}
+
+function parseBaselineAndTargetFromGoal(goal: string): { baselinePercent: number; targetPercent: number } | null {
+  const matches = Array.from(goal.matchAll(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/g));
+  if (matches.length < 2) return null;
+  const bNum = Number(matches[0]![1]);
+  const bDen = Number(matches[0]![2]);
+  const tNum = Number(matches[1]![1]);
+  const tDen = Number(matches[1]![2]);
+  if (!Number.isFinite(bNum) || !Number.isFinite(bDen) || bDen <= 0 || !Number.isFinite(tNum) || !Number.isFinite(tDen) || tDen <= 0) {
+    return null;
+  }
+  return {
+    baselinePercent: (bNum / bDen) * 100,
+    targetPercent: (tNum / tDen) * 100,
+  };
+}
+
+export async function approveImprovementActionClosureForUser(
+  actorUserId: number,
+  input: {
+    workItemId: number;
+    expectedRevision?: number;
+    actionId: string;
+    note?: string;
+    postMeasurePassed?: number;
+    postMeasureTotal?: number;
+  },
+): Promise<{
+  status: "closed";
+  attainmentPercent: number;
+  draft: SelfEvaluationDraftData;
+  summary: SelfEvaluationSummary;
+}> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  return db.transaction(async tx => {
+    const [hint] = await tx
+      .select()
+      .from(workItems)
+      .where(and(eq(workItems.id, input.workItemId), isNull(workItems.deletedAt)))
+      .limit(1);
+    if (!hint || !isSelfEvaluationWork(hint)) {
+      throw new SelfEvaluationAccessError("دورة التقويم الذاتي غير موجودة");
+    }
+    if (hint.ownerType !== "organization" || !hint.ownerOrganizationId) {
+      throw new SelfEvaluationAccessError(
+        "اعتماد إغلاق إجراءات التحسين من المراجع متاح لدورات المدرسة فقط؛ في المساحة الشخصية يبقى الإجراء عند حالة منجز بانتظار القياس",
+      );
+    }
+
+    const [org] = await tx
+      .select()
+      .from(organizations)
+      .where(eq(organizations.id, hint.ownerOrganizationId))
+      .limit(1)
+      .for("update");
+    if (!org || org.status !== "active") {
+      throw new SelfEvaluationAccessError("المدرسة غير نشطة");
+    }
+
+    const [actorMember] = await tx
+      .select()
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.organizationId, hint.ownerOrganizationId),
+          eq(memberships.userId, actorUserId),
+          eq(memberships.status, "active"),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (!actorMember || !["owner", "admin", "reviewer"].includes(actorMember.role)) {
+      throw new SelfEvaluationAccessError(
+        "اعتماد إغلاق إجراءات التحسين متاح للمراجع أو مدير المدرسة أو مالكها فقط",
+      );
+    }
+
+    const [work] = await tx
+      .select()
+      .from(workItems)
+      .where(and(eq(workItems.id, input.workItemId), isNull(workItems.deletedAt)))
+      .limit(1)
+      .for("update");
+    if (!work || work.status === "archived") {
+      throw new SelfEvaluationConflictError("لا يمكن تعديل دورة تقويم مؤرشفة");
+    }
+
+    const [block] = await tx
+      .select()
+      .from(contentBlocks)
+      .where(and(eq(contentBlocks.workItemId, input.workItemId), eq(contentBlocks.blockType, SELF_EVALUATION_CYCLE_BLOCK)))
+      .orderBy(asc(contentBlocks.id))
+      .limit(1)
+      .for("update");
+
+    const current = normalizeSelfEvaluationDraft(block?.data);
+    if (input.expectedRevision !== undefined && current.revision !== input.expectedRevision) {
+      throw new SelfEvaluationConflictError();
+    }
+
+    const idx = current.improvementActions.findIndex(a => a.id === input.actionId);
+    if (idx === -1) {
+      throw new SelfEvaluationValidationError("إجراء التحسين المطلوب غير موجود");
+    }
+    const targetAction = current.improvementActions[idx]!;
+    if (targetAction.status === "closed") {
+      throw new SelfEvaluationConflictError(
+        "تم اعتماد إغلاق إجراء التحسين مسبقًا ولا يمكن إعادة اعتماده",
+      );
+    }
+
+    // BR01: executor cannot approve closure of their own improvement action.
+    if (targetAction.ownerUserId != null && targetAction.ownerUserId === actorUserId) {
+      throw new SelfEvaluationAccessError("لا يجوز لمنفذ إجراء التحسين اعتماد إغلاقه لنفسه (BR01)");
+    }
+    if (targetAction.ownerUserId == null && targetAction.linkedWorkItemId) {
+      const [linkedReport] = await tx
+        .select({ creatorUserId: workItems.creatorUserId })
+        .from(workItems)
+        .where(and(eq(workItems.id, targetAction.linkedWorkItemId), isNull(workItems.deletedAt)))
+        .limit(1);
+      if (linkedReport && linkedReport.creatorUserId === actorUserId) {
+        throw new SelfEvaluationAccessError("لا يجوز لمعدّ تقرير التنفيذ اعتماد إغلاق الإجراء لنفسه (BR01)");
+      }
+    }
+
+    const isMeasureOnlyMode =
+      input.postMeasurePassed !== undefined && input.postMeasureTotal !== undefined;
+
+    let effectivePostMeasure: number;
+    let attainmentPercent: number;
+    let resolvedBaseline = targetAction.baseline ?? null;
+    let resolvedTarget = targetAction.target ?? null;
+
+    if (isMeasureOnlyMode) {
+      if (input.postMeasurePassed! > input.postMeasureTotal!) {
+        throw new SelfEvaluationValidationError("عدد المجتازين في القياس البعدي لا يمكن أن يتجاوز الإجمالي");
+      }
+      const postPercent = (input.postMeasurePassed! / input.postMeasureTotal!) * 100;
+      effectivePostMeasure = Math.round(postPercent * 10) / 10;
+
+      let baselinePercent: number | null = resolvedBaseline;
+      let targetPercent: number | null = resolvedTarget;
+
+      if (baselinePercent === null || targetPercent === null) {
+        const parsedGoal = parseBaselineAndTargetFromGoal(targetAction.goal);
+        if (parsedGoal) {
+          baselinePercent = Math.round(parsedGoal.baselinePercent * 10) / 10;
+          targetPercent = Math.round(parsedGoal.targetPercent * 10) / 10;
+        }
+      }
+
+      if (baselinePercent === null || targetPercent === null) {
+        const diagRecords = await tx
+          .select()
+          .from(schoolModuleRecords)
+          .where(
+            and(
+              eq(schoolModuleRecords.organizationId, hint.ownerOrganizationId),
+              eq(schoolModuleRecords.moduleCode, "DIAG-PAIR"),
+              isNull(schoolModuleRecords.deletedAt),
+            ),
+          )
+          .orderBy(desc(schoolModuleRecords.id))
+          .limit(10);
+        const matchingDiag = diagRecords.find(r => {
+          const p = (r.payloadJson ?? {}) as { indicatorKey?: string };
+          return p.indicatorKey === targetAction.indicatorKey;
+        });
+        if (matchingDiag) {
+          const p = matchingDiag.payloadJson as {
+            baseline?: { passed: number; total: number };
+            target?: { passed: number; total: number };
+          };
+          if (p.baseline?.total && p.target?.total) {
+            baselinePercent = Math.round((p.baseline.passed / p.baseline.total) * 1000) / 10;
+            targetPercent = Math.round((p.target.passed / p.target.total) * 1000) / 10;
+          }
+        }
+      }
+
+      if (baselinePercent !== null) resolvedBaseline = baselinePercent;
+      if (targetPercent !== null) resolvedTarget = targetPercent;
+
+      attainmentPercent =
+        baselinePercent !== null &&
+        targetPercent !== null &&
+        targetPercent !== baselinePercent
+          ? Math.round(((postPercent - baselinePercent) / (targetPercent - baselinePercent)) * 1000) / 10
+          : Math.round(postPercent * 10) / 10;
+    } else {
+      if (targetAction.postMeasure === null || targetAction.postMeasure === undefined || !Number.isFinite(targetAction.postMeasure)) {
+        throw new SelfEvaluationValidationError("يلزم إدخال نتيجة القياس البعدي قبل اعتماد إغلاق الإجراء");
+      }
+      await assertValidClosureEvidenceAsset(tx, work, targetAction.executionProofAssetId, "دليل التنفيذ");
+      await assertValidClosureEvidenceAsset(tx, work, targetAction.postMeasureEvidenceAssetId, "دليل القياس البعدي");
+      effectivePostMeasure = targetAction.postMeasure;
+      attainmentPercent =
+        resolvedBaseline !== null &&
+        resolvedTarget !== null &&
+        resolvedTarget !== resolvedBaseline
+          ? Math.round(((effectivePostMeasure - resolvedBaseline) / (resolvedTarget - resolvedBaseline)) * 1000) / 10
+          : 100;
+    }
+
+    const [actorUser] = await tx
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, actorUserId))
+      .limit(1);
+
+    const nowIso = new Date().toISOString();
+    const updatedActions = current.improvementActions.map((item, i) =>
+      i === idx
+        ? {
+            ...item,
+            baseline: resolvedBaseline,
+            target: resolvedTarget,
+            postMeasure: effectivePostMeasure,
+            status: "closed" as const,
+            closureApproval: {
+              approvedByUserId: actorUserId,
+              approvedByName: actorUser?.name || `مستخدم #${actorUserId}`,
+              approvedAt: nowIso,
+              note: input.note?.trim() || null,
+            },
+          }
+        : item,
+    );
+
+    const nextDraft = normalizeSelfEvaluationDraft(
+      {
+        ...current,
+        revision: current.revision + 1,
+        improvementActions: updatedActions,
+        updatedAt: nowIso,
+      },
+      { strictValidation: true, allowMeasureOnlyClosure: isMeasureOnlyMode },
+    );
+
+    if (block) {
+      await tx
+        .update(contentBlocks)
+        .set({ data: nextDraft, updatedAt: new Date() })
+        .where(and(eq(contentBlocks.id, block.id), eq(contentBlocks.workItemId, input.workItemId)));
+    } else {
+      await tx.insert(contentBlocks).values({
+        workItemId: input.workItemId,
+        blockType: SELF_EVALUATION_CYCLE_BLOCK,
+        sortOrder: 0,
+        data: nextDraft,
+      });
+    }
+    await tx.update(workItems).set({ updatedAt: new Date() }).where(eq(workItems.id, input.workItemId));
+    await tx.insert(auditLogs).values({
+      actorUserId,
+      action: "self_evaluation.action_closed",
+      resourceType: "work_item",
+      resourceId: String(input.workItemId),
+      metadata: {
+        actionId: targetAction.id,
+        postMeasure: effectivePostMeasure,
+        attainmentPercent,
+        executionProofAssetId: targetAction.executionProofAssetId ?? null,
+        postMeasureEvidenceAssetId: targetAction.postMeasureEvidenceAssetId ?? null,
+      },
+    });
+
+    return {
+      status: "closed" as const,
+      attainmentPercent,
+      draft: nextDraft,
+      summary: computeSelfEvaluationSummary(nextDraft),
+    };
+  });
+}
+
+export async function freezeSelfEvaluationVersionForUser(
+  userId: number,
+  input: { workItemId: number; expectedRevision?: number; reason?: string },
+): Promise<{
+  id: number;
+  workVersionId: number;
+  versionNumber: number;
+  version: number;
+  cycleRevision: number;
+  status: "frozen";
+  referenceStatus: typeof SELF_EVALUATION_FRAMEWORK_META.status;
+}> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  return db.transaction(async tx => {
+    const access = await assertCycleWriteInTransaction(tx, userId, input.workItemId);
+    if (!access) throw new SelfEvaluationAccessError();
+    const { work, canManageCommittee } = access;
+    if (!canManageCommittee) {
+      throw new SelfEvaluationAccessError("تجميد نسخة رسمية من دورة التقويم الذاتي متاح لمدير المدرسة أو مالكها فقط");
+    }
+    if (work.status === "archived") {
+      throw new SelfEvaluationConflictError("لا يمكن تجميد نسخة لدورة تقويم مؤرشفة");
+    }
+
+    const [block] = await tx
+      .select()
+      .from(contentBlocks)
+      .where(and(eq(contentBlocks.workItemId, input.workItemId), eq(contentBlocks.blockType, SELF_EVALUATION_CYCLE_BLOCK)))
+      .orderBy(asc(contentBlocks.id))
+      .limit(1)
+      .for("update");
+
+    const current = normalizeSelfEvaluationDraft(block?.data);
+    if (input.expectedRevision !== undefined && current.revision !== input.expectedRevision) {
+      throw new SelfEvaluationConflictError();
+    }
+    const sanitized = await sanitizeAndAssertReferencesSameScope(tx, work, current);
+    const summary = computeSelfEvaluationSummary(sanitized);
+
+    const allAssetIds = Array.from(
+      new Set([
+        ...Object.values(sanitized.assessments).flatMap(a => a.evidenceAssetIds),
+        ...sanitized.improvementActions
+          .flatMap(a => [a.executionProofAssetId, a.postMeasureEvidenceAssetId])
+          .filter((id): id is number => typeof id === "number" && id > 0),
+      ]),
+    );
+    const assetRows = allAssetIds.length > 0
+      ? await tx
+          .select({ id: assets.id, title: assets.title, kind: assets.kind })
+          .from(assets)
+          .where(and(inArray(assets.id, allAssetIds), isNull(assets.deletedAt)))
+      : [];
+
+    const expectedVersion = work.currentVersionNumber;
+    const nextVersion = expectedVersion + 1;
+    const updated = await tx
+      .update(workItems)
+      .set({ currentVersionNumber: nextVersion })
+      .where(and(eq(workItems.id, work.id), eq(workItems.currentVersionNumber, expectedVersion)));
+    if (getAffectedRows(updated) !== 1) {
+      throw new SelfEvaluationConflictError();
+    }
+
+    const nextCycleRevision = sanitized.revision + 1;
+    const bumpedDraft = normalizeSelfEvaluationDraft({
+      ...sanitized,
+      revision: nextCycleRevision,
+      updatedAt: new Date().toISOString(),
+    });
+    if (block) {
+      await tx
+        .update(contentBlocks)
+        .set({ data: bumpedDraft, updatedAt: new Date() })
+        .where(and(eq(contentBlocks.id, block.id), eq(contentBlocks.workItemId, input.workItemId)));
+    } else {
+      await tx.insert(contentBlocks).values({
+        workItemId: input.workItemId,
+        blockType: SELF_EVALUATION_CYCLE_BLOCK,
+        sortOrder: 0,
+        data: bumpedDraft,
+      });
+    }
+
+    const snapshot: SelfEvaluationFrozenSnapshot = {
+      schemaVersion: 2,
+      kind: "self_evaluation",
+      frameworkMeta: SELF_EVALUATION_FRAMEWORK_META,
+      work: {
+        id: work.id,
+        title: work.title,
+        ownerType: work.ownerType,
+        ownerUserId: work.ownerUserId,
+        ownerOrganizationId: work.ownerOrganizationId,
+      },
+      academicContext: work.academicContext ?? null,
+      cycle: {
+        schoolCategory: sanitized.schoolCategory,
+        executiveSummary: sanitized.executiveSummary,
+        committeeMembers: sanitized.committeeMembers,
+        assessments: sanitized.assessments,
+        improvementActions: sanitized.improvementActions,
+        summary,
+      },
+      evidenceAssets: assetRows,
+      capturedAt: new Date().toISOString(),
+    };
+
+    const [inserted] = await tx.insert(workVersions).values({
+      workItemId: work.id,
+      versionNumber: nextVersion,
+      createdByUserId: userId,
+      reason: input.reason?.trim() || null,
+      snapshot: snapshot as unknown as Record<string, unknown>,
+    });
+
+    await tx.insert(auditLogs).values({
+      actorUserId: userId,
+      action: "self_evaluation.version_frozen",
+      resourceType: "work_version",
+      resourceId: String(inserted.insertId),
+      metadata: {
+        workItemId: work.id,
+        versionNumber: nextVersion,
+        ratedIndicators: summary.ratedIndicators,
+        totalIndicators: summary.totalIndicators,
+        frameworkStatus: SELF_EVALUATION_FRAMEWORK_META.status,
+      },
+    });
+
+    const versionId = Number(inserted.insertId);
+    return {
+      id: versionId,
+      workVersionId: versionId,
+      versionNumber: nextVersion,
+      version: nextVersion,
+      cycleRevision: nextCycleRevision,
+      status: "frozen",
+      referenceStatus: SELF_EVALUATION_FRAMEWORK_META.status,
     };
   });
 }

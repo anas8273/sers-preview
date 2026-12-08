@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, int, json, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { boolean, check, index, int, json, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 import { pdfTemplates, users } from "./schema";
 
 export const organizations = mysqlTable("organizations", {
@@ -67,12 +67,14 @@ export const workItems = mysqlTable("work_items", {
   currentVersionNumber: int("currentVersionNumber").default(0).notNull(),
   academicYearId: int("academicYearId").references(() => academicYears.id, { onDelete: "restrict" }),
   academicTermId: int("academicTermId").references(() => academicTerms.id, { onDelete: "restrict" }),
+  assignmentId: int("assignmentId"),
   academicContext: json("academicContext").$type<AcademicContext>(),
   metadata: json("metadata").$type<Record<string, unknown>>(),
   deletedAt: timestamp("deletedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
+  assignmentIdx: index("work_items_assignment_idx").on(table.assignmentId),
   ownerCheck: check("work_items_owner_check", sql`(
     (${table.ownerType} = 'personal' AND ${table.ownerUserId} IS NOT NULL AND ${table.ownerOrganizationId} IS NULL)
     OR
@@ -118,8 +120,13 @@ export const workAssetLinks = mysqlTable("work_asset_links", {
   id: int("id").autoincrement().primaryKey(),
   workItemId: int("workItemId").notNull().references(() => workItems.id, { onDelete: "cascade" }),
   assetId: int("assetId").notNull().references(() => assets.id, { onDelete: "cascade" }),
-  role: varchar("role", { length: 64 }).default("evidence").notNull(),
+  role: varchar("role", { length: 64 }).default("supporting_material").notNull(),
   caption: text("caption"),
+  observedAt: timestamp("observedAt"),
+  verificationStatus: mysqlEnum("verificationStatus", ["pending_review", "verified", "rejected_relevance"]).default("pending_review").notNull(),
+  verifiedByUserId: int("verifiedByUserId").references(() => users.id, { onDelete: "set null" }),
+  verifiedAt: timestamp("verifiedAt"),
+  verificationNote: text("verificationNote"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => ({ workAssetUnique: uniqueIndex("work_asset_unique").on(table.workItemId, table.assetId, table.role) }));
 
@@ -140,6 +147,11 @@ export const assetStandardLinks = mysqlTable("asset_standard_links", {
   assetId: int("assetId").notNull().references(() => assets.id, { onDelete: "cascade" }),
   standardVersionId: int("standardVersionId").notNull().references(() => standardVersions.id, { onDelete: "restrict" }),
   note: text("note"),
+  observedAt: timestamp("observedAt"),
+  verificationStatus: mysqlEnum("verificationStatus", ["pending_review", "verified", "rejected_relevance"]).default("pending_review").notNull(),
+  verifiedByUserId: int("verifiedByUserId").references(() => users.id, { onDelete: "set null" }),
+  verifiedAt: timestamp("verifiedAt"),
+  verificationNote: text("verificationNote"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => ({ assetStandardUnique: uniqueIndex("asset_standard_unique").on(table.assetId, table.standardVersionId) }));
 
@@ -181,7 +193,7 @@ export const outputs = mysqlTable("outputs", {
   id: int("id").autoincrement().primaryKey(),
   workVersionId: int("workVersionId").notNull().references(() => workVersions.id, { onDelete: "restrict" }),
   createdByUserId: int("createdByUserId").notNull().references(() => users.id, { onDelete: "restrict" }),
-  type: mysqlEnum("type", ["pdf", "link", "qr", "docx"]).notNull(),
+  type: mysqlEnum("type", ["pdf", "link", "qr", "docx", "xlsx", "pptx"]).notNull(),
   visibility: mysqlEnum("visibility", ["private", "protected", "public"]).default("private").notNull(),
   token: varchar("token", { length: 128 }).unique(),
   passwordHash: varchar("passwordHash", { length: 256 }),

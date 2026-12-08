@@ -32,14 +32,40 @@ function PublicOutputSession({ token }: { token: string }) {
   const [requiresPassword, setRequiresPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | undefined>();
   const [printCardOpen, setPrintCardOpen] = useState(false);
+  const [shareGrantMode, setShareGrantMode] = useState(false);
+
+  const shareGrantMutation = trpc.shareGrant.resolve.useMutation({
+    onSuccess: () => {
+      setPassword("");
+      setRequiresPassword(false);
+      setPasswordError(undefined);
+      setShareGrantMode(true);
+    },
+    onError: error => {
+      if (error.data?.code === "UNAUTHORIZED") {
+        setShareGrantMode(true);
+        setRequiresPassword(true);
+        setPasswordError(error.message.includes("غير صحيحة") ? error.message : undefined);
+      } else {
+        setRequiresPassword(false);
+        setPasswordError(undefined);
+        setPassword("");
+      }
+    },
+  });
 
   const resolveMutation = trpc.publicOutput.resolve.useMutation({
     onSuccess: () => {
       setPassword("");
       setRequiresPassword(false);
       setPasswordError(undefined);
+      setShareGrantMode(false);
     },
     onError: error => {
+      if (error.data?.code === "NOT_FOUND" && token.length >= 16) {
+        void shareGrantMutation.mutateAsync({ token, password: password || undefined }).catch(() => undefined);
+        return;
+      }
       if (error.data?.code === "UNAUTHORIZED") {
         setRequiresPassword(true);
         setPasswordError(error.message.includes("غير صحيحة") ? error.message : undefined);
@@ -60,21 +86,34 @@ function PublicOutputSession({ token }: { token: string }) {
   const submitPassword = async (event: FormEvent) => {
     event.preventDefault();
     setPasswordError(undefined);
-    await resolveMutation.mutateAsync({ token, password }).catch(() => undefined);
+    if (shareGrantMode) {
+      await shareGrantMutation.mutateAsync({ token, password }).catch(() => undefined);
+    } else {
+      await resolveMutation.mutateAsync({ token, password }).catch(() => undefined);
+    }
   };
 
   const retry = () => {
     setPassword("");
     setPasswordError(undefined);
     setRequiresPassword(false);
+    setShareGrantMode(false);
+    shareGrantMutation.reset();
     resolveMutation.reset();
     void resolveMutation.mutateAsync({ token }).catch(() => undefined);
   };
 
   const data = resolveMutation.data;
-  const unavailable = resolveMutation.error
-    && resolveMutation.error.data?.code !== "UNAUTHORIZED"
-    && !resolveMutation.isPending;
+  const grantData = shareGrantMutation.data;
+  const resolvingAny = resolveMutation.isPending || shareGrantMutation.isPending;
+  const unavailable =
+    !data &&
+    !grantData &&
+    !resolvingAny &&
+    !requiresPassword &&
+    (Boolean(shareGrantMutation.error && shareGrantMutation.error.data?.code !== "UNAUTHORIZED") ||
+      Boolean(resolveMutation.error && resolveMutation.error.data?.code !== "UNAUTHORIZED" && resolveMutation.error.data?.code !== "NOT_FOUND") ||
+      Boolean(resolveMutation.error?.data?.code === "NOT_FOUND" && token.length < 16));
   const institution = data?.report.institution;
   const schoolLogoSrc = institution?.visible && institution.schoolLogo
     ? safeImageSrc(`data:image/png;base64,${institution.schoolLogo}`)
@@ -101,14 +140,38 @@ function PublicOutputSession({ token }: { token: string }) {
           </span>
         </header>
 
-        {(resolveMutation.isPending || (!data && !resolveMutation.error)) && (
+        {(resolvingAny || (!data && !grantData && !unavailable && !requiresPassword)) && (
           <section className="rounded-3xl border border-slate-200 bg-white px-6 py-20 text-center shadow-sm">
             <Loader2 className="mx-auto h-8 w-8 animate-spin text-teal-600" />
             <p className="mt-4 text-sm font-bold text-slate-700">جاري التحقق من صلاحية المخرج...</p>
           </section>
         )}
 
-        {requiresPassword && !data && (
+        {grantData && (
+          <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+              <div>
+                <p className="text-xs font-bold text-teal-700">مشاركة مقيدة لبنود منتقاة فقط (ShareGrant)</p>
+                <h2 className="mt-1 text-xl font-black text-slate-950">{grantData.portfolio.title}</h2>
+              </div>
+              <span className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-900">
+                نسخة {grantData.versionNumber} · {grantData.portfolio.items.length} بند مصرح بعرضه
+              </span>
+            </div>
+            <ul className="space-y-3">
+              {grantData.portfolio.items.map(item => (
+                <li key={item.id} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                  <p className="text-sm font-bold text-slate-900">{item.title}</p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    {item.sectionTitle} · {item.kind === "work" ? "تقرير مرجعي" : "شاهد مرجعي"}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </article>
+        )}
+
+        {requiresPassword && !data && !grantData && (
           <section className="mx-auto max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-xl sm:p-8">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
               <LockKeyhole className="h-6 w-6" />
@@ -135,10 +198,10 @@ function PublicOutputSession({ token }: { token: string }) {
               {passwordError && <p className="mt-2 text-xs font-bold text-red-600">{passwordError}</p>}
               <button
                 type="submit"
-                disabled={!password || resolveMutation.isPending}
+                disabled={!password || resolvingAny}
                 className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {resolveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
+                {resolvingAny ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
                 عرض المخرج
               </button>
             </form>
@@ -221,7 +284,22 @@ function PublicOutputSession({ token }: { token: string }) {
                       {data.report.evidence.map((evidence, index) => (
                         <div key={`${evidence.title}-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                           <p className="text-sm font-black text-slate-900">{evidence.title}</p>
-                          <p className="mt-1 text-[11px] text-slate-500">{evidence.kind} · {evidence.role}</p>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            {evidence.kind} · {evidence.roleLabel || evidence.role}
+                            {evidence.observedAt ? ` · تاريخ التنفيذ: ${new Date(evidence.observedAt).toLocaleDateString("ar-SA")}` : ""}
+                          </p>
+                          <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                            {evidence.scanStatusLabel && (
+                              <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-cyan-800">{evidence.scanStatusLabel}</span>
+                            )}
+                            {evidence.verificationStatusLabel && (
+                              <span className={`rounded-full px-2 py-0.5 ${evidence.verificationStatus === "verified" ? "bg-emerald-50 text-emerald-800" : evidence.verificationStatus === "rejected_relevance" ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>
+                                {evidence.verificationStatusLabel}
+                                {evidence.verifiedAt ? ` (${new Date(evidence.verifiedAt).toLocaleDateString("ar-SA")})` : ""}
+                              </span>
+                            )}
+                          </div>
+                          {evidence.verificationNote && <p className="mt-2 text-[11px] text-slate-600">ملاحظة التحقق: {evidence.verificationNote}</p>}
                           {evidence.caption && <p className="mt-3 text-xs leading-6 text-slate-600">{evidence.caption}</p>}
                         </div>
                       ))}

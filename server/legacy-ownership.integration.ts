@@ -7,9 +7,13 @@ import mysql, { type Connection, type RowDataPacket } from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
 import { migrate } from "drizzle-orm/mysql2/migrator";
 import { createPortfolio, createUploadedFile, createShareLink, createEvidenceComment, deletePortfolio, getDb } from "./db";
+import { resolveDisposableMySQLPort } from "../tests/fixtures/assert-disposable-mysql";
 
 // This suite never accepts a staging/production URL, even when explicitly enabled.
-const syntheticUrl = "mysql://root:sers-ci-only@127.0.0.1:3307/sers_legacy_integration";
+const mysqlPort = resolveDisposableMySQLPort(process.env);
+const syntheticUrlObj = new URL("mysql://root:sers-ci-only@127.0.0.1/sers_legacy_integration");
+syntheticUrlObj.port = String(mysqlPort);
+const syntheticUrl = syntheticUrlObj.toString();
 if (process.env.INTEGRATION_TESTS !== "1" || process.env.DATABASE_URL !== syntheticUrl) {
   throw new Error("Requires INTEGRATION_TESTS=1 and the exact isolated MySQL CI URL");
 }

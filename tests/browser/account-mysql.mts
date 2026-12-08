@@ -1,4 +1,5 @@
 import { assertDisposableMySQL } from "../fixtures/assert-disposable-mysql";
+import { launchLoopbackBrowser } from "./loopback-browser.mts";
 /** Synthetic identities exist only in this loopback test, never application auth. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -57,7 +58,7 @@ test("browser manages a school invitation, academic year and work using real MyS
     app.use(express.static(resolve("dist/public"))); app.get("*", (_req, res) => res.sendFile(resolve("dist/public/index.html")));
     server = app.listen(0, "127.0.0.1"); await new Promise<void>(resolve => server!.once("listening", resolve));
     const address = server.address(); assert(address && typeof address !== "string"); const base = `http://127.0.0.1:${address.port}`;
-    browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+    browser = await launchLoopbackBrowser();
     const ownerContext = await browser.createBrowserContext(), memberContext = await browser.createBrowserContext();
     await ownerContext.setCookie({ name: "account_test_session", value: ownerSession, url: base, httpOnly: true });
     await memberContext.setCookie({ name: "account_test_session", value: memberSession, url: base, httpOnly: true });

@@ -39,6 +39,12 @@ const SharedOnlineExam = lazy(() => import("./pages/SharedOnlineExam"));
 const AuditLog = lazy(() => import("./pages/AuditLog"));
 const CatalogPage = lazy(() => import("./pages/CatalogPage"));
 const SelfEvaluationPage = lazy(() => import("./pages/SelfEvaluationPage"));
+const ReportAssistantPage = lazy(() => import("./pages/ReportAssistantPage"));
+const LeadershipOpsPage = lazy(() => import("./pages/Modules/LeadershipOpsPage"));
+const DiagnosticsModulesPage = lazy(() => import("./pages/Modules/DiagnosticsModulesPage"));
+const SpecialistModulesPage = lazy(() => import("./pages/Modules/SpecialistModulesPage"));
+const SupportModulesPage = lazy(() => import("./pages/Modules/SupportModulesPage"));
+const RoleDiscoveryHub = lazy(() => import("./pages/RoleDiscoveryHub"));
 
 function LoadingFallback() {
   return (
@@ -57,11 +63,18 @@ function Router() {
       <Switch>
         <Route path={"/output/:token"} component={PublicOutput} />
         <Route path={"/"} component={Home} />
+        <Route path={"/discovery"} component={RoleDiscoveryHub} />
         <Route path={"/work/:id/report"} component={WorkReportEditor} />
         <Route path={"/work/:id"} component={WorkDetail} />
         <Route path={"/work"}><WorkHub /></Route>
+        <Route path={"/assistant"} component={ReportAssistantPage} />
+        <Route path={"/reports/assistant"} component={ReportAssistantPage} />
         <Route path={"/evidence"} component={EvidenceLibrary} />
         <Route path={"/self-evaluation"} component={SelfEvaluationPage} />
+        <Route path={"/modules/leadership"} component={LeadershipOpsPage} />
+        <Route path={"/modules/diagnostics"} component={DiagnosticsModulesPage} />
+        <Route path={"/modules/specialist"} component={SpecialistModulesPage} />
+        <Route path={"/modules/support"} component={SupportModulesPage} />
         <Route path={"/reviews"} component={ReviewsHub} />
         <Route path={"/notifications"} component={NotificationsHub} />
         <Route path={"/account"} component={AccountHub} />

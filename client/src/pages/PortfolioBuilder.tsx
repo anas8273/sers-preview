@@ -7,14 +7,16 @@ import { privateLocalStorage as localStorage } from "@/lib/private-browser-stora
  * - تصدير PDF
  * - 6 ثيمات/قوالب مختلفة
  */
-import { useState, useCallback, useMemo } from "react";
-import { useLocation } from "wouter";
+import { useState, useCallback, useMemo, useEffect } from "react";
+import { Link, useLocation } from "wouter";
 import {
   ArrowLeft, User, GraduationCap, Award, Briefcase,
   Target, Plus, Trash2, Save, Eye,
   Sparkles, FolderOpen, ChevronLeft, Loader2,
-  FileDown, Printer, Maximize2, Minimize2, Building2, Star, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert, Link2, FileText
+  FileDown, Printer, Maximize2, Minimize2, Building2, Star, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert, Link2, FileText, Cloud, HardDrive, ExternalLink, UploadCloud
 } from "lucide-react";
+import PortfolioReferencePanel from "@/components/PortfolioReferencePanel";
+import type { PortfolioEntry } from "@shared/portfolio-projection";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -75,7 +77,7 @@ export interface PortfolioReadinessCheck {
   weight: number;
 }
 
-type TabId = "personal" | "certificates" | "achievements" | "activities" | "evidences" | "goals" | "preview";
+type TabId = "personal" | "certificates" | "achievements" | "activities" | "evidences" | "goals" | "cloud" | "preview";
 
 export function calculatePortfolioReadiness(data: PortfolioData) {
   const personalFilled = Object.values(data.personalInfo).filter((value) => value.trim()).length;
@@ -98,6 +100,7 @@ const TABS: { id: TabId; label: string; icon: React.ComponentType<any> }[] = [
   { id: "activities", label: "الأنشطة والمبادرات", icon: Target },
   { id: "evidences", label: "الشواهد والمرفقات", icon: FolderOpen },
   { id: "goals", label: "الأهداف المهنية", icon: Sparkles },
+  { id: "cloud", label: "المزامنة والنسخ السحابي", icon: Cloud },
   { id: "preview", label: "المعاينة والتصدير", icon: Eye },
 ];
 
@@ -123,15 +126,86 @@ const ACTIVITY_TYPES = [
 
 function genId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 const STORAGE_KEY = "sers-portfolio-data";
+const LINKED_WORK_STORAGE_KEY = "sers-portfolio-linked-work-id";
+const SYNCED_EVIDENCE_STORAGE_KEY = "sers-portfolio-synced-assets";
+
+type SyncedEvidenceRecord = { assetId: number; url: string };
+
+function loadSyncedEvidenceAssets(): Record<string, SyncedEvidenceRecord> {
+  try {
+    if (!localStorage.activeScope) return {};
+    const raw = localStorage.getItem(SYNCED_EVIDENCE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const cleaned: Record<string, SyncedEvidenceRecord> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof (value as SyncedEvidenceRecord).assetId === "number" &&
+        typeof (value as SyncedEvidenceRecord).url === "string"
+      ) {
+        cleaned[key] = {
+          assetId: (value as SyncedEvidenceRecord).assetId,
+          url: (value as SyncedEvidenceRecord).url,
+        };
+      }
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+function saveSyncedEvidenceAssets(records: Record<string, SyncedEvidenceRecord>) {
+  try {
+    if (!localStorage.activeScope) return;
+    localStorage.setItem(SYNCED_EVIDENCE_STORAGE_KEY, JSON.stringify(records));
+  } catch {}
+}
 
 function loadPortfolio(): PortfolioData {
-  try { const s = localStorage.getItem(STORAGE_KEY); if (s) { const parsed = JSON.parse(s); return { ...parsed, evidences: parsed.evidences ?? [] }; } } catch {}
+  try {
+    if (!localStorage.activeScope) throw new Error("locked");
+    const s = localStorage.getItem(STORAGE_KEY);
+    if (s) {
+      const parsed = JSON.parse(s);
+      return { ...parsed, evidences: parsed.evidences ?? [] };
+    }
+  } catch {}
   return {
     personalInfo: { fullName: "", jobTitle: "", school: "", department: "", qualification: "", experience: "", email: "", phone: "" },
     certificates: [], achievements: [], activities: [], evidences: [], goals: [""], notes: "",
   };
 }
-function savePortfolioToStorage(data: PortfolioData) { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+function savePortfolioToStorage(data: PortfolioData) {
+  try {
+    if (!localStorage.activeScope) return;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {}
+}
+
+function loadLinkedWorkId(): number | null {
+  try {
+    if (typeof window !== "undefined") {
+      const param = new URLSearchParams(window.location.search).get("workId");
+      if (param && /^\d+$/.test(param)) return Number(param);
+    }
+    if (!localStorage.activeScope) return null;
+    const raw = localStorage.getItem(LINKED_WORK_STORAGE_KEY);
+    if (raw && /^\d+$/.test(raw)) return Number(raw);
+  } catch {}
+  return null;
+}
+
+function saveLinkedWorkId(workId: number | null) {
+  try {
+    if (!localStorage.activeScope) return;
+    if (workId) localStorage.setItem(LINKED_WORK_STORAGE_KEY, String(workId));
+    else localStorage.removeItem(LINKED_WORK_STORAGE_KEY);
+  } catch {}
+}
 
 // ═══════════════════════════════════════════════════════════════
 // Portfolio Preview Component
@@ -353,14 +427,45 @@ export default function PortfolioBuilder() {
   const [goalProposal, setGoalProposal] = useState("");
   const [exporting, setExporting] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [linkedWorkId, setLinkedWorkId] = useState<number | null>(loadLinkedWorkId);
+  const [syncedEvidenceAssetIds, setSyncedEvidenceAssetIds] = useState<Record<string, SyncedEvidenceRecord>>(loadSyncedEvidenceAssets);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [includeContactPii, setIncludeContactPii] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const readiness = useMemo(() => calculatePortfolioReadiness(data), [data]);
 
   const { containerRef: previewContainerRef, pageRef: previewPageRef, previewScale, wrapperWidth, wrapperHeight, zoomLevel, zoomIn, zoomOut, resetZoom } = usePreviewScale();
 
+  const utils = trpc.useUtils();
   const generatePortfolioMutation = trpc.genAI.generatePortfolioContent.useMutation();
+  const worksQuery = trpc.domain.work.list.useQuery(undefined, { retry: false });
+  const activeWorkDetailQuery = trpc.domain.work.get.useQuery(
+    { id: linkedWorkId ?? 0 },
+    { enabled: Boolean(linkedWorkId), retry: false },
+  );
+  const createPortfolioWorkMutation = trpc.domain.work.create.useMutation();
+  const createAssetRefMutation = trpc.domain.asset.createReference.useMutation();
+  const savePortfolioDraftMutation = trpc.domain.portfolioDraft.save.useMutation();
+
+  const portfolioWorks = useMemo(
+    () =>
+      (Array.isArray(worksQuery.data) ? worksQuery.data : []).filter(
+        work => work.type === "portfolio" && work.metadata?.module !== "self_evaluation",
+      ),
+    [worksQuery.data],
+  );
+  const activeCloudWork = useMemo(
+    () => portfolioWorks.find(work => work.id === linkedWorkId) ?? null,
+    [portfolioWorks, linkedWorkId],
+  );
+
+  useEffect(() => {
+    saveLinkedWorkId(linkedWorkId);
+  }, [linkedWorkId]);
 
   const updateData = useCallback((updater: (prev: PortfolioData) => PortfolioData) => {
     setData((prev) => { const next = updater(prev); savePortfolioToStorage(next); return next; });
+    setLastSavedAt(new Date().toISOString());
   }, []);
 
   const updatePersonal = useCallback((field: keyof PersonalInfo, value: string) => {
@@ -423,7 +528,225 @@ export default function PortfolioBuilder() {
   const updateGoal = useCallback((index: number, value: string) => { updateData((prev) => ({ ...prev, goals: prev.goals.map((g, i) => i === index ? value : g) })); }, [updateData]);
   const removeGoal = useCallback((index: number) => { updateData((prev) => ({ ...prev, goals: prev.goals.filter((_, i) => i !== index) })); }, [updateData]);
 
-  const handleSave = useCallback(async () => { try { savePortfolioToStorage(data); await localStorage.flush(); toast.success("تم حفظ ملف الإنجاز بنجاح"); } catch { toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة."); } }, [data]);
+  const handleSave = useCallback(async () => {
+    try {
+      savePortfolioToStorage(data);
+      await localStorage.flush();
+      setLastSavedAt(new Date().toISOString());
+      toast.success("تم حفظ ملف الإنجاز محليًا (مشفر) بنجاح");
+    } catch {
+      toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة.");
+    }
+  }, [data]);
+
+  const handleCreateCloudPortfolio = useCallback(async () => {
+    setIsSyncingCloud(true);
+    try {
+      const workTitle = data.personalInfo.fullName.trim()
+        ? `ملف إنجاز — ${data.personalInfo.fullName.trim()}`
+        : "ملف الإنجاز المهني";
+      const created = await createPortfolioWorkMutation.mutateAsync({
+        title: workTitle.slice(0, 255),
+        type: "portfolio",
+        ownerType: "personal",
+      });
+      if (!created?.id) {
+        toast.error("تعذر إنشاء ملف الإنجاز السحابي");
+        return null;
+      }
+      setLinkedWorkId(created.id);
+      await utils.domain.work.list.invalidate();
+      toast.success(`تم إنشاء ملف الإنجاز السحابي (#${created.id})`);
+      return created;
+    } catch {
+      toast.error("تعذر إنشاء ملف الإنجاز السحابي");
+      return null;
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  }, [createPortfolioWorkMutation, data.personalInfo.fullName, utils.domain.work.list]);
+
+  const handleImportToCloud = useCallback(async () => {
+    setIsSyncingCloud(true);
+    try {
+      let targetWorkId = activeCloudWork?.id ?? linkedWorkId;
+      let targetOwnerType: "personal" | "organization" =
+        activeCloudWork?.ownerType === "organization" ? "organization" : "personal";
+      let targetOrgId = activeCloudWork?.ownerOrganizationId ?? undefined;
+
+      if (!targetWorkId) {
+        const workTitle = data.personalInfo.fullName.trim()
+          ? `ملف إنجاز — ${data.personalInfo.fullName.trim()}`
+          : "ملف الإنجاز المهني";
+        const created = await createPortfolioWorkMutation.mutateAsync({
+          title: workTitle.slice(0, 255),
+          type: "portfolio",
+          ownerType: "personal",
+        });
+        if (!created?.id) {
+          toast.error("تعذر إنشاء ملف الإنجاز السحابي للمزامنة");
+          return;
+        }
+        targetWorkId = created.id;
+        targetOwnerType = "personal";
+        targetOrgId = undefined;
+        setLinkedWorkId(created.id);
+        await utils.domain.work.list.invalidate();
+      }
+
+      const p = data.personalInfo;
+      const introParts = [
+        p.fullName ? `الاسم: ${p.fullName}` : "",
+        p.jobTitle ? `المسمى الوظيفي: ${p.jobTitle}` : "",
+        p.school ? `المدرسة/الجهة: ${p.school}` : "",
+        p.department ? `التخصص: ${p.department}` : "",
+        p.qualification ? `المؤهل: ${p.qualification}` : "",
+        p.experience ? `سنوات الخبرة: ${p.experience}` : "",
+        includeContactPii && p.email ? `البريد: ${p.email}` : "",
+        includeContactPii && p.phone ? `الهاتف: ${p.phone}` : "",
+        data.certificates.length ? `الدورات والشهادات (${data.certificates.length}): ${data.certificates.map(c => c.title).filter(Boolean).join("، ")}` : "",
+        data.achievements.length ? `الإنجازات (${data.achievements.length}): ${data.achievements.map(a => a.title).filter(Boolean).join("، ")}` : "",
+        data.activities.length ? `الأنشطة والمبادرات (${data.activities.length}): ${data.activities.map(a => a.title).filter(Boolean).join("، ")}` : "",
+        data.goals.filter(g => g.trim()).length ? `الأهداف المهنية:\n- ${data.goals.filter(g => g.trim()).join("\n- ")}` : "",
+        data.notes.trim() ? `الانعكاس المهني:\n${data.notes.trim()}` : "",
+      ].filter(Boolean);
+      const introduction = introParts.join("\n").slice(0, 5000);
+
+      const existingDraft = await utils.domain.portfolioDraft.get
+        .fetch({ workItemId: targetWorkId })
+        .catch(() => null);
+      const existingAssets = await utils.domain.asset.list
+        .fetch()
+        .catch(() => []);
+      const assetById = new Map(existingAssets.map(asset => [asset.id, asset]));
+      const existingEntries: PortfolioEntry[] = existingDraft?.draft.entries ?? [];
+      const mergedEntries: PortfolioEntry[] = [...existingEntries];
+      const existingKeys = new Set(existingEntries.map(e => `${e.kind}:${e.refId}`));
+      const urlToAssetId = new Map<string, number>();
+      for (const entry of existingEntries) {
+        if (entry.kind !== "asset") continue;
+        const asset = assetById.get(entry.refId);
+        if (
+          asset &&
+          asset.kind === "link" &&
+          asset.externalUrl &&
+          asset.ownerType === targetOwnerType &&
+          (targetOwnerType !== "organization" || asset.ownerOrganizationId === targetOrgId) &&
+          !urlToAssetId.has(asset.externalUrl)
+        ) {
+          urlToAssetId.set(asset.externalUrl, asset.id);
+        }
+      }
+      const nextSyncedAssets: Record<string, SyncedEvidenceRecord> = {
+        ...syncedEvidenceAssetIds,
+      };
+
+      let importedAssetsCount = 0;
+      for (const ev of data.evidences) {
+        const validUrl = safeExternalHttpUrl(ev.url);
+        if (!validUrl) continue;
+        const syncKey = `${targetWorkId}:${ev.id}`;
+        const prevSynced = nextSyncedAssets[syncKey];
+        const prevAssetAlive =
+          prevSynced &&
+          prevSynced.url === validUrl &&
+          (existingKeys.has(`asset:${prevSynced.assetId}`) ||
+            assetById.has(prevSynced.assetId));
+
+        let resolvedAssetId: number | null = prevAssetAlive
+          ? prevSynced.assetId
+          : (urlToAssetId.get(validUrl) ?? null);
+
+        if (!resolvedAssetId) {
+          const assetTitle =
+            (ev.title || ev.fileName || "شاهد ملف إنجاز")
+              .trim()
+              .slice(0, 255) || "شاهد ملف إنجاز";
+          const createdAsset = await createAssetRefMutation.mutateAsync({
+            title: assetTitle.length >= 2 ? assetTitle : `${assetTitle} — شاهد`,
+            kind: "link",
+            externalUrl: validUrl,
+            ownerType: targetOwnerType,
+            organizationId:
+              targetOwnerType === "organization" ? targetOrgId : undefined,
+          });
+          if (createdAsset?.id) {
+            resolvedAssetId = createdAsset.id;
+          }
+        }
+
+        if (!resolvedAssetId) continue;
+        urlToAssetId.set(validUrl, resolvedAssetId);
+
+        if (prevSynced && prevSynced.assetId !== resolvedAssetId) {
+          const oldEntryIdx = mergedEntries.findIndex(
+            entry => entry.kind === "asset" && entry.refId === prevSynced.assetId,
+          );
+          if (oldEntryIdx >= 0) {
+            mergedEntries.splice(oldEntryIdx, 1);
+            existingKeys.delete(`asset:${prevSynced.assetId}`);
+          }
+        }
+
+        nextSyncedAssets[syncKey] = { assetId: resolvedAssetId, url: validUrl };
+        const trimmedNote = ev.description.trim().slice(0, 1000);
+        const existingIdx = mergedEntries.findIndex(
+          entry => entry.kind === "asset" && entry.refId === resolvedAssetId,
+        );
+        if (existingIdx >= 0) {
+          const currentEntry = mergedEntries[existingIdx]!;
+          if (trimmedNote) {
+            mergedEntries[existingIdx] = { ...currentEntry, note: trimmedNote };
+          } else {
+            const { note: _removedNote, ...withoutNote } = currentEntry;
+            mergedEntries[existingIdx] = withoutNote;
+          }
+        } else {
+          existingKeys.add(`asset:${resolvedAssetId}`);
+          mergedEntries.push({
+            id: `asset-${resolvedAssetId}`,
+            sectionTitle: "الشواهد والمرفقات",
+            kind: "asset",
+            refId: resolvedAssetId,
+            ...(trimmedNote ? { note: trimmedNote } : {}),
+          });
+          importedAssetsCount++;
+        }
+      }
+
+      setSyncedEvidenceAssetIds(nextSyncedAssets);
+      saveSyncedEvidenceAssets(nextSyncedAssets);
+
+      await savePortfolioDraftMutation.mutateAsync({
+        workItemId: targetWorkId,
+        expectedRevision: existingDraft?.draft.revision ?? 0,
+        introduction,
+        entries: mergedEntries.slice(0, 100),
+      });
+      await utils.domain.portfolioDraft.get.invalidate({ workItemId: targetWorkId });
+      toast.success(
+        importedAssetsCount > 0
+          ? `تمت مزامنة المسودة وربط ${importedAssetsCount} شاهد في الملف السحابي (#${targetWorkId})`
+          : `تمت مزامنة المقدمة والبيانات مع الملف السحابي (#${targetWorkId})`,
+      );
+    } catch {
+      toast.error("تعذر استيراد المسودة إلى الملف السحابي");
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  }, [
+    activeCloudWork,
+    createAssetRefMutation,
+    createPortfolioWorkMutation,
+    data,
+    includeContactPii,
+    linkedWorkId,
+    savePortfolioDraftMutation,
+    syncedEvidenceAssetIds,
+    utils.domain.asset.list,
+    utils.domain.portfolioDraft.get,
+    utils.domain.work.list,
+  ]);
 
   const handleAIGenerate = useCallback(async () => {
     if (!data.personalInfo.jobTitle) { toast.error("أدخل المسمى الوظيفي أولًا"); return; }
@@ -498,8 +821,38 @@ export default function PortfolioBuilder() {
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
         <LegacyUploadNotice />
+        <div
+          data-testid="portfolio-save-location-badge"
+          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs text-slate-800"
+        >
+          <div className="flex items-center gap-2 font-bold text-teal-900">
+            {activeCloudWork ? <Cloud className="h-4 w-4 text-teal-700" /> : <HardDrive className="h-4 w-4 text-teal-700" />}
+            <span>
+              {activeCloudWork
+                ? `حفظ محلي مشفر في المتصفح + مرتبط بملف الإنجاز السحابي (#${activeCloudWork.id}: ${activeCloudWork.title})`
+                : `حفظ محلي مشفر في المتصفح${lastSavedAt ? ` · ${new Date(lastSavedAt).toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}` : ""}`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab("cloud")}
+              className="rounded-lg border border-teal-300 bg-white px-2.5 py-1 text-[11px] font-bold text-teal-900 hover:bg-teal-100/70"
+            >
+              {activeCloudWork ? "إدارة المزامنة والنسخ السحابي" : "ربط بملف إنجاز سحابي"}
+            </button>
+            {activeCloudWork ? (
+              <Link
+                href={`/work/${activeCloudWork.id}`}
+                className="inline-flex items-center gap-1 font-bold text-teal-800 underline underline-offset-4"
+              >
+                فتح في أعمالي <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
+            ) : null}
+          </div>
+        </div>
         {/* Theme Selector */}
         <div className="mb-4">
           <TemplateSelector selectedTheme={selectedTheme} onThemeChange={setSelectedTheme} selectedFont={selectedFont} onFontChange={setSelectedFont} compact />
@@ -827,6 +1180,105 @@ export default function PortfolioBuilder() {
                 </div>
               )}
 
+              {/* Cloud Sync Tab */}
+              {activeTab === "cloud" && (
+                <div key="cloud" className="space-y-4">
+                  <div className="bg-white rounded-xl border border-teal-200 p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+                          <Cloud className="w-5 h-5 text-teal-600" /> المزامنة والربط مع ملف الإنجاز السحابي (النواة)
+                        </h2>
+                        <p className="mt-1 text-xs leading-6 text-slate-600">
+                          الاستيراد إلى مساحة العمل اختياري ومباشر: يحتفظ هذا المنشئ بنسختك المحلية المشفرة، ويمكنك ربطه بملف إنجاز سحابي لتثبيت النسخ الرسمية وربط الشواهد من المكتبة.
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isSyncingCloud}
+                        onClick={() => void handleCreateCloudPortfolio()}
+                        className="gap-1.5 bg-teal-700 hover:bg-teal-800 text-white"
+                      >
+                        {isSyncingCloud ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                        إنشاء ملف إنجاز سحابي جديد
+                      </Button>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+                      <label className="block text-xs font-bold text-slate-700">
+                        ملف الإنجاز السحابي المرتبط
+                        <select
+                          aria-label="اختر ملف إنجاز سحابي"
+                          value={linkedWorkId ?? ""}
+                          onChange={event => setLinkedWorkId(Number(event.target.value) || null)}
+                          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal"
+                        >
+                          <option value="">غير مرتبط (حفظ محلي فقط)</option>
+                          {portfolioWorks.map(work => (
+                            <option key={work.id} value={work.id}>
+                              #{work.id} — {work.title} ({work.ownerType === "personal" ? "شخصي" : "مدرسي"})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {activeCloudWork && (
+                        <Link
+                          href={`/work/${activeCloudWork.id}`}
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100"
+                        >
+                          فتح في أعمالي <ExternalLink className="h-3.5 w-3.5" />
+                        </Link>
+                      )}
+                    </div>
+
+                    {(data.personalInfo.email.trim() || data.personalInfo.phone.trim()) && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-950">
+                        <p className="font-bold">تنبيه خصوصية البيانات الشخصية (PII)</p>
+                        <p className="mt-1 leading-5">
+                          تحتوي مسودتك المحلية على بريد إلكتروني أو رقم هاتف. يتم استثناء بيانات الاتصال افتراضيًا عند الاستيراد إلى النواة السحابية ما لم توافق صراحةً أدناه.
+                        </p>
+                        <label className="mt-2 inline-flex cursor-pointer items-center gap-2 font-bold">
+                          <input
+                            type="checkbox"
+                            checked={includeContactPii}
+                            onChange={event => setIncludeContactPii(event.target.checked)}
+                            className="h-4 w-4 accent-teal-700"
+                          />
+                          تضمين البريد الإلكتروني ورقم الهاتف في المقدمة السحابية
+                        </label>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={isSyncingCloud}
+                        onClick={() => void handleImportToCloud()}
+                        className="gap-2 border-teal-300 text-teal-900 hover:bg-teal-50"
+                      >
+                        {isSyncingCloud ? <Loader2 className="w-4 h-4 animate-spin" /> : <UploadCloud className="w-4 h-4" />}
+                        استيراد المسودة المحلية إلى الملف السحابي
+                      </Button>
+                    </div>
+                  </div>
+
+                  {activeCloudWork ? (
+                    <PortfolioReferencePanel
+                      workId={activeCloudWork.id}
+                      ownerType={activeCloudWork.ownerType}
+                      ownerOrganizationId={activeCloudWork.ownerOrganizationId ?? null}
+                      canWrite={(activeWorkDetailQuery.data?.viewerCanWrite ?? activeCloudWork.ownerType === "personal") && activeCloudWork.status !== "archived"}
+                    />
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-white p-6 text-center text-xs text-slate-600">
+                      اختر ملف إنجاز سحابيًا أو أنشئ ملفًا جديدًا أعلاه لتفعيل <span className="font-bold">لوحة ملف الإنجاز المرجعي</span> وتثبيت النسخ الرسمية.
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Preview Tab */}
               {activeTab === "preview" && (
                 <div key="preview"
@@ -834,7 +1286,7 @@ export default function PortfolioBuilder() {
                   <div className={`bg-white border-b border-gray-200 ${fullscreen ? "sticky top-0 z-10 shadow-sm" : "rounded-t-xl border border-gray-200"}`}>
                     <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 gap-2">
                       <div className="flex items-center gap-2 sm:gap-3">
-                        {fullscreen && <button onClick={() => setFullscreen(false)} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>}
+                        {fullscreen && <button type="button" aria-label="الخروج من ملء الشاشة" onClick={() => setFullscreen(false)} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>}
                         <Eye className="w-4 h-4 text-teal-500 hidden sm:block" />
                         <span className="text-xs sm:text-sm font-semibold text-gray-800" style={{ fontFamily: "'Tajawal', sans-serif" }}>معاينة ملف الإنجاز</span>
                       </div>
@@ -844,7 +1296,7 @@ export default function PortfolioBuilder() {
                           <span className="hidden sm:inline">{exporting ? 'جاري التصدير...' : 'تصدير PDF'}</span>
                           <span className="sm:hidden">PDF</span>
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
+                        <Button variant="ghost" size="sm" aria-label="تبديل ملء الشاشة" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
                           {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                         </Button>
                       </div>
@@ -885,7 +1337,7 @@ export default function PortfolioBuilder() {
             </>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

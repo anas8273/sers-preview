@@ -1,19 +1,27 @@
-# WorkVersion PDF Word and QR acceptance
+# قبول PDF وWord وQR من نسخة عمل ثابتة
 
-Run the production renderers against synthetic frozen snapshots:
+يقرأ الفاحص لقطة اصطناعية من `tests/fixtures/work-version-golden.ts` ويكتب الملفات وبيان البصمات في مجلد تختاره. يشمل عينة تقرير القراءة وعينة الضغط من مصدر #50 وحدود 11 و12 و13 صفًا عاديًا. تطابق الشجرة وعينة المصدر موثق في [سجل المنشأ](../../docs/phase1/PROVENANCE.md). أتاحت GitHub بيانات أرشيف #50 وبصمته، وأعادت 401 عند طلب محتواه. العينات المرفقة توليد محلي جديد. [بيانات أثر #50](https://github.com/anas8273/sers-preview/actions/runs/45739547437/artifacts/15080840488)
+
+على Linux ثبّت Chrome الخاص بـPuppeteer وPoppler وخطًا عربيًا، ثم شغّل عقد العامل المعتاد في بيئة المشروع. يجب أن يحتوي المجلد النهائي على `acceptance.json` بحالة `passed`.
 
 ```sh
-sudo apt-get update
-sudo apt-get install -y poppler-utils fonts-noto-core
 node --import tsx scripts/verify-work-version-outputs.ts qa-artifacts/work-version-outputs
 ```
 
-Puppeteer's Chrome must already be installed. This command needs no database, service credentials or network source images. Publish the output directory as a CI artifact, including on failure. `acceptance.json` records pass/fail, source and artifact hashes, decoded QR payloads, PDF page/line/word counts and text retention checks.
+لإعادة الفحص المكتبي على Windows حدّد Chrome في `PUPPETEER_EXECUTABLE_PATH`، وأضف أدوات Poppler إلى `PATH` واستخدم الأمر التالي. يلتقط هذا المسار PDF من HTML النهائي وتغليف الطباعة نفسه، مع تعطيل JavaScript والشبكة داخل الصفحة. يحتفظ التشغيل الاعتيادي بعامل Linux وضوابطه.
 
-The golden snapshot is shared with the existing six-page Word fixture. The second fixture extends Arabic paragraphs and evidence captions across pages and inserts 37 independent end markers. The gate verifies all markers survive actual PDF rendering, extracts native Arabic text, checks every word box against A4 bounds, requires embedded evidence images, and decodes the actual rendered PDF QR with jsQR. Word checks read native OOXML, compare every field, check editable tables and deterministic bytes, and decode the embedded QR PNG rather than trusting its URL label.
+```powershell
+node --import tsx scripts/verify-work-version-outputs.ts qa-artifacts/review --desktop-print
+```
 
-PDF page PNGs are exported for visual inspection; bounding boxes and text checks alone do not prove perfect visual typography. A reviewer must inspect each final PNG before a release claims visual acceptance. PDF bytes can vary with Chromium/font versions and PDF creation timestamps; byte equality is required only for the existing deterministic Word renderer.
+| العينة | PDF من Chrome المكتبي | DOCX في Microsoft Word | نتيجة القبول |
+|---|---:|---:|---|
+| تقرير القراءة، صفوف وشاهدان مرئيان ومرجع مشاركة | 5 صفحات | 5 صفحات | نص عربي قابل للاستخراج وجدول Word قابل للتحرير وصورتان والرمز. |
+| فقرات طويلة وجدول ممتد | 10 صفحات | 9 صفحات | 37 من 37 علامة، عنوان جدول متكرر، ومرجع المشاركة في صفحة الشواهد الأخيرة. |
+| 11 / 12 / 13 صفًا في الجدول | 5 لكل ملف | 5 لكل ملف | بقيت جميع علامات الصفوف. ضمت صفحة الصور الرمز في الحالات الثلاث. عُدّ رأس الجدول خارج عدد صفوف الشواهد. |
+| تقرير معلم قصير، بطاقة معلمة فردية، تجميع مدرسة | صفحة لكل ملف | صفحة لكل ملف | جُمعت الترويسة والنص والجدول في الصفحة نفسها بعد أن شغلت كل عينة ثلاث صفحات. تحتوي كل وثيقة على شاهد واحد. سبعة حقول متاحة، مُلئ منها الملخص والنتيجة فقط. ظهرت علامة الحالة السرية في بطاقتها وحدها، وخلت العينات الثلاث من رابط مشاركة. |
+| نسخة من تقرير القراءة حُررت ثم حُفظت وأعيد فتحها في Word | طباعة Word، 5 صفحات | 5 صفحات | عُدّل حقلان وخلية جدول في النسخة المنفصلة، وظل الرمز قابلاً للفك بعد الحفظ. |
 
-No physical-camera test or Microsoft Word application test is claimed. Local Chromium may be blocked by sandbox socket restrictions; that failure is not a passed PDF gate. The previously recorded LibreOffice Word inspection remains in `work-version-docx-qa.md`.
+البيئة في 26 نوفمبر 2026 هي Chrome 158.0.8127.89، وPoppler 26.09، وMicrosoft Word 16.0.20430 على Windows. قرأ الفاحص نصوص DOCX وجداوله، وفحص بقاء حقول اللقطة والنص العربي وحدود كلمات PDF. فُحصت صور الصفحات وعينات انقسام الجدول بصريًا، وفُك QR من PNG المضمَّن ومن صفحات PDF الخمس ومن آخر صفحة في ست طبعات Word بما فيها النسخة المعدَّلة. يسجل `word-inspection.json` الرمز الاصطناعي بعد الطباعة. تستحق درجة وضوح المستند وتوقيع الجهة وحجم الطباعة النهائية مراجعة صاحب الدور على جهاز وطابعة فعليين.
 
-The report-specific PDF renderer uses normal print fragmentation instead of fixed-height clipped pages. PDF renderer revision 2 preserves reading of recognized revision-1 artifacts, while revocation remains effective across renderer revisions for the same immutable version and type.
+يترك إصدار PDF 7 وDOCX 5 المخرجات القديمة بسجلاتها وبصماتها وتظل قواعد الإبطال على النسخة والنوع. تسجل المراجعة الواردة من المستخدم سبع صفحات للعينة الأساسية واثنتي عشرة للطويلة في البيئة السابقة. اختلاف خطوط النظام ومحرك التقسيم يمنع نسبة كامل الفرق إلى تعديل واحد. أُعيد إظهار صفحة رمز منفصلة في تجربة 11 صفًا على Windows قبل آخر تصحيح، ثم ضُمّت إلى صفحة صور الشواهد في الاختبار نفسه. [سجل النسخة وحدود التحقق](../../docs/agent-work/RESUME.md)

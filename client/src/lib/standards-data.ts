@@ -1,3 +1,4 @@
+import { TEACHER_PERFORMANCE_MODEL } from "../../../shared/teacher-performance-model";
 /**
  * معايير الأداء الوظيفي - هيكل ثلاثي المستويات
  * معيار → بند → بند فرعي
@@ -65,7 +66,7 @@ export interface UserProfile {
 // ===== معايير المعلم/المعلمة (11 معيار) =====
 export const TEACHER_STANDARDS: Standard[] = [
   {
-    id: "std-1", number: 1, title: "أداء الواجبات الوظيفية", weight: 10, color: "#059669", icon: "📋",
+    id: "std-1", number: 1, title: TEACHER_PERFORMANCE_MODEL.criteria[0].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[0].weight, color: "#059669", icon: "📋",
     items: [
       {
         id: "std-1-item-1", text: "التقيد بالدوام الرسمي",
@@ -145,7 +146,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-2", number: 2, title: "التفاعل مع المجتمع المهني", weight: 10, color: "#7C3AED", icon: "🤝",
+    id: "std-2", number: 2, title: TEACHER_PERFORMANCE_MODEL.criteria[1].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[1].weight, color: "#7C3AED", icon: "🤝",
     items: [
       {
         id: "std-2-item-1", text: "المشاركة الفاعلة في مجتمعات التعلم المهنية",
@@ -203,7 +204,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-3", number: 3, title: "التفاعل مع أولياء الأمور", weight: 5, color: "#0284C7", icon: "👨‍👩‍👧",
+    id: "std-3", number: 3, title: TEACHER_PERFORMANCE_MODEL.criteria[2].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[2].weight, color: "#0284C7", icon: "👨‍👩‍👧",
     items: [
       {
         id: "std-3-item-1", text: "التواصل الفعال مع أولياء الأمور بالتنسيق مع الموجه الطلابي",
@@ -244,7 +245,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-4", number: 4, title: "التنويع في استراتيجيات التدريس", weight: 15, color: "#D97706", icon: "🎯",
+    id: "std-4", number: 4, title: TEACHER_PERFORMANCE_MODEL.criteria[3].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[3].weight, color: "#D97706", icon: "🎯",
     items: [
       {
         id: "std-4-item-1", text: "استخدام استراتيجيات متنوعة تناسب مستويات الطلبة",
@@ -281,7 +282,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-5", number: 5, title: "تحسين نتائج المتعلمين", weight: 10, color: "#DC2626", icon: "📈",
+    id: "std-5", number: 5, title: TEACHER_PERFORMANCE_MODEL.criteria[4].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[4].weight, color: "#DC2626", icon: "📈",
     items: [
       {
         id: "std-5-item-1", text: "معالجة الفاقد التعليمي لدى الطلاب",
@@ -316,7 +317,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-6", number: 6, title: "إعداد وتنفيذ خطة التعلم", weight: 10, color: "#0891B2", icon: "📝",
+    id: "std-6", number: 6, title: TEACHER_PERFORMANCE_MODEL.criteria[5].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[5].weight, color: "#0891B2", icon: "📝",
     items: [
       {
         id: "std-6-item-1", text: "توزيع المنهج وإعداد الخطة الفصلية",
@@ -351,7 +352,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-7", number: 7, title: "توظيف تقنيات ووسائل التعلم المناسبة", weight: 10, color: "#6D28D9", icon: "💻",
+    id: "std-7", number: 7, title: TEACHER_PERFORMANCE_MODEL.criteria[6].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[6].weight, color: "#6D28D9", icon: "💻",
     items: [
       {
         id: "std-7-item-1", text: "دمج التقنية في التعليم",
@@ -373,7 +374,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-8", number: 8, title: "تهيئة البيئة التعليمية", weight: 5, color: "#16A34A", icon: "🏫",
+    id: "std-8", number: 8, title: TEACHER_PERFORMANCE_MODEL.criteria[7].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[7].weight, color: "#16A34A", icon: "🏫",
     items: [
       {
         id: "std-8-item-1", text: "مراعاة حاجات الطلبة وأنماط تعلمهم",
@@ -400,7 +401,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-9", number: 9, title: "الإدارة الصفية", weight: 5, color: "#EA580C", icon: "📊",
+    id: "std-9", number: 9, title: TEACHER_PERFORMANCE_MODEL.criteria[8].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[8].weight, color: "#EA580C", icon: "📊",
     items: [
       {
         id: "std-9-item-1", text: "ضبط سلوك الطلبة وإدارة الصف",
@@ -434,7 +435,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-10", number: 10, title: "تحليل نتائج المتعلمين وتشخيص مستوياتهم", weight: 10, color: "#BE185D", icon: "📉",
+    id: "std-10", number: 10, title: TEACHER_PERFORMANCE_MODEL.criteria[9].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[9].weight, color: "#BE185D", icon: "📉",
     items: [
       {
         id: "std-10-item-1", text: "تحليل نتائج الاختبارات الفترية والنهائية",
@@ -468,7 +469,7 @@ export const TEACHER_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "std-11", number: 11, title: "تنوع أساليب التقويم", weight: 10, color: "#4338CA", icon: "✅",
+    id: "std-11", number: 11, title: TEACHER_PERFORMANCE_MODEL.criteria[10].title, weight: TEACHER_PERFORMANCE_MODEL.criteria[10].weight, color: "#4338CA", icon: "✅",
     items: [
       {
         id: "std-11-item-1", text: "تطبيق الاختبارات الورقية والإلكترونية",

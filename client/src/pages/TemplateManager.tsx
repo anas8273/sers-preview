@@ -136,7 +136,7 @@ export default function TemplateManager() {
 
   if (!isAuthenticated || user?.role !== "admin") {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4" dir="rtl">
+      <main className="min-h-screen bg-background flex items-center justify-center p-4" dir="rtl">
         <Card className="max-w-md w-full">
           <CardContent className="p-8 text-center">
             <Settings2 className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
@@ -147,7 +147,7 @@ export default function TemplateManager() {
             </Button>
           </CardContent>
         </Card>
-      </div>
+      </main>
     );
   }
 
@@ -282,7 +282,7 @@ export default function TemplateManager() {
   return (
     <div className="min-h-screen bg-gradient-to-b from-background to-muted/30 p-3 sm:p-4 md:p-8" dir="rtl">
       <LegacyUploadNotice template />
-      <div className="max-w-6xl mx-auto">
+      <main className="max-w-6xl mx-auto">
         {/* Header */}
         <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
           <div className="flex items-center gap-3">
@@ -421,6 +421,7 @@ export default function TemplateManager() {
                             {window.location.origin}/shared-template/{template.shareToken}
                           </span>
                           <Button variant="ghost" size="sm" className="h-5 px-1.5 text-blue-600"
+                            aria-label="نسخ رابط المشاركة"
                             onClick={() => {
                               navigator.clipboard.writeText(`${window.location.origin}/shared-template/${template.shareToken}`);
                               toast.success('تم نسخ رابط المشاركة');
@@ -442,16 +443,16 @@ export default function TemplateManager() {
                           })}>
                           <Edit3 className="w-3 h-3 ml-1" />تعديل
                         </Button>
-                        <Button variant="outline" size="sm" className="h-8 px-2" title="نسخ القالب"
+                        <Button variant="outline" size="sm" className="h-8 px-2" title="نسخ القالب" aria-label="نسخ القالب"
                           onClick={() => handleDuplicate(template)}>
                           <Copy className="w-3.5 h-3.5" />
                         </Button>
                         <ShareButton template={template} />
-                        <Button variant="outline" size="sm" className="h-8 px-2"
+                        <Button variant="outline" size="sm" className="h-8 px-2" aria-label="تبديل تفعيل القالب"
                           onClick={() => handleToggleActive(template)}>
                           {template.isActive ? <ToggleRight className="w-4 h-4 text-green-500" /> : <ToggleLeft className="w-4 h-4 text-gray-400" />}
                         </Button>
-                        <Button variant="outline" size="sm" className="h-8 px-2 text-red-500 hover:text-red-700 hover:bg-red-50"
+                        <Button variant="outline" size="sm" className="h-8 px-2 text-red-500 hover:text-red-700 hover:bg-red-50" aria-label="حذف القالب"
                           onClick={() => handleDelete(template.id)}
                           disabled={deleteMutation.isPending}>
                           <Trash2 className="w-3.5 h-3.5" />
@@ -464,7 +465,7 @@ export default function TemplateManager() {
             })}
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }
@@ -673,7 +674,7 @@ function TemplateEditor({
           <Palette className="w-5 h-5 text-violet-500" />
           {template.id ? "تعديل القالب" : "إنشاء قالب جديد"}
         </h2>
-        <button type="button" onClick={onCancel} className="text-muted-foreground hover:text-foreground">
+        <button type="button" aria-label="إغلاق محرر القالب" onClick={onCancel} className="text-muted-foreground hover:text-foreground">
           <X className="w-5 h-5" />
         </button>
       </div>
