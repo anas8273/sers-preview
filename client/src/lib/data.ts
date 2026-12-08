@@ -382,7 +382,33 @@ const SECTION_ENTRY_ROUTES: Record<string, string> = {
   "7": "/exams",
   "8": "/grade-analysis",
   "9": "/school-radio",
+  "12": "/edu-tools",
   "13": "/covers",
+};
+
+const SECTION3_PREFILL_TEMPLATES: Readonly<Record<string, string>> = {
+  "3-1": "custom",
+  "3-2": "program-report",
+  "3-3": "educational-report",
+  "3-4": "strategy-report",
+  "3-5": "plc-minutes",
+  "3-6": "visit-report",
+  "3-7": "workshop-report",
+  "3-8": "action-research",
+  "3-9": "lesson-study",
+};
+
+const SERVICE_ENTRY_ROUTES: Readonly<Record<string, string>> = {
+  "12-1": "/studio",
+  "12-2": "/edu-tools?tab=qr",
+  "12-3": "/edu-tools?tab=qr",
+  "12-4": "/edu-tools?tab=vcard",
+  "12-7": "/edu-tools?tab=weighted",
+  "12-8": "/edu-tools?tab=retirement",
+  "12-9": "/edu-tools?tab=compress",
+  "12-11": "/edu-tools?tab=calendar",
+  "12-12": "/edu-tools?tab=learning-styles",
+  "12-15": "/covers",
 };
 
 export function getSectionEntryRoute(section: Section): string | undefined {
@@ -390,8 +416,12 @@ export function getSectionEntryRoute(section: Section): string | undefined {
 }
 
 export function getServiceAvailability(section: Section, service: Service): ServiceAvailability {
-  if (service.comingSoon || (service.mode !== "store" && !getSectionEntryRoute(section))) return "planned";
+  if (service.comingSoon) return "planned";
   if (service.mode === "store") return "catalog";
+  if (section.id === "12") {
+    return SERVICE_ENTRY_ROUTES[service.id] ? "local" : "planned";
+  }
+  if (!getSectionEntryRoute(section)) return "planned";
   if (section.id === "3") return "server";
   if (section.id === "1" || section.id === "8") return "partial";
   return "local";
@@ -400,9 +430,13 @@ export function getServiceAvailability(section: Section, service: Service): Serv
 export function getServiceEntryRoute(section: Section, service: Service): string | undefined {
   const status = getServiceAvailability(section, service);
   if (status === "planned" || status === "catalog") return undefined;
+  if (SERVICE_ENTRY_ROUTES[service.id]) {
+    return SERVICE_ENTRY_ROUTES[service.id];
+  }
   const route = getSectionEntryRoute(section);
-  if (status === "server" && service.slug !== "ai-report-builder") {
-    return `${route}?prefillTitle=${encodeURIComponent(service.title)}`;
+  if (status === "server" && route) {
+    const templateId = SECTION3_PREFILL_TEMPLATES[service.id] ?? "custom";
+    return `${route}?prefillTemplate=${encodeURIComponent(templateId)}&prefillTitle=${encodeURIComponent(service.title)}`;
   }
   return route;
 }

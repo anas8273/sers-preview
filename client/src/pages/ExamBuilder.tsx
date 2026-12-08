@@ -23,6 +23,11 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import TemplateSelector, { THEMES, type ThemeConfig } from "@/components/TemplateSelector";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { usePreviewScale } from "@/hooks/usePreviewScale";
+import {
+  buildFourVersionsPrintHtml,
+  generateFourAntiCheatExamVersions,
+  type AntiCheatExamVersion,
+} from "@shared/exam-anti-cheat";
 
 const A4_WIDTH_PX = 793.7;
 
@@ -248,6 +253,12 @@ export default function ExamBuilder() {
   const [exporting, setExporting] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [showAnswers, setShowAnswers] = useState(false);
+  const [antiCheatVersions, setAntiCheatVersions] = useState<AntiCheatExamVersion[] | null>(null);
+  const [activeAntiCheatCode, setActiveAntiCheatCode] = useState<"أ" | "ب" | "ج" | "د">("أ");
+
+  useEffect(() => {
+    setAntiCheatVersions(null);
+  }, [questions]);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharedExamId, setSharedExamId] = useState<number | null>(null);
   const [responseCursors, setResponseCursors] = useState<Array<string | undefined>>([undefined]);
@@ -329,15 +340,47 @@ export default function ExamBuilder() {
   const responseRows = responsePage?.items ?? [];
   const totalPoints = useMemo(() => questions.reduce((s, q) => s + q.points, 0), [questions]);
 
+  const handleGenerateFourVersions = useCallback(() => {
+    if (questions.length < 2) {
+      toast.error("أضف سؤالين على الأقل لتوليد 4 نماذج اختبار متكافئة مانعة للغش");
+      return;
+    }
+    const versions = generateFourAntiCheatExamVersions(questions, Date.now() % 1_000_000);
+    setAntiCheatVersions(versions);
+    setActiveAntiCheatCode("أ");
+    toast.success("تم توليد 4 نماذج اختبار متكافئة مانعة للغش (أ / ب / ج / د) مع مفتاح إجابة مستقل لكل نموذج");
+  }, [questions]);
+
+  const handlePrintFourVersions = useCallback(() => {
+    if (!antiCheatVersions?.length) return;
+    const html = buildFourVersionsPrintHtml(
+      { title, subject, grade, semester, duration },
+      antiCheatVersions,
+    );
+    const win = window.open("", "_blank");
+    if (!win) {
+      toast.error("يرجى السماح بالنوافذ المنبثقة لطباعة النماذج الأربعة");
+      return;
+    }
+    win.opener = null;
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => {
+      try { win.print(); } catch {}
+    }, 300);
+  }, [antiCheatVersions, title, subject, grade, semester, duration]);
+
   const startNew = useCallback(() => {
     setTitle(""); setSubject(""); setGrade(""); setSemester("الأول"); setDuration("");
-    setQuestions([]); setCurrentExam(null); setView("editor");
+    setQuestions([]); setCurrentExam(null); setAntiCheatVersions(null); setView("editor");
   }, []);
 
   const editExam = useCallback((exam: SavedExam) => {
     setTitle(exam.title); setSubject(exam.subject); setGrade(exam.grade);
     setSemester(exam.semester); setDuration(exam.duration); setQuestions(exam.questions);
-    setCurrentExam(exam);
+    setCurrentExam(exam); setAntiCheatVersions(null);
     const t = THEMES.find((th) => th.id === exam.themeId);
     if (t) setSelectedTheme(t);
     if (exam.fontFamily) setSelectedFont(exam.fontFamily);
@@ -829,6 +872,11 @@ export default function ExamBuilder() {
                     <span className="text-xs sm:text-sm font-semibold text-gray-800" style={{ fontFamily: "'Tajawal', sans-serif" }}>معاينة الاختبار</span>
                   </div>
                   <div className="flex items-center gap-1.5 sm:gap-2">
+                    <Button size="sm" variant="outline" onClick={handleGenerateFourVersions} className="gap-1 text-xs h-8 sm:h-9 border-emerald-200 text-emerald-800 hover:bg-emerald-50">
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">4 نماذج مانعة للغش (أ/ب/ج/د)</span>
+                      <span className="md:hidden">4 نماذج</span>
+                    </Button>
                     <Button size="sm" variant="outline" onClick={handleShareOnlineExam} disabled={createOnlineExam.isPending} className="gap-1 text-xs h-8 sm:h-9 border-blue-200 text-blue-700 hover:bg-blue-50">
                       {createOnlineExam.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
                       <span className="hidden sm:inline">اختبار إلكتروني</span>
@@ -843,6 +891,63 @@ export default function ExamBuilder() {
                     </Button>
                   </div>
                 </div>
+                {antiCheatVersions && (
+                  <div className="mx-3 mb-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 sm:mx-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="text-xs font-extrabold text-emerald-950">
+                          النماذج الأربعة المتكافئة المانعة للغش (نموذج أ / ب / ج / د)
+                        </p>
+                        <p className="text-[11px] text-emerald-800">
+                          تمت إعادة ترتيب الأسئلة وخيارات الاختيار من متعدد تلقائياً مع مفتاح إجابة مستقل لكل نموذج.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {antiCheatVersions.map(v => (
+                          <button
+                            key={v.code}
+                            type="button"
+                            onClick={() => setActiveAntiCheatCode(v.code)}
+                            className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                              activeAntiCheatCode === v.code
+                                ? "bg-emerald-700 text-white"
+                                : "border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100"
+                            }`}
+                          >
+                            {v.label}
+                          </button>
+                        ))}
+                        <Button size="sm" onClick={handlePrintFourVersions} className="h-7 gap-1 bg-teal-700 text-xs text-white hover:bg-teal-800">
+                          <Printer className="h-3 w-3" />
+                          طباعة النماذج الـ 4 + المفتاح
+                        </Button>
+                      </div>
+                    </div>
+                    {(() => {
+                      const activeV = antiCheatVersions.find(v => v.code === activeAntiCheatCode) ?? antiCheatVersions[0];
+                      return (
+                        <div className="mt-2.5 overflow-x-auto rounded-lg border border-emerald-200 bg-white">
+                          <table className="w-full text-right text-[11px]">
+                            <thead className="bg-emerald-50 text-emerald-900">
+                              <tr>
+                                <th className="px-2.5 py-1.5">رقم السؤال في {activeV.label}</th>
+                                <th className="px-2.5 py-1.5">مفتاح الإجابة الصحيحة</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {activeV.answerKey.map(entry => (
+                                <tr key={entry.questionNumber} className="border-t border-emerald-50">
+                                  <td className="px-2.5 py-1.5 font-bold">س{entry.questionNumber}</td>
+                                  <td className="px-2.5 py-1.5 text-slate-800">{entry.correctDisplay}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
                 {shareUrl && (
                   <div className="mx-3 mb-3 flex flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2.5 sm:mx-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">

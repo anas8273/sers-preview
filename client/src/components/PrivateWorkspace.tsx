@@ -8,7 +8,17 @@ import { onRemoteAuthChange, privateLocalStorage } from "@/lib/private-browser-s
 import { resetUserStoreForAuthTransition, useUserStore } from "@/stores/userStore";
 
 export function isPrivateWorkspacePath(path: string) {
-  return !(path === "/" || path === "/store" || path === "/login" || path === "/register" || path === "/404" || /^\/(output|share|exam|shared-template)\//.test(path));
+  return !(
+    path === "/" ||
+    path === "/store" ||
+    path === "/login" ||
+    path === "/register" ||
+    path === "/404" ||
+    path === "/forms" ||
+    path.startsWith("/forms/") ||
+    path === "/edu-tools" ||
+    /^\/(output|share|exam|shared-template)\//.test(path)
+  );
 }
 
 function StorageNotice() {

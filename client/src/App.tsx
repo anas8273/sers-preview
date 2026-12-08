@@ -51,6 +51,8 @@ const DiagnosticsModulesPage = lazy(() => import("./pages/Modules/DiagnosticsMod
 const SpecialistModulesPage = lazy(() => import("./pages/Modules/SpecialistModulesPage"));
 const SupportModulesPage = lazy(() => import("./pages/Modules/SupportModulesPage"));
 const RoleDiscoveryHub = lazy(() => import("./pages/RoleDiscoveryHub"));
+const OfficialFormsStudioPage = lazy(() => import("./pages/OfficialFormsStudioPage"));
+const EduToolsHubPage = lazy(() => import("./pages/EduToolsHubPage"));
 
 function LoadingFallback() {
   return (
@@ -72,6 +74,9 @@ function Router() {
         <Route path={"/login"} component={LoginPage} />
         <Route path={"/register"} component={RegisterPage} />
         <Route path={"/studio"} component={TeacherStudioPage} />
+        <Route path={"/forms/:slug"} component={OfficialFormsStudioPage} />
+        <Route path={"/forms"} component={OfficialFormsStudioPage} />
+        <Route path={"/edu-tools"} component={EduToolsHubPage} />
         <Route path={"/discovery"} component={RoleDiscoveryHub} />
         <Route path={"/work/:id/report"} component={WorkReportEditor} />
         <Route path={"/work/:id"} component={WorkDetail} />

@@ -323,6 +323,11 @@ export function renderReportWorkVersionHtml(snapshotValue: unknown, versionNumbe
     .work-version-document img { width: auto; height: auto; max-width: 100%; max-height: 180mm; object-fit: contain; }
     .report-cover-logos { display: flex; align-items: center; justify-content: center; gap: 12mm; margin-bottom: 7mm; }
     .report-cover-logos img { max-width: 35mm; max-height: 24mm; }
+    .report-moe-bar { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6mm; border-bottom: 2px solid ${color}; padding-bottom: 4mm; margin-bottom: 6mm; text-align: right; }
+    .report-moe-right { font-size: 9.5pt; line-height: 1.5; font-weight: bold; color: ${color}; }
+    .report-moe-center { display: flex; align-items: center; justify-content: center; gap: 6mm; }
+    .report-moe-center img { max-width: 32mm; max-height: 22mm; }
+    .report-moe-left { text-align: left; font-size: 9pt; line-height: 1.5; color: #475569; }
     .report-signatures { display: flex; gap: 14mm; text-align: center; break-inside: avoid; border-top: 1px solid #d9d9d9; padding-top: 5mm; }
     .report-signatures div { flex: 1; min-width: 0; }
     .report-signatures p { margin: 2mm 0 6mm; }
@@ -332,5 +337,5 @@ export function renderReportWorkVersionHtml(snapshotValue: unknown, versionNumbe
     .report-qr { grid-column: 1; grid-row: 1 / 3; width: 36mm; height: 36mm; }
     .report-qr svg { width: 100%; height: 100%; }
     .report-share p { grid-column: 2; grid-row: 2; align-self: start; margin: 0; text-align: right; font-size: 9pt; }
-  </style><article class="work-version-document${isShortGeneralReport(model) ? " short-report" : ""}" dir="rtl"><header class="report-cover">${logos ? `<div class="report-cover-logos">${logos}</div>` : ""}${institution.schoolName ? `<p><strong>${escapeHtml(institution.schoolName)}</strong></p>` : ""}<p>${templateLabel}</p><h1>${title}</h1><p>نسخة ${versionNumber}</p><p>${date}</p>${year ? `<p>العام الدراسي <bdi>${year}</bdi></p>` : ""}${term ? `<p>${term}</p>` : ""}</header>${sections.join("")}</article>`;
+  </style><article class="work-version-document${isShortGeneralReport(model) ? " short-report" : ""}" dir="rtl"><header class="report-cover"><div class="report-moe-bar"><div class="report-moe-right"><div>المملكة العربية السعودية</div><div>وزارة التعليم</div>${institution.schoolName ? `<div>${escapeHtml(institution.schoolName)}</div>` : ""}</div><div class="report-moe-center">${logos}</div><div class="report-moe-left"><div>نسخة ${versionNumber}</div><div>${date}</div>${year ? `<div>العام الدراسي <bdi>${year}</bdi></div>` : ""}${term ? `<div>${term}</div>` : ""}</div></div><p>${templateLabel}</p><h1>${title}</h1></header>${sections.join("")}</article>`;
 }

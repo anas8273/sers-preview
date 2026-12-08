@@ -125,6 +125,24 @@ const actionResearchFields: readonly ReportFieldDefinition[] = [
   { key: "findings", label: "النتائج وتفسير الأثر", type: "textarea", maxLength: 20_000, rows: 5 },
 ];
 
+const educationalReportFields: readonly ReportFieldDefinition[] = [
+  { key: "reportDomain", label: "المجال التعليمي / التربوي", type: "text", maxLength: 500 },
+  { key: "reportDate", label: "تاريخ التقرير", type: "date", maxLength: 32 },
+  { key: "grade", label: "الصف / المرحلة", type: "text", maxLength: 255 },
+  { key: "subject", label: "المادة الدراسية", type: "text", maxLength: 500 },
+  { key: "keyAchievements", label: "أبرز المنجزات التعليمية", type: "list", maxLength: 2000 },
+  { key: "challenges", label: "التحديات وفرص التحسين", type: "textarea", maxLength: 20_000, rows: 4 },
+];
+
+const strategyReportFields: readonly ReportFieldDefinition[] = [
+  { key: "strategyName", label: "اسم استراتيجية التدريس", type: "text", maxLength: 500 },
+  { key: "executionDate", label: "تاريخ التطبيق", type: "date", maxLength: 32 },
+  { key: "subject", label: "المادة الدراسية", type: "text", maxLength: 500 },
+  { key: "lessonTitle", label: "عنوان الدرس", type: "text", maxLength: 500 },
+  { key: "grade", label: "الصف / الشعبة", type: "text", maxLength: 255 },
+  { key: "studentInteraction", label: "مستوى تفاعل الطلاب ومؤشرات الأثر", type: "textarea", maxLength: 20_000, rows: 4 },
+];
+
 function mergeFields(extra: readonly ReportFieldDefinition[]) {
   const seen = new Set<string>();
   return [...baseFields, ...extra].filter(field => !seen.has(field.key) && (seen.add(field.key), true));
@@ -141,6 +159,8 @@ export const REPORT_TEMPLATE_DEFINITIONS: Readonly<Record<string, ReportTemplate
   "plc-minutes": { id: "plc-minutes", label: "محضر مجتمع تعلم مهني PLC", version: 1, fields: mergeFields(plcMinutesFields) },
   "lesson-study": { id: "lesson-study", label: "تقرير بحث الدرس", version: 1, fields: mergeFields(lessonStudyFields) },
   "action-research": { id: "action-research", label: "ملخص بحث إجرائي", version: 1, fields: mergeFields(actionResearchFields) },
+  "educational-report": { id: "educational-report", label: "تقرير تعليمي شامل", version: 1, fields: mergeFields(educationalReportFields) },
+  "strategy-report": { id: "strategy-report", label: "تقرير تطبيق استراتيجية تدريس", version: 1, fields: mergeFields(strategyReportFields) },
 };
 
 export const REPORT_TEMPLATE_OPTIONS = Object.values(REPORT_TEMPLATE_DEFINITIONS).map(({ id, label }) => ({ id, label }));

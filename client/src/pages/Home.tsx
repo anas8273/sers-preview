@@ -114,7 +114,9 @@ const coreWorkspaceActions: ActionCard[] = [
 ];
 
 const interactiveQuickTools = [
+  { route: "/forms", title: "النماذج والتقارير الرسمية A4", desc: "33 نموذجاً بهوية الوزارة + QR وPDF فوري", badge: "مفتوح للجميع", color: "#0D6E6E", icon: FileText },
   { route: "/studio", title: "استوديو المعلم الذكي", desc: "تحضير، أوراق عمل، PPTX، نافس، صوت", badge: "سحابي + AI متكامل", color: "#0F766E", icon: Sparkles },
+  { route: "/edu-tools", title: "أدوات المعلم السريعة", desc: "QR، vCard، الموزونة، التقاعد، ضغط الصور", badge: "محلي 100%", color: "#0284C7", icon: Wrench },
   { route: "/performance-evidence", title: "شواهد الأداء الوظيفي", desc: "تصنيف ذكي ومعاينة وPDF", badge: "سحابي محفوظ", color: "#059669", icon: Award },
   { route: "/certificates", title: "صانع الشهادات", desc: "6 أنواع × 5 ثيمات + PDF", badge: "سحابي محفوظ", color: "#D97706", icon: Medal },
   { route: "/portfolio", title: "ملف الإنجاز التفاعلي", desc: "فهرس + QR لكل معيار + PIN", badge: "سحابي محفوظ", color: "#7C3AED", icon: FolderOpen },
@@ -219,8 +221,16 @@ export default function Home() {
                 <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:gap-2">
                   <button
                     type="button"
-                    onClick={() => navigate("/studio")}
+                    onClick={() => navigate("/forms")}
                     className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-300 px-3.5 py-2.5 text-xs font-black text-slate-950 shadow-sm transition hover:bg-amber-200 sm:text-sm"
+                  >
+                    <FileText className="h-4 w-4 shrink-0" />
+                    النماذج والتقارير الرسمية A4
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/studio")}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-3.5 py-2.5 text-xs font-black text-teal-900 shadow-sm transition hover:bg-teal-50 sm:text-sm"
                   >
                     <Sparkles className="h-4 w-4 shrink-0" />
                     استوديو المعلم الذكي
@@ -228,7 +238,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={() => navigate("/work")}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-3.5 py-2.5 text-xs font-bold text-teal-900 shadow-sm transition hover:bg-teal-50 sm:text-sm"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/15 px-3.5 py-2.5 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25 sm:text-sm"
                   >
                     <Plus className="h-4 w-4 shrink-0" />
                     ابدأ عملًا جديدًا
