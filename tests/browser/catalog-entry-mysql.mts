@@ -85,7 +85,7 @@ test("every published catalog entry opens its destination and named report draft
     await reopened.waitForFunction(title => Array.from(document.querySelectorAll("h2")).some(heading => heading.textContent?.trim() === title), {}, item.title);
     item.reopenedFromServer = true;
   }
-  assert.equal(created.length, 8);
+  assert.equal(created.length, 9);
   await mkdir("qa-artifacts/catalog", { recursive: true });
   await writeFile("qa-artifacts/catalog/entries.json", JSON.stringify(observed, null, 2));
 });

@@ -335,7 +335,10 @@ suite("SERS domain integration against real MySQL", () => {
     expect(shared).toBeTruthy();
 
     const db = await getDb();
-    const createdAudit = await db!.select().from(auditLogs).where(eq(auditLogs.resourceId, String(shared!.id)));
+    const createdAudit = await db!
+      .select()
+      .from(auditLogs)
+      .where(and(eq(auditLogs.resourceType, "output"), eq(auditLogs.resourceId, String(shared!.id))));
     expect(createdAudit).toHaveLength(1);
     expect(createdAudit[0]).toMatchObject({
       actorUserId: ownerId,
@@ -357,7 +360,10 @@ suite("SERS domain integration against real MySQL", () => {
     expect(await revokeOutputForUser(ownerId, shared!.id)).toBe(true);
     expect(await revokeOutputForUser(ownerId, shared!.id)).toBe(true);
 
-    const auditRows = await db!.select().from(auditLogs).where(eq(auditLogs.resourceId, String(shared!.id)));
+    const auditRows = await db!
+      .select()
+      .from(auditLogs)
+      .where(and(eq(auditLogs.resourceType, "output"), eq(auditLogs.resourceId, String(shared!.id))));
     expect(auditRows).toHaveLength(2);
     expect(auditRows.map(row => row.action).sort()).toEqual(["output.share_created", "output.share_revoked"]);
     expect(auditRows.find(row => row.action === "output.share_revoked")?.actorUserId).toBe(ownerId);

@@ -31,7 +31,7 @@ export const CATALOG_HONEST_META: Readonly<Record<CatalogHonestStatus, CatalogSt
   },
   local_tool: {
     label: "أداة محلية",
-    description: "تعمل محليًا على جهازك مع مزامنة سحابية تلقائية كاملة لـ 9/9 أدوات سريعة (1-1، 4-1، 4-2، 5-1، 8-1..8-4، 9-1)",
+    description: "تعمل محليًا على جهازك مع مزامنة سحابية تلقائية لأدواتك السريعة (1-1، 4-1، 5-1، 8-1..8-4، 9-1، وأدوات القسم 12)",
     className: "bg-slate-100 text-slate-700 border-slate-200",
     executable: true,
   },
