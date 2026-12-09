@@ -932,6 +932,23 @@ export const organizationInvitationTokens = mysqlTable(
   }),
 );
 
+export const schoolExecutiveHubStates = mysqlTable(
+  "school_executive_hub_states",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    scopeKey: varchar("scopeKey", { length: 96 }).notNull().unique(),
+    organizationId: int("organizationId"),
+    updatedByUserId: int("updatedByUserId").notNull(),
+    stateJson: json("stateJson").$type<Record<string, unknown>>().notNull(),
+    version: int("version").notNull().default(1),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  table => ({
+    orgIdx: index("school_hub_state_org_idx").on(table.organizationId),
+  }),
+);
+
 export type InventoryItem = typeof inventoryItems.$inferSelect;
 export type NewInventoryItem = typeof inventoryItems.$inferInsert;
 export type InventoryTransaction = typeof inventoryTransactions.$inferSelect;
@@ -944,3 +961,5 @@ export type SurveyResponse = typeof surveyResponses.$inferSelect;
 export type NewSurveyResponse = typeof surveyResponses.$inferInsert;
 export type OrganizationInvitationToken = typeof organizationInvitationTokens.$inferSelect;
 export type NewOrganizationInvitationToken = typeof organizationInvitationTokens.$inferInsert;
+export type SchoolExecutiveHubState = typeof schoolExecutiveHubStates.$inferSelect;
+export type NewSchoolExecutiveHubState = typeof schoolExecutiveHubStates.$inferInsert;

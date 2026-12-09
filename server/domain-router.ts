@@ -46,6 +46,13 @@ import {
   getPerformanceEvidenceForUser,
   savePerformanceEvidenceForUser,
 } from "./performance-evidence-db";
+import {
+  getSchoolHubStateForUser,
+  saveSchoolHubStateForUser,
+  SchoolHubAccessError,
+  schoolHubStateSchema,
+  SchoolHubUnavailableError,
+} from "./school-hub-db";
 import { loadGradeAnalysisRowsForExport } from "./m7a-diagnostics-db";
 import {
   exportTrainingKitPptxForDomainRouter,
@@ -884,6 +891,41 @@ export const domainRouter = router({
 
   organization: router({
     listMine: protectedProcedure.query(({ ctx }) => listOrganizationsForUser(ctx.user.id)),
+  }),
+
+  schoolHub: router({
+    getState: protectedProcedure
+      .input(z.object({ organizationId: z.number().int().positive().optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        try {
+          return await getSchoolHubStateForUser(ctx.user.id, input?.organizationId);
+        } catch (error) {
+          if (error instanceof SchoolHubAccessError) throw forbidden(error.message);
+          if (error instanceof SchoolHubUnavailableError) {
+            throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    saveState: protectedProcedure
+      .input(
+        z.object({
+          organizationId: z.number().int().positive().optional(),
+          state: schoolHubStateSchema,
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await saveSchoolHubStateForUser(ctx.user.id, input.state, input.organizationId);
+        } catch (error) {
+          if (error instanceof SchoolHubAccessError) throw forbidden(error.message);
+          if (error instanceof SchoolHubUnavailableError) {
+            throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: error.message });
+          }
+          throw error;
+        }
+      }),
   }),
 });
 
