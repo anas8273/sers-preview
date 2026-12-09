@@ -289,15 +289,15 @@ describe("M8-1 contracts — catalog-status, TEAM_PACK_REGISTRY, O009, reportIde
   });
 
   it("hardens Home.tsx Section 12 badge, SectionPage executable/partial gating, Unicode/bidi ministry claims & AI educationOffice stripping", () => {
-    // 1. Home.tsx Section 12 honest badge (not "أداة محلية")
+    // 1. Home.tsx Section 12 honest badge (now active local_tool via /edu-tools)
     const sec11 = sections.find(s => s.id === "11")!;
     const sec12 = sections.find(s => s.id === "12")!;
     const sec12Badge = resolveSectionHonestStatus(
       sec12,
       Boolean(getSectionEntryRoute(sec12) || (sec12.id === "11" && sec12.route)),
     );
-    expect(sec12Badge.primaryStatus).toBe("planned");
-    expect(sec12Badge.label).toBe("مخطط (12-6 مستبعد)");
+    expect(sec12Badge.primaryStatus).toBe("local_tool");
+    expect(sec12Badge.label).toBe("أداة محلية");
     expect(
       resolveSectionHonestStatus(
         sec11,
@@ -320,7 +320,7 @@ describe("M8-1 contracts — catalog-status, TEAM_PACK_REGISTRY, O009, reportIde
     expect(sectionPageSource).toContain("{executableCount} تفاعلي");
     const sec10 = sections.find(s => s.id === "10")!;
     expect(sec10.services.filter(s => Boolean(getServiceEntryRoute(sec10, s)))).toHaveLength(0);
-    expect(sec12.services.filter(s => Boolean(getServiceEntryRoute(sec12, s)))).toHaveLength(0);
+    expect(sec12.services.filter(s => Boolean(getServiceEntryRoute(sec12, s)))).toHaveLength(10);
 
     // 3. stripForbiddenMinistryClaims leaves zero stray bidi/zero-width chars
     expect(stripForbiddenMinistryClaims("معتمد من وزارة التعليم\u200f")).toBe("");
@@ -388,7 +388,7 @@ describe("M8-1 contracts — catalog-status, TEAM_PACK_REGISTRY, O009, reportIde
       "9": { primaryStatus: "local_tool", label: "أداة محلية" },
       "10": { primaryStatus: "excluded", label: "مستبعد / متجر O001" },
       "11": { primaryStatus: "store_pending_o001", label: "متجر قادم - يتطلب قرار O001" },
-      "12": { primaryStatus: "planned", label: "مخطط (12-6 مستبعد)" },
+      "12": { primaryStatus: "local_tool", label: "أداة محلية" },
       "13": { primaryStatus: "local_tool", label: "أداة محلية" },
     };
 
