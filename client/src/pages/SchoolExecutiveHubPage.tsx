@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import {
   Building2,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Cloud,
+  CloudOff,
   FileSignature,
   FileText,
   LayoutDashboard,
+  Loader2,
   Megaphone,
   Minus,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -110,13 +114,19 @@ interface PersistedHubState {
   permissions: StaffPermissionRecord[];
 }
 
-function loadHubState(): PersistedHubState {
-  const fallback: PersistedHubState = {
+function createDefaultHubState(): PersistedHubState {
+  return {
     header: DEFAULT_HEADER,
     circulars: createDefaultCirculars(),
     committees: createInitialCommitteesState(),
     permissions: createDefaultPermissions(),
   };
+}
+
+const DEFAULT_HUB_STATE_JSON = JSON.stringify(createDefaultHubState());
+
+function loadHubState(): PersistedHubState {
+  const fallback = createDefaultHubState();
   if (typeof window === "undefined") return fallback;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -147,22 +157,171 @@ export default function SchoolExecutiveHubPage() {
   const reviewsQuery = trpc.domain.review.list.useQuery(undefined, { enabled: isAuthenticated, retry: false });
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { enabled: isAuthenticated, retry: false });
 
-  // Sync primary org name if user has not customized default
-  useEffect(() => {
-    const primaryOrg = orgsQuery.data?.[0];
-    if (primaryOrg?.name && state.header.schoolName === DEFAULT_HEADER.schoolName) {
-      setState(prev => ({
-        ...prev,
-        header: { ...prev.header, schoolName: primaryOrg.name },
-      }));
-    }
-  }, [orgsQuery.data, state.header.schoolName]);
+  const activeOrgId = orgsQuery.data?.[0]?.id;
+  const hubCloudEnabled = isAuthenticated && !orgsQuery.isLoading;
+  const hubStateQuery = trpc.domain.schoolHub.getState.useQuery(
+    activeOrgId ? { organizationId: activeOrgId } : undefined,
+    {
+      enabled: hubCloudEnabled,
+      retry: false,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const saveHubMutation = trpc.domain.schoolHub.saveState.useMutation();
+  const saveMutateAsyncRef = useRef(saveHubMutation.mutateAsync);
+  saveMutateAsyncRef.current = saveHubMutation.mutateAsync;
+  const isSavingRef = useRef(false);
+  const pendingSyncRef = useRef(false);
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
 
-  // Persist locally (PDPL-safe browser storage)
+  const [hydratedScopeKey, setHydratedScopeKey] = useState<string | null>(null);
+  const hydratedScopeRef = useRef<string | null>(null);
+  const lastSyncedJsonRef = useRef<string | null>(null);
+  const seededOrgNameRef = useRef(false);
+  const [cloudMeta, setCloudMeta] = useState<{
+    scopeLabel: string;
+    version: number;
+    savedAt: string | null;
+  } | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  // Hydrate from cloud when authenticated and cloud data arrives
+  useEffect(() => {
+    if (!isAuthenticated) {
+      hydratedScopeRef.current = null;
+      setHydratedScopeKey(null);
+      lastSyncedJsonRef.current = null;
+      seededOrgNameRef.current = false;
+      setCloudMeta(null);
+      setSyncError(null);
+      return;
+    }
+    const cloud = hubStateQuery.data;
+    if (!cloud) return;
+    if (hydratedScopeRef.current === cloud.scopeKey) return;
+
+    hydratedScopeRef.current = cloud.scopeKey;
+    setCloudMeta({
+      scopeLabel: cloud.scopeLabel,
+      version: cloud.version,
+      savedAt: cloud.updatedAt,
+    });
+    setSyncError(null);
+
+    if (cloud.state) {
+      const current = latestStateRef.current;
+      const hydrated: PersistedHubState = {
+        header: {
+          ...DEFAULT_HEADER,
+          ...(cloud.state.header ?? current.header),
+        },
+        circulars:
+          cloud.state.circulars.length > 0 ? cloud.state.circulars : current.circulars,
+        committees:
+          cloud.state.committees.length > 0 ? cloud.state.committees : current.committees,
+        permissions: cloud.state.permissions,
+      };
+      lastSyncedJsonRef.current = JSON.stringify(hydrated);
+      seededOrgNameRef.current = true;
+      setState(hydrated);
+    } else {
+      const currentJson = JSON.stringify(latestStateRef.current);
+      if (currentJson === DEFAULT_HUB_STATE_JSON) {
+        // Untouched default sample state — do not silently upload dummy data to a fresh cloud scope
+        lastSyncedJsonRef.current = currentJson;
+      } else {
+        // User has local/offline edits or edited before hydration completed — allow auto-sync up to cloud
+        lastSyncedJsonRef.current = null;
+      }
+    }
+    setHydratedScopeKey(cloud.scopeKey);
+  }, [isAuthenticated, hubStateQuery.data]);
+
+  const isCloudLoading = isAuthenticated && (orgsQuery.isLoading || hubStateQuery.isLoading);
+
+  const syncToCloud = useCallback(
+    async (targetState: PersistedHubState, manual = false) => {
+      if (!isAuthenticated || isCloudLoading) return;
+      if (isSavingRef.current) {
+        pendingSyncRef.current = true;
+        return;
+      }
+      isSavingRef.current = true;
+      try {
+        const res = await saveMutateAsyncRef.current({
+          organizationId: activeOrgId,
+          state: targetState,
+        });
+        lastSyncedJsonRef.current = JSON.stringify(targetState);
+        setCloudMeta({
+          scopeLabel: res.scopeLabel,
+          version: res.version,
+          savedAt: res.savedAt,
+        });
+        setSyncError(null);
+        if (manual) {
+          toast.success(`تم الحفظ السحابي بنجاح (${res.scopeLabel})`);
+        }
+      } catch {
+        setSyncError("تعذر الحفظ السحابي — تم الاحتفاظ بنسخة محلية");
+        if (manual) {
+          toast.error("تعذر الحفظ السحابي حالياً، وتم حفظ بياناتك محلياً بأمان");
+        }
+      } finally {
+        isSavingRef.current = false;
+        if (pendingSyncRef.current) {
+          pendingSyncRef.current = false;
+          const nextState = latestStateRef.current;
+          if (JSON.stringify(nextState) !== lastSyncedJsonRef.current) {
+            void syncToCloud(nextState, false);
+          }
+        }
+      }
+    },
+    [activeOrgId, isAuthenticated, isCloudLoading],
+  );
+
+  // Debounced auto-sync to MySQL cloud (800ms after edits when authenticated)
+  useEffect(() => {
+    if (!isAuthenticated || !hubCloudEnabled || !hydratedScopeKey) return;
+    const serialized = JSON.stringify(state);
+    if (serialized === lastSyncedJsonRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void syncToCloud(state, false);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [state, isAuthenticated, hubCloudEnabled, hydratedScopeKey, syncToCloud]);
+
+  // Seed primary org name once when cloud is empty and user has not customized default
+  useEffect(() => {
+    if (seededOrgNameRef.current || !hydratedScopeKey) return;
+    const primaryOrg = orgsQuery.data?.[0];
+    if (primaryOrg?.name && latestStateRef.current.header.schoolName === DEFAULT_HEADER.schoolName) {
+      seededOrgNameRef.current = true;
+      setState(prev => {
+        const next = {
+          ...prev,
+          header: { ...prev.header, schoolName: primaryOrg.name },
+        };
+        if (lastSyncedJsonRef.current === DEFAULT_HUB_STATE_JSON) {
+          lastSyncedJsonRef.current = JSON.stringify(next);
+        }
+        return next;
+      });
+    }
+  }, [orgsQuery.data, hydratedScopeKey]);
+
+  // Persist locally (PDPL-safe browser storage & instant offline/guest cache)
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const serialized = JSON.stringify(state);
+    if (serialized === DEFAULT_HUB_STATE_JSON && !window.localStorage.getItem(STORAGE_KEY)) {
+      return;
+    }
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(STORAGE_KEY, serialized);
     } catch {
       // Ignore storage quota errors
     }
@@ -435,8 +594,49 @@ export default function SchoolExecutiveHubPage() {
                   لوحة القيادة المدرسية، التعاميم، اللجان الـ 12، والاستئذان اليومي
                 </h1>
                 <p className="mt-1.5 text-xs leading-6 text-teal-50/90 sm:text-sm">
-                  إدارة تشغيلية موحدة لمدير المدرسة والوكلاء بترويسة وزارة التعليم الرسمية وطباعة A4 فورية مع حفظ محلي متوافق مع PDPL ومزامنة مؤشرات السحابة.
+                  إدارة تشغيلية موحدة لمدير المدرسة والوكلاء بترويسة وزارة التعليم الرسمية وطباعة A4 فورية مع مزامنة سحابية متعددة المستخدمين وحفظ محلي فوري متوافق مع PDPL.
                 </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {!isAuthenticated ? (
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-[11px] font-bold text-teal-50">
+                      <CloudOff className="h-3.5 w-3.5 shrink-0 text-amber-200" />
+                      <span className="truncate">وضع المعاينة المحلي (سجّل الدخول للمزامنة)</span>
+                    </span>
+                  ) : saveHubMutation.isPending ? (
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-amber-300/40 bg-amber-400/20 px-3 py-1 text-[11px] font-bold text-amber-100">
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      <span className="truncate">جاري الحفظ السحابي...</span>
+                    </span>
+                  ) : isCloudLoading ? (
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-[11px] font-bold text-teal-50">
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      <span className="truncate">جاري تحميل بيانات السحابة...</span>
+                    </span>
+                  ) : syncError || (hubStateQuery.isError && !cloudMeta?.savedAt) ? (
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-rose-300/40 bg-rose-500/20 px-3 py-1 text-[11px] font-bold text-rose-100">
+                      <CloudOff className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">تعذر المزامنة السحابية (محفوظ محلياً)</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-300/40 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold text-emerald-50">
+                      <Cloud className="h-3.5 w-3.5 shrink-0 text-emerald-200" />
+                      <span className="truncate">
+                        متزامن سحابياً — {cloudMeta?.scopeLabel ?? (activeOrgId ? "سحابة المدرسة المشتركة" : "سحابة حسابك الشخصية")}
+                      </span>
+                    </span>
+                  )}
+                  {isAuthenticated && (
+                    <button
+                      type="button"
+                      disabled={saveHubMutation.isPending || isCloudLoading}
+                      onClick={() => void syncToCloud(state, true)}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-white/30 bg-white/15 px-3 py-1 text-[11px] font-extrabold text-white transition hover:bg-white/25 disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3 w-3 shrink-0 ${saveHubMutation.isPending ? "animate-spin" : ""}`} />
+                      حفظ سحابي الآن
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                 <button
