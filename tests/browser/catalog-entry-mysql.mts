@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import express from "express";
 import { launchLoopbackBrowser } from "./loopback-browser.mts";
 import { getServiceAvailability, getServiceDescription, getServiceEntryRoute, sections } from "../../client/src/lib/data";
+import { stripInternalAuditCodes } from "../../shared/catalog-status";
 import { users } from "../../drizzle/schema";
 import { getDb } from "../../server/db";
 import { appRouter } from "../../server/root-router";
@@ -57,7 +58,7 @@ test("every published catalog entry opens its destination and named report draft
     const route = getServiceEntryRoute(section, service);
     const status = getServiceAvailability(section, service);
     assert.equal(cards[index].title, service.title);
-    assert.equal(cards[index].description, getServiceDescription(service));
+    assert.equal(cards[index].description, stripInternalAuditCodes(service.userDescription ?? getServiceDescription(service)));
     assert.equal(cards[index].button, Boolean(route), service.title);
     const item = { id: service.id, title: service.title, section: section.title, status, description: cards[index].description, labels: cards[index].labels, destination: null as string | null, reopenedFromServer: null as boolean | null };
     observed.push(item);

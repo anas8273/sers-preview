@@ -17,6 +17,7 @@ export async function runtimeEnvironment(source = process.env) {
     const url = new URL(`mysql://${env.SERS_DATABASE_HOST || 'mysql'}:${port}/${name}`);
     url.username = env.SERS_DATABASE_USER || 'sers';
     url.password = await secret(env.MYSQL_PASSWORD_FILE, 'MySQL password');
+    url.searchParams.set('allowPublicKeyRetrieval', 'true');
     env.DATABASE_URL = url.href;
   }
   const database = new URL(env.DATABASE_URL);

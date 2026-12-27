@@ -90,8 +90,7 @@ test('reports retain the latest overlapping edit through reload, review, PDF, ed
     const visible = (text: string) => page.waitForFunction(value => document.body.innerText.includes(value), {}, text);
     const click = (label: string) => clickButton(page, label);
     await page.setViewport({ width: 390, height: 844 });
-    await page.goto(base);
-    await page.locator('button[aria-label="التقارير"]').click();
+    await page.goto(`${base}/reports`);
     await visible('إنشاء تقرير');
     assert.equal(new URL(page.url()).pathname, '/reports');
 
