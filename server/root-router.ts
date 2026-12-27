@@ -14,6 +14,7 @@ import { shareGrantRouter } from "./share-grant-router";
 import { supportRouter } from "./support-router";
 import { studioRouter } from "./studio-router";
 import { etecPlanRouter } from "./etec-plan-generator";
+import { upgradeRouter } from "./upgrade-router";
 
 const domainRootRouter = router({ domain: domainRouter });
 const publicOutputRootRouter = router({ publicOutput: publicOutputRouter });
@@ -37,6 +38,7 @@ export const appRouter = mergeRouters(
     support: supportRouter,
     studio: studioRouter,
     etecPlan: etecPlanRouter,
+    upgrade: upgradeRouter,
   }),
 );
 export type AppRouter = typeof appRouter;

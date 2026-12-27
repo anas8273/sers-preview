@@ -5,6 +5,8 @@
 @font-face { font-family: 'Cairo'; src: url('@shared/report-assets/Cairo-Bold.ttf') format('truetype'); font-style: normal; font-weight: 700; font-display: swap; }
 @font-face { font-family: 'Tajawal'; src: url('@shared/report-assets/Tajawal-Regular.ttf') format('truetype'); font-style: normal; font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Tajawal'; src: url('@shared/report-assets/Tajawal-Bold.ttf') format('truetype'); font-style: normal; font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Noto Kufi Arabic'; src: url('@shared/report-assets/NotoKufiArabic-Regular.ttf') format('truetype'); font-style: normal; font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Noto Kufi Arabic'; src: url('@shared/report-assets/NotoKufiArabic-Bold.ttf') format('truetype'); font-style: normal; font-weight: 700; font-display: swap; }
 
 @custom-variant dark (&:is(.dark *));
 
@@ -86,19 +88,34 @@
 }
 
 @layer base {
+  html {
+    overflow-x: clip;
+    max-width: 100%;
+    text-size-adjust: 100%;
+  }
   * {
     @apply border-border outline-ring/50;
   }
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+    box-shadow: 0 0 0 4px oklch(0.48 0.12 175 / 0.16);
   }
   body {
     @apply bg-background text-foreground;
     font-family: 'Cairo', 'Tajawal', sans-serif;
+    overflow-x: clip;
+    max-width: 100%;
+    overflow-wrap: break-word;
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: 'Tajawal', 'Cairo', sans-serif;
+  }
+  img, svg, video, canvas {
+    max-width: 100%;
+  }
+  code, pre, bdi, [dir="ltr"], .ltr-isolate, [data-bidi-isolate="true"] {
+    unicode-bidi: isolate;
   }
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
@@ -110,6 +127,77 @@
   input[type="checkbox"]:not(:disabled),
   input[type="radio"]:not(:disabled) {
     @apply cursor-pointer;
+  }
+}
+
+/* B6: Prevent Chromium RTL date/time inputs from reversing Arabic date placeholders ("ةنس/رهش/موي") */
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"] {
+  direction: ltr !important;
+  text-align: right;
+  unicode-bidi: isolate;
+}
+
+/* WCAG 2.4.1 Arabic Skip-to-Content Link */
+.sers-skip-link {
+  position: fixed;
+  top: 0.75rem;
+  inset-inline-start: 0.75rem;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  background-color: #0f766e;
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sers-skip-link:focus,
+.sers-skip-link:focus-visible {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+  outline: 3px solid #f59e0b;
+  outline-offset: 2px;
+}
+
+/* Prevent fixed BottomNav from obscuring bottom interactive controls on <1024px viewports (V04 REJ-05) */
+@media (max-width: 1023px) {
+  body:has(nav[data-sers-bottom-nav="true"]) {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Touch-target utility for primary mobile interactive controls (>=44x44px) */
+@media (max-width: 767px) {
+  .sers-touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* WCAG 2.3.3 Reduced Motion Support */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -183,8 +271,29 @@
   transform-origin: top center;
 }
 
-/* طباعة */
+/* طباعة A4 نظيفة بدون تأثيرات زخرفية أو شرائط عائمة */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding-bottom: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+  }
   .preview-wrapper {
     overflow: visible !important;
     padding-bottom: 0 !important;
@@ -205,7 +314,29 @@
     transform: none !important;
     margin-bottom: 0 !important;
   }
-  .no-print {
+  thead {
+    display: table-header-group;
+  }
+  tr,
+  figure,
+  blockquote,
+  .print-keep-together,
+  .signature-block,
+  [data-signature-block="true"] {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+  .no-print,
+  .sers-skip-link,
+  [data-sers-floating="true"],
+  nav[data-sers-bottom-nav="true"] {
     display: none !important;
   }
 }

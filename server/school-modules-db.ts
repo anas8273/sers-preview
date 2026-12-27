@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { isAssignmentWritableNow } from "./assignment-db";
 import {
   assets,
   memberships,
@@ -150,8 +151,8 @@ export async function assertOrgAssignmentExistsInTx(
   if (!row || row.organizationId !== organizationId) {
     throw new SchoolModuleValidationError("التكليف المحدد غير موجود في هذه المدرسة");
   }
-  const nowMs = Date.now();
-  if (row.status !== "active" || row.startsAt.getTime() > nowMs || row.endsAt.getTime() < nowMs) {
+  const now = new Date();
+  if (!isAssignmentWritableNow(row, now)) {
     throw new SchoolModuleAccessError("التكليف المحدد غير سارٍ حاليًا أو منتهٍ أو ملغى");
   }
   if (actorUserId != null && row.assigneeUserId !== actorUserId) {

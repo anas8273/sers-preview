@@ -112,3 +112,6 @@ temp/
 
 # Reproducible synthetic document acceptance output (CI artifacts)
 qa-artifacts/
+
+# Local runtime state fallback (never tracked)
+.sers-runtime/

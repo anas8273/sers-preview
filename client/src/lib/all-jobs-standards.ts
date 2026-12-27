@@ -5,6 +5,19 @@
  */
 
 import type { Standard } from "./standards-data";
+import { resolveCanonicalCriterionForModel, TEACHER_PERFORMANCE_MODEL } from "../../../shared/teacher-performance-model";
+
+function bindCanonicalIdsInPlace(roleKey: string, standards: Standard[]): Standard[] {
+  for (const std of standards) {
+    if (std.canonicalCriterionId && std.canonicalKey) continue;
+    const matched = resolveCanonicalCriterionForModel(roleKey, std.id);
+    if (matched) {
+      std.canonicalCriterionId = matched.id;
+      std.canonicalKey = matched.key;
+    }
+  }
+  return standards;
+}
 
 // ===== 1. مدير المدرسة (20 عنصر) =====
 export const PRINCIPAL_STANDARDS: Standard[] = [
@@ -705,7 +718,7 @@ export const HEALTH_COUNSELOR_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "hc-std-3", number: 3, title: "التفاعل مع أولياء الأمور", weight: 5, color: "#0891B2", icon: "👨‍👩‍👧",
+    id: "hc-std-3", number: 3, title: "التفاعل مع أولياء الأمور", weight: 10, color: "#0891B2", icon: "👨‍👩‍👧",
     items: [
       { id: "hc-3-1", text: "التواصل مع أولياء الأمور بشأن الحالات الصحية", subItems: [
         { id: "hc-3-1-1", title: "إبلاغ أولياء الأمور بالحالات الصحية", suggestedEvidence: ["سجل التواصل"] },
@@ -762,7 +775,7 @@ export const HEALTH_COUNSELOR_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "hc-std-10", number: 10, title: "تحليل نتائج المتعلمين", weight: 10, color: "#CA8A04", icon: "📊",
+    id: "hc-std-10", number: 10, title: "تحليل نتائج المتعلمين وتشخيص مستوياتهم", weight: 5, color: "#CA8A04", icon: "📊",
     items: [
       { id: "hc-10-1", text: "تحليل نتائج المتعلمين وتشخيص مستوياتهم", subItems: [
         { id: "hc-10-1-1", title: "تحليل البيانات وتقديم تغذية راجعة", suggestedEvidence: ["تقارير التحليل"] },
@@ -1039,15 +1052,17 @@ export const LAB_TECHNICIAN_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "lt-std-8", number: 8, title: "توفير مستلزمات التجارب العلمية", weight: 5, color: "#DC2626", icon: "🧪",
+    id: "lt-std-8", number: 8, title: "يُوفر المستلزمات اللازمة لأداء التجارب العلمية", weight: 5, color: "#DC2626", icon: "🧪",
     items: [
       {
-        id: "lt-8-1", text: "يوفر المستلزمات اللازمة لأداء التجارب العلمية",
+        id: "lt-8-1", text: "يوفر المستلزمات والأدوات اللازمة لأداء التجارب العلمية بشكل كافٍ ومستمر ويضمن جاهزيتها مع خطة بديلة للطوارئ",
         subItems: [
-          { id: "lt-8-1-1", title: "جرد المواد والأدوات المتوفرة", suggestedEvidence: ["كشف الجرد", "قائمة المواد"] },
-          { id: "lt-8-1-2", title: "طلب المواد والأدوات الناقصة", suggestedEvidence: ["طلبات الشراء", "محاضر الاستلام"] },
+          { id: "lt-8-1-1", title: "مقارنة الكميات الصالحة بعدد المجموعات والفصول (إثبات الكفاية دون عجز — المستوى 3+)", suggestedEvidence: ["سجل كفاية المستلزمات مقارنة بعدد المجموعات", "بيان رصد العجز والمعالجة قبل التجارب"] },
+          { id: "lt-8-1-2", title: "فحص تشغيل وجاهزية مؤرخ للأجهزة والأدوات قبل الاستخدام (المستوى 4)", suggestedEvidence: ["محضر فحص تشغيل وجاهزية مؤرخ", "سجل صلاحية الكواشف والأجهزة"] },
+          { id: "lt-8-1-3", title: "خطة بديلة موثقة للطوارئ وتعويض النقص دون انقطاع التجارب (المستوى 5)", suggestedEvidence: ["خطة بديلة للطوارئ عند نقص المستلزمات", "سجل تفعيل البدائل وطلبات التعويض الاستباقي"] },
+          { id: "lt-8-1-4", title: "حصر الاحتياجات والجرد الأولي (حد أدنى المستوى 1 — لا يثبت وحده الجاهزية)", suggestedEvidence: ["كشف حصر الاحتياجات والجرد (دليل أولي فقط)"] },
         ],
-        suggestedEvidence: ["كشف جرد المواد", "طلبات الشراء"],
+        suggestedEvidence: ["سجل مقارنة الكميات بالمجموعات (إثبات الكفاية)", "محضر فحص تشغيل وجاهزية مؤرخ", "خطة بديلة للطوارئ"],
       },
     ],
   },
@@ -1405,23 +1420,109 @@ export const SUPERVISOR_STANDARDS: Standard[] = [
   },
 ];
 
-// ===== دالة مساعدة لجلب معايير أي وظيفة =====
+// ===== 10. معلم/منسق الموهوبين (11 معيار - مربوط رسمياً بنموذج المعلم ص 14 مع شواهد إثراء وموهبة) =====
+export const GIFTED_TEACHER_STANDARDS: Standard[] = TEACHER_PERFORMANCE_MODEL.criteria.map(
+  (criterion, idx) => ({
+    id: `g-std-${idx + 1}`,
+    canonicalCriterionId: `moe-ed2-p14-c${idx + 1}`,
+    canonicalKey: criterion.key,
+    number: idx + 1,
+    title: criterion.title,
+    weight: criterion.weight,
+    color: idx % 2 === 0 ? "#0D9488" : "#4F46E5",
+    icon: "✨",
+    items: [
+      {
+        id: `g-${idx + 1}-item-1`,
+        text: `تطبيق معيار «${criterion.title}» في سياق رعاية الموهوبين والإثراء المدرسي`,
+        subItems: [
+          {
+            id: `g-${idx + 1}-1-1`,
+            title: "توثيق التطبيق الصفي أو الإثرائي للطلبة الموهوبين",
+            suggestedEvidence: [
+              "عينة من خطة أو وحدة إثرائية مطبقة مع الطلبة الموهوبين",
+              "تقرير نتائج ومخرجات الطلبة بعد التطبيق (مجهّل البيانات)",
+            ],
+          },
+          {
+            id: `g-${idx + 1}-1-2`,
+            title: "توثيق قياس الأثر والمتابعة مع الأسرة والمجتمع المهني",
+            suggestedEvidence: [
+              "محضر شراكة أو متابعة رعاية موهبة",
+              "تحليل تقدم الطلبة الموهوبين في البرامج والمسابقات",
+            ],
+          },
+        ],
+        suggestedEvidence: [
+          "سجل رعاية الموهوبين والخطة الإثرائية المطبّقة",
+          "نتائج قياس أثر البرامج الإثرائية",
+        ],
+      },
+    ],
+  }),
+);
+
+// ===== دالة مساعدة لجلب معايير أي وظيفة (تدعم المعرفات القياسية في RolePackRegistry ومعرفات التهيئة) =====
 export function getStandardsForJob(jobId: string): Standard[] {
   switch (jobId) {
-    case "principal": return PRINCIPAL_STANDARDS;
-    case "vice_principal": return VICE_PRINCIPAL_STANDARDS;
-    case "counselor": return COUNSELOR_STANDARDS;
-    case "health_counselor": return HEALTH_COUNSELOR_STANDARDS;
-    case "activity_leader": return ACTIVITY_LEADER_STANDARDS;
-    case "lab_technician": return LAB_TECHNICIAN_STANDARDS;
-    case "kindergarten": return KINDERGARTEN_STANDARDS;
-    case "supervisor": return SUPERVISOR_STANDARDS;
-    case "special_ed": return SPECIAL_ED_STANDARDS;
+    case "principal":
+      return bindCanonicalIdsInPlace("principal", PRINCIPAL_STANDARDS);
+    case "vice_principal":
+    case "deputy-academic":
+    case "deputy-student":
+    case "deputy-school":
+    case "deputy-school-affairs":
+      return bindCanonicalIdsInPlace("vice_principal", VICE_PRINCIPAL_STANDARDS);
+    case "counselor":
+    case "counselor-student":
+      return bindCanonicalIdsInPlace("counselor", COUNSELOR_STANDARDS);
+    case "health_counselor":
+    case "counselor-health":
+      return bindCanonicalIdsInPlace("health_counselor", HEALTH_COUNSELOR_STANDARDS);
+    case "activity_leader":
+    case "activity-leader":
+      return bindCanonicalIdsInPlace("activity_leader", ACTIVITY_LEADER_STANDARDS);
+    case "lab_technician":
+    case "lab-technician":
+    case "lab_tech":
+      return bindCanonicalIdsInPlace("lab_technician", LAB_TECHNICIAN_STANDARDS);
+    case "kindergarten":
+    case "kindergarten-teacher":
+      return bindCanonicalIdsInPlace("kindergarten", KINDERGARTEN_STANDARDS);
+    case "supervisor":
+    case "reviewer-supervisor":
+    case "reviewer-internal":
+      return SUPERVISOR_STANDARDS;
+    case "special_ed":
+    case "special-ed-teacher":
+    case "sped_teacher":
+      return bindCanonicalIdsInPlace("special_ed", SPECIAL_ED_STANDARDS);
+    case "gifted":
+    case "gifted-teacher":
+    case "gifted-coordinator":
+    case "gifted_coord":
+      return GIFTED_TEACHER_STANDARDS;
     default: return [];
   }
 }
 
-// ===== 9. معلم/ة التربية الخاصة (11 معيار - نفس هيكل المعلم مع تعديل الشواهد الفرعية) =====
+// ===== الأرشيف التاريخي غير الإتلافي للأوزان القديمة قبل توثيق الإصدار الثاني (A01 / A02 / A37) =====
+export const LEGACY_HEALTH_COUNSELOR_WEIGHTS_V1: Readonly<Record<string, number>> = {
+  "hc-std-1": 10, "hc-std-2": 10, "hc-std-3": 5, "hc-std-4": 5, "hc-std-5": 5,
+  "hc-std-6": 5, "hc-std-7": 5, "hc-std-8": 5, "hc-std-9": 5, "hc-std-10": 10,
+  "hc-std-11": 5, "hc-std-12": 15, "hc-std-13": 5, "hc-std-14": 10,
+};
+
+export const LEGACY_SPECIAL_ED_META_V1 = {
+  version: "legacy-v1-pre-moe-ed2",
+  weights: {
+    "se-std-1": 10, "se-std-2": 10, "se-std-3": 5, "se-std-4": 15, "se-std-5": 10,
+    "se-std-6": 10, "se-std-7": 10, "se-std-8": 5, "se-std-9": 5, "se-std-10": 10, "se-std-11": 10,
+  },
+  criterion9TitleAr: "التقييم والتشخيص وإدارة السلوك",
+} as const;
+
+// ===== 9. معلم/ة التربية الخاصة (11 معيار - مربوط رسمياً بنموذج المعلم ص 14 مع شواهد تخصصية مساندة للتربية الخاصة) =====
 export const SPECIAL_ED_STANDARDS: Standard[] = [
   {
     id: "se-std-1", number: 1, title: "أداء الواجبات الوظيفية", weight: 10, color: "#059669", icon: "📋",
@@ -1542,7 +1643,7 @@ export const SPECIAL_ED_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "se-std-3", number: 3, title: "التفاعل مع أولياء الأمور", weight: 5, color: "#0284C7", icon: "👨‍👩‍👧",
+    id: "se-std-3", number: 3, title: "التفاعل مع أولياء الأمور", weight: 10, color: "#0284C7", icon: "👨‍👩‍👧",
     items: [
       {
         id: "se-3-item-1", text: "التواصل المستمر مع أولياء أمور الطلاب ذوي الإعاقة",
@@ -1577,7 +1678,7 @@ export const SPECIAL_ED_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "se-std-4", number: 4, title: "التنويع في استراتيجيات التدريس", weight: 15, color: "#D97706", icon: "🎯",
+    id: "se-std-4", number: 4, title: "التنويع في استراتيجيات التدريس", weight: 10, color: "#D97706", icon: "🎯",
     items: [
       {
         id: "se-4-item-1", text: "استخدام استراتيجيات تدريس متخصصة للتربية الخاصة",
@@ -1733,37 +1834,37 @@ export const SPECIAL_ED_STANDARDS: Standard[] = [
     ],
   },
   {
-    id: "se-std-9", number: 9, title: "التقييم والتشخيص وإدارة السلوك", weight: 5, color: "#EA580C", icon: "📊",
+    id: "se-std-9", number: 9, title: "الإدارة الصفية", weight: 5, color: "#EA580C", icon: "🎓",
     items: [
       {
-        id: "se-9-item-1", text: "إجراء التقييم التشخيصي الشامل",
+        id: "se-9-item-1", text: "تنظيم الروتين الصفي وإدارة وقت الحصص والجلسات الفردية",
         subItems: [
-          { id: "se-9-1-1", title: "تطبيق أدوات التقييم والمقاييس المقننة", suggestedEvidence: ["نماذج من أدوات التقييم", "تقارير التشخيص"] },
-          { id: "se-9-1-2", title: "إعداد تقارير تشخيصية شاملة", suggestedEvidence: ["تقرير تشخيصي", "ملخص نتائج التقييم"] },
+          { id: "se-9-1-1", title: "إعداد روتين صفي واضح وقواعد منظمة لغرفة المصادر والفصل", suggestedEvidence: ["ميثاق وقواعد الصف البصرية", "جدول تنظيم وقت الجلسات"] },
+          { id: "se-9-1-2", title: "استثمار وقت الحصة والانتقال السلس بين الأنشطة المكيّفة", suggestedEvidence: ["بطاقة ملاحظة إدارة الوقت", "سجل تنفيذ الجلسات وفق الجدول"] },
         ],
-        suggestedEvidence: ["أدوات التقييم المستخدمة", "التقارير التشخيصية"],
+        suggestedEvidence: ["ميثاق الصف والروتين اليومي", "سجل تنظيم وقت الجلسات"],
       },
       {
-        id: "se-9-item-2", text: "تطبيق برامج التعديل السلوكي",
+        id: "se-9-item-2", text: "تطبيق خطط تعديل السلوك وتعزيز السلوك الإيجابي للطلاب ذوي الإعاقة",
         subItems: [
-          { id: "se-9-2-1", title: "إعداد خطط تعديل السلوك الفردية", suggestedEvidence: ["خطة تعديل السلوك", "سجل رصد السلوك"] },
-          { id: "se-9-2-2", title: "تنفيذ ومتابعة برامج التعديل السلوكي", suggestedEvidence: ["سجل المتابعة", "رسوم بيانية لتغير السلوك"] },
+          { id: "se-9-2-1", title: "إعداد خطط تعديل السلوك الفردية الداعمة للانضباط الصفي", suggestedEvidence: ["خطة تعديل السلوك", "سجل رصد السلوك"] },
+          { id: "se-9-2-2", title: "تنفيذ أساليب التعزيز الإيجابي ومعالجة المواقف السلوكية تربويًا", suggestedEvidence: ["نظام التعزيز الصفي", "سجل متابعة التحسن السلوكي"] },
         ],
-        suggestedEvidence: ["خطط تعديل السلوك", "سجلات رصد السلوك"],
+        suggestedEvidence: ["خطط تعديل السلوك", "سجل التعزيز الإيجابي"],
       },
       {
-        id: "se-9-item-3", text: "التقييم المستمر وقياس التقدم",
+        id: "se-9-item-3", text: "ضبط الانضباط الصفي وتطبيق قواعد السلوك والمواظبة بمرونة تربوية",
         subItems: [
-          { id: "se-9-3-1", title: "قياس التقدم بشكل دوري ومنتظم", suggestedEvidence: ["بيانات القياس الدوري", "رسوم بيانية للتقدم"] },
+          { id: "se-9-3-1", title: "تطبيق قواعد السلوك والمواظبة مع مراعاة خصائص المتعلمين", suggestedEvidence: ["سجل الانضباط الصفي", "تقرير معالجة المواقف الصفية"] },
         ],
-        suggestedEvidence: ["بيانات القياس الدوري", "تقارير التقدم"],
+        suggestedEvidence: ["سجل الانضباط الصفي", "تقارير إدارة المواقف الصفية"],
       },
       {
-        id: "se-9-item-4", text: "متابعة الحضور والغياب وتوثيق الملاحظات",
+        id: "se-9-item-4", text: "متابعة الحضور والغياب وإشراك جميع الطلاب في بيئة صفية منظمة",
         subItems: [
-          { id: "se-9-4-1", title: "رصد الحضور والغياب وتوثيق الملاحظات اليومية", suggestedEvidence: ["سجل الحضور والغياب", "سجل الملاحظات اليومية"] },
+          { id: "se-9-4-1", title: "رصد الحضور والغياب وتنظيم مشاركة جميع الطلاب بعدالة", suggestedEvidence: ["سجل الحضور والغياب", "سجل الملاحظات الصفية اليومية"] },
         ],
-        suggestedEvidence: ["سجل الحضور والغياب", "سجل الملاحظات"],
+        suggestedEvidence: ["سجل الحضور والغياب", "سجل الملاحظات الصفية"],
       },
     ],
   },

@@ -5,6 +5,7 @@
  */
 import {
   Document,
+  ExternalHyperlink,
   Packer,
   Paragraph,
   TextRun,
@@ -18,6 +19,7 @@ import {
   ImageRun,
   HeadingLevel,
   ShadingType,
+  UnderlineType,
   VerticalAlign,
   Header,
   Footer,
@@ -116,6 +118,34 @@ function lightenHex(hex: string, mix = 0.85): string {
   const lg = Math.round(g + (255 - g) * mix);
   const lb = Math.round(b + (255 - b) * mix);
   return lr.toString(16).padStart(2, '0') + lg.toString(16).padStart(2, '0') + lb.toString(16).padStart(2, '0');
+}
+
+function safeDocxHttpUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function buildActiveDocxLink(url: string, label?: string, size = 18): ExternalHyperlink {
+  const display = label?.trim() || url;
+  return new ExternalHyperlink({
+    link: url,
+    children: [
+      new TextRun({
+        text: display,
+        font: "Cairo",
+        size,
+        color: "0563C1",
+        underline: { type: UnderlineType.SINGLE, color: "0563C1" },
+      }),
+    ],
+  });
 }
 
 function createBorder(color: string, size = 6) {
@@ -372,20 +402,23 @@ function buildSingleEvidenceDoc(data: DocxExportData): Document {
           })],
         }));
       } else if (ev.type === 'link' && ev.link) {
+        const validLink = safeDocxHttpUrl(ev.link);
         children.push(new Paragraph({
           alignment: AlignmentType.RIGHT,
+          bidirectional: true,
           spacing: { before: 60, after: 60 },
           bullet: { level: 0 },
-          children: [new TextRun({
-            text: `رابط: ${ev.link}`,
-            font: 'Cairo',
-            size: 20,
-            color: '0066cc',
-          })],
+          children: [
+            new TextRun({ text: 'رابط الشاهد: ', font: 'Cairo', size: 20, bold: true, color: '0f172a', rightToLeft: true }),
+            validLink
+              ? buildActiveDocxLink(validLink, validLink, 20)
+              : new TextRun({ text: ev.link, font: 'Cairo', size: 20, color: '0563C1' }),
+          ],
         }));
       } else if (ev.fileName) {
         children.push(new Paragraph({
           alignment: AlignmentType.RIGHT,
+          bidirectional: true,
           spacing: { before: 60, after: 60 },
           bullet: { level: 0 },
           children: [new TextRun({
@@ -393,19 +426,20 @@ function buildSingleEvidenceDoc(data: DocxExportData): Document {
             font: 'Cairo',
             size: 20,
             color: '333333',
+            rightToLeft: true,
           })],
         }));
         if (ev.fileUrl) {
+          const validFileUrl = safeDocxHttpUrl(ev.fileUrl);
           children.push(new Paragraph({
             alignment: AlignmentType.RIGHT,
             spacing: { before: 20, after: 60 },
             indent: { left: convertInchesToTwip(0.5) },
-            children: [new TextRun({
-              text: ev.fileUrl,
-              font: 'Cairo',
-              size: 18,
-              color: '0066cc',
-            })],
+            children: [
+              validFileUrl
+                ? buildActiveDocxLink(validFileUrl, validFileUrl, 18)
+                : new TextRun({ text: ev.fileUrl, font: 'Cairo', size: 18, color: '0563C1' }),
+            ],
           }));
         }
       }
@@ -677,20 +711,36 @@ function buildFullReportDoc(data: DocxExportData): Document {
               children: [new TextRun({ text: ev.text, font: 'Cairo', size: 18, color: '333333' })],
             }));
           } else if (ev.type === 'link' && ev.link) {
+            const validLink = safeDocxHttpUrl(ev.link);
             sectionChildren.push(new Paragraph({
               alignment: AlignmentType.RIGHT,
-              spacing: { before: 40, after: 40 },
-              bullet: { level: 0 },
-              children: [new TextRun({ text: `رابط: ${ev.link}`, font: 'Cairo', size: 18, color: '0066cc' })],
-            }));
-          } else if (ev.fileName) {
-            sectionChildren.push(new Paragraph({
-              alignment: AlignmentType.RIGHT,
+              bidirectional: true,
               spacing: { before: 40, after: 40 },
               bullet: { level: 0 },
               children: [
-                new TextRun({ text: `ملف: ${ev.fileName}`, font: 'Cairo', size: 18, color: '333333' }),
-                ...(ev.fileUrl ? [new TextRun({ text: ` (${ev.fileUrl})`, font: 'Cairo', size: 16, color: '0066cc' })] : []),
+                new TextRun({ text: 'رابط الشاهد: ', font: 'Cairo', size: 18, bold: true, color: '0f172a', rightToLeft: true }),
+                validLink
+                  ? buildActiveDocxLink(validLink, validLink, 18)
+                  : new TextRun({ text: ev.link, font: 'Cairo', size: 18, color: '0563C1' }),
+              ],
+            }));
+          } else if (ev.fileName) {
+            const validFileUrl = safeDocxHttpUrl(ev.fileUrl);
+            sectionChildren.push(new Paragraph({
+              alignment: AlignmentType.RIGHT,
+              bidirectional: true,
+              spacing: { before: 40, after: 40 },
+              bullet: { level: 0 },
+              children: [
+                new TextRun({ text: `ملف: ${ev.fileName}`, font: 'Cairo', size: 18, color: '333333', rightToLeft: true }),
+                ...(validFileUrl
+                  ? [
+                      new TextRun({ text: ' — ', font: 'Cairo', size: 16, color: '64748b' }),
+                      buildActiveDocxLink(validFileUrl, validFileUrl, 16),
+                    ]
+                  : ev.fileUrl
+                    ? [new TextRun({ text: ` (${ev.fileUrl})`, font: 'Cairo', size: 16, color: '0563C1' })]
+                    : []),
               ],
             }));
           }

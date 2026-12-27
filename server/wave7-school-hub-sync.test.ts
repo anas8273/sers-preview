@@ -5,6 +5,8 @@ import type { TrpcContext } from "./_core/context";
 import {
   SCHOOL_HUB_LIMITS,
   SchoolHubAccessError,
+  SchoolHubConflictError,
+  SchoolHubScopeRequiredError,
   SchoolHubUnavailableError,
   getSchoolHubStateForUser,
   resolveSchoolHubScope,
@@ -15,7 +17,13 @@ import {
 import { schoolExecutiveHubStates } from "../drizzle/school-modules";
 import { createInitialCommitteesState } from "../shared/school-committees";
 
-type MockMembership = { userId: number; organizationId: number; orgName: string; active: boolean };
+type MockMembership = {
+  userId: number;
+  organizationId: number;
+  orgName: string;
+  role: "owner" | "admin" | "reviewer" | "member";
+  active: boolean;
+};
 type MockHubRow = {
   scopeKey: string;
   organizationId: number | null;
@@ -29,25 +37,36 @@ const mockState = vi.hoisted(() => ({
   dbAvailable: true,
   memberships: [] as MockMembership[],
   hubRows: new Map<string, MockHubRow>(),
+  lastScopeKey: null as string | null,
+  lastMembershipQuery: { userId: 0, requestedOrgId: undefined as number | undefined },
 }));
 
 function createFakeDb() {
-  return {
+  const makeQueryable = <T,>(rows: T[]) => {
+    const promise = Promise.resolve(rows);
+    const chain: any = {
+      for: async () => rows,
+      then: promise.then.bind(promise),
+      catch: promise.catch.bind(promise),
+      finally: promise.finally.bind(promise),
+    };
+    return chain;
+  };
+
+  const fakeTx: any = {
     select: (_fields?: unknown) => ({
       from: (table: unknown) => {
         if (table === schoolExecutiveHubStates) {
           return {
             where: (_cond: unknown) => ({
-              limit: async (_n: number) => {
-                // Locate the single matching scopeKey via current lookup helper
+              limit: (_n: number) => {
                 const key = mockState.lastScopeKey;
                 const row = key ? mockState.hubRows.get(key) : undefined;
-                return row ? [row] : [];
+                return makeQueryable(row ? [row] : []);
               },
             }),
           };
         }
-        // memberships + organizations join
         return {
           innerJoin: (_other: unknown, _on: unknown) => ({
             where: (_cond: unknown) => {
@@ -58,14 +77,14 @@ function createFakeDb() {
                   .sort((a, b) => a.orgName.localeCompare(b.orgName) || a.organizationId - b.organizationId);
                 if (requestedOrgId !== undefined) {
                   const hit = active.find(m => m.organizationId === requestedOrgId);
-                  return hit ? [{ organizationId: hit.organizationId }] : [];
+                  return hit ? [{ organizationId: hit.organizationId, role: hit.role }] : [];
                 }
-                return active[0] ? [{ organizationId: active[0].organizationId }] : [];
+                return active.map(m => ({ organizationId: m.organizationId, role: m.role }));
               };
               return {
-                limit: async (_n: number) => runLookup(),
+                limit: (_n: number) => makeQueryable(runLookup()),
                 orderBy: (..._args: unknown[]) => ({
-                  limit: async (_n: number) => runLookup(),
+                  limit: (_n: number) => makeQueryable(runLookup()),
                 }),
               };
             },
@@ -80,30 +99,52 @@ function createFakeDb() {
         updatedByUserId: number;
         stateJson: unknown;
         version: number;
-      }) => ({
-        onDuplicateKeyUpdate: async (_cfg: unknown) => {
-          const existing = mockState.hubRows.get(vals.scopeKey);
+      }) => {
+        const execInsert = async () => {
           const nextRow: MockHubRow = {
             scopeKey: vals.scopeKey,
             organizationId: vals.organizationId,
             updatedByUserId: vals.updatedByUserId,
             stateJson: vals.stateJson,
-            version: existing ? existing.version + 1 : vals.version,
+            version: vals.version,
             updatedAt: new Date("2026-12-09T02:15:00.000Z"),
           };
           mockState.hubRows.set(vals.scopeKey, nextRow);
           mockState.lastScopeKey = vals.scopeKey;
+          return [{ insertId: 1, affectedRows: 1 }];
+        };
+        const p: any = execInsert();
+        p.onDuplicateKeyUpdate = async () => execInsert();
+        return p;
+      },
+    }),
+    update: (_table: unknown) => ({
+      set: (vals: {
+        organizationId: number | null;
+        updatedByUserId: number;
+        stateJson: unknown;
+      }) => ({
+        where: async () => {
+          const key = mockState.lastScopeKey;
+          const existing = key ? mockState.hubRows.get(key) : undefined;
+          if (!existing || !key) return [{ affectedRows: 0 }];
+          mockState.hubRows.set(key, {
+            ...existing,
+            organizationId: vals.organizationId,
+            updatedByUserId: vals.updatedByUserId,
+            stateJson: vals.stateJson,
+            version: existing.version + 1,
+            updatedAt: new Date("2026-12-09T02:16:00.000Z"),
+          });
+          return [{ affectedRows: 1 }];
         },
       }),
     }),
+    transaction: async (fn: (tx: any) => Promise<unknown>) => fn(fakeTx),
   };
-}
 
-// Track query parameters cleanly by spying on eq() inputs or passing explicit context
-Object.assign(mockState, {
-  lastScopeKey: null as string | null,
-  lastMembershipQuery: { userId: 0, requestedOrgId: undefined as number | undefined },
-});
+  return fakeTx;
+}
 
 vi.mock("./db", async importOriginal => {
   const actual = await importOriginal<typeof import("./db")>();
@@ -197,13 +238,15 @@ describe("Wave 7 — School Executive Hub Multi-User MySQL Cloud Sync", () => {
   beforeEach(() => {
     mockState.dbAvailable = true;
     mockState.memberships = [
-      { userId: 10, organizationId: 7, orgName: "مدرسة الملك عبدالعزيز", active: true },
-      { userId: 11, organizationId: 7, orgName: "مدرسة الملك عبدالعزيز", active: true },
-      { userId: 20, organizationId: 9, orgName: "مدرسة أخرى", active: true },
+      { userId: 10, organizationId: 7, orgName: "مدرسة الملك عبدالعزيز", role: "owner", active: true },
+      { userId: 11, organizationId: 7, orgName: "مدرسة الملك عبدالعزيز", role: "admin", active: true },
+      { userId: 12, organizationId: 7, orgName: "مدرسة الملك عبدالعزيز", role: "member", active: true },
+      { userId: 20, organizationId: 9, orgName: "مدرسة أخرى", role: "owner", active: true },
     ];
     mockState.hubRows.clear();
-    (mockState as { lastScopeKey: string | null }).lastScopeKey = null;
+    mockState.lastScopeKey = null;
   });
+
   it("validates well-formed hub states with and without optional header", () => {
     const valid = buildValidState();
     const parsedWithHeader = schoolHubStateSchema.safeParse(valid);
@@ -339,68 +382,84 @@ describe("Wave 7 — School Executive Hub Multi-User MySQL Cloud Sync", () => {
     expect(pageSrc).toContain("window.localStorage.setItem(STORAGE_KEY");
   });
 
-  it("enforces org membership isolation, supports multi-user org sharing, and increments version on save", async () => {
+  it("enforces org membership isolation, write role authorization (X003), and CAS expectedVersion (A14)", async () => {
     const valid = buildValidState();
 
-    // Principal (user 10) saves to org 7
-    (mockState as { lastMembershipQuery: { userId: number; requestedOrgId?: number } }).lastMembershipQuery = {
-      userId: 10,
-      requestedOrgId: 7,
-    };
-    const save1 = await saveSchoolHubStateForUser(10, valid, 7);
+    // Principal (owner, user 10) saves initial state (expectedVersion: 0) to org 7
+    mockState.lastMembershipQuery = { userId: 10, requestedOrgId: 7 };
+    const save1 = await saveSchoolHubStateForUser(10, valid, 7, 0);
     expect(save1.scopeKey).toBe("org:7");
     expect(save1.organizationId).toBe(7);
     expect(save1.scopeLabel).toBe("سحابة المدرسة المشتركة");
     expect(save1.version).toBe(1);
 
-    // Vice Principal (user 11) in the same org reads the shared state
-    (mockState as { lastMembershipQuery: { userId: number; requestedOrgId?: number } }).lastMembershipQuery = {
-      userId: 11,
-      requestedOrgId: 7,
-    };
-    (mockState as { lastScopeKey: string | null }).lastScopeKey = "org:7";
+    // Vice Principal (admin, user 11) in the same org reads the shared state
+    mockState.lastMembershipQuery = { userId: 11, requestedOrgId: 7 };
+    mockState.lastScopeKey = "org:7";
     const readByVp = await getSchoolHubStateForUser(11, 7);
     expect(readByVp.scopeKey).toBe("org:7");
     expect(readByVp.version).toBe(1);
+    expect(readByVp.canWrite).toBe(true);
     expect(readByVp.updatedByUserId).toBe(10);
     expect(readByVp.state?.circulars[0]?.title).toBe(valid.circulars[0].title);
 
-    // Vice Principal updates state -> version increments to 2
+    // Vice Principal updates state with matching expectedVersion: 1 -> version increments to 2
     const updatedState: SchoolHubState = {
       ...valid,
       circulars: [{ ...valid.circulars[0], title: "تعميم محدث من الوكيل" }],
     };
-    const save2 = await saveSchoolHubStateForUser(11, updatedState, 7);
+    const save2 = await saveSchoolHubStateForUser(11, updatedState, 7, 1);
     expect(save2.version).toBe(2);
 
+    // Stale editor (user 10 still on version 1) is rejected with CONFLICT (A14 CAS)
+    mockState.lastMembershipQuery = { userId: 10, requestedOrgId: 7 };
+    await expect(saveSchoolHubStateForUser(10, valid, 7, 1)).rejects.toBeInstanceOf(
+      SchoolHubConflictError,
+    );
+
+    // Ordinary member (user 12) can read but CANNOT overwrite school hub state (X003)
+    mockState.lastMembershipQuery = { userId: 12, requestedOrgId: 7 };
+    const readByMember = await getSchoolHubStateForUser(12, 7);
+    expect(readByMember.canWrite).toBe(false);
+    await expect(saveSchoolHubStateForUser(12, valid, 7, 2)).rejects.toBeInstanceOf(
+      SchoolHubAccessError,
+    );
+
     // Outsider (user 20, member of org 9 only) tries to access org 7 -> FORBIDDEN
-    (mockState as { lastMembershipQuery: { userId: number; requestedOrgId?: number } }).lastMembershipQuery = {
-      userId: 20,
-      requestedOrgId: 7,
-    };
+    mockState.lastMembershipQuery = { userId: 20, requestedOrgId: 7 };
     await expect(resolveSchoolHubScope(20, 7)).rejects.toBeInstanceOf(SchoolHubAccessError);
     const outsiderCaller = appRouter.createCaller(authenticatedContext(20));
     await expect(outsiderCaller.domain.schoolHub.getState({ organizationId: 7 })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
     await expect(
-      outsiderCaller.domain.schoolHub.saveState({ organizationId: 7, state: valid }),
+      outsiderCaller.domain.schoolHub.saveState({ organizationId: 7, expectedVersion: 2, state: valid }),
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
   });
 
+  it("requires explicit organizationId when user belongs to multiple schools (A14)", async () => {
+    mockState.memberships.push({
+      userId: 10,
+      organizationId: 9,
+      orgName: "مدرسة أخرى",
+      role: "admin",
+      active: true,
+    });
+    mockState.lastMembershipQuery = { userId: 10, requestedOrgId: undefined };
+    await expect(resolveSchoolHubScope(10)).rejects.toBeInstanceOf(SchoolHubScopeRequiredError);
+  });
+
   it("falls back to personal user scope when user has no organization and fails closed when DB is unavailable", async () => {
-    // User 99 has no org membership -> personal scope
-    (mockState as { lastMembershipQuery: { userId: number; requestedOrgId?: number } }).lastMembershipQuery = {
-      userId: 99,
-      requestedOrgId: undefined,
-    };
+    mockState.lastMembershipQuery = { userId: 99, requestedOrgId: undefined };
     const personalScope = await resolveSchoolHubScope(99);
-    expect(personalScope).toEqual({
+    expect(personalScope).toMatchObject({
       scopeKey: "user:99",
       organizationId: null,
       scopeLabel: "سحابة حسابك الشخصية",
+      role: "personal",
+      canWrite: true,
     });
 
     // Corrupted JSON + string timestamp in DB does not crash getSchoolHubStateForUser
@@ -412,7 +471,7 @@ describe("Wave 7 — School Executive Hub Multi-User MySQL Cloud Sync", () => {
       version: 3,
       updatedAt: "2026-12-09T02:20:00.000Z",
     });
-    (mockState as { lastScopeKey: string | null }).lastScopeKey = "user:99";
+    mockState.lastScopeKey = "user:99";
     const corruptedRead = await getSchoolHubStateForUser(99);
     expect(corruptedRead.state).toBeNull();
     expect(corruptedRead.version).toBe(3);

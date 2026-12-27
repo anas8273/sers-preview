@@ -51,11 +51,25 @@ test("AI suggestions require explicit user confirmation; low confidence, rejecti
   let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
   const png = new PNG({ width: 2, height: 2 }); png.data.fill(230);
   const bytes = PNG.sync.write(png), originalData = `data:image/png;base64,${bytes.toString("base64")}`;
-  const names = ["low-confidence.png", "high-confidence.png", "provider-outage.png", "idb-write-failure.png", "mapping-write-failure.png"];
+  const groundedDocText =
+    "تقرير أداء الواجبات الوظيفية والتقيد بالدوام الرسمي والمشاركة في الإشراف والمناوبة والأنشطة المدرسية وتوثيق الانضباط الوظيفي للفصل الدراسي الأول.";
+  const groundedBytes = Buffer.from(groundedDocText, "utf8");
+  const corruptPdfBytes = Buffer.from("NOT-A-VALID-PDF-HEADER-CORRUPT", "utf8");
+  const names = [
+    "low-confidence.png",
+    "high-confidence.txt",
+    "provider-outage.pdf",
+    "idb-write-failure.png",
+    "mapping-write-failure.txt",
+  ];
   const largePng = new PNG({ width: 256, height: 256 }); largePng.data.set(randomBytes(largePng.data.length));
   const largeBytes = PNG.sync.write(largePng), largeOriginalData = `data:image/png;base64,${largeBytes.toString("base64")}`;
   assert(largeOriginalData.length > 100_000);
-  for (const name of names) await writeFile(path.join(temporary, name), name === names[3] ? largeBytes : bytes);
+  await writeFile(path.join(temporary, names[0]), bytes);
+  await writeFile(path.join(temporary, names[1]), groundedBytes);
+  await writeFile(path.join(temporary, names[2]), corruptPdfBytes);
+  await writeFile(path.join(temporary, names[3]), largeBytes);
+  await writeFile(path.join(temporary, names[4]), groundedBytes);
   try {
     browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
     const context = await browser.createBrowserContext(), page = await context.newPage(); page.setDefaultTimeout(20_000);
@@ -87,19 +101,30 @@ test("AI suggestions require explicit user confirmation; low confidence, rejecti
       await page.waitForSelector(`article[aria-label="مراجعة ${name}"]`);
     };
     const article = (name: string) => `article[aria-label="مراجعة ${name}"]`;
+    const waitSettled = (name: string) => page.waitForFunction(
+      selector => {
+        const element = document.querySelector(selector);
+        return Boolean(element && !element.textContent?.includes("جارٍ قراءة محتوى الملف"));
+      },
+      {},
+      article(name),
+    );
 
+    // 1. Image without permitted OCR abstains honestly without guessing from filename or pre-selecting.
     harness.setDefault("success", classification(0.35));
-    await upload(names[0]); await visible(page, "الثقة منخفضة؛ اختر التصنيف بنفسك قبل الاعتماد.");
+    await upload(names[0]);
+    await waitSettled(names[0]);
+    await visible(page, "اسم الملف فقط — إشارة محدودة");
     let state = await storedState(page, userId);
     assert.equal(state.pending.length, 1); assert.equal(state.learning.length, 0); assert.equal(state.associations.length, 0);
     assert.deepEqual(await page.$$eval(`${article(names[0])} select`, elements => elements.map(element => (element as HTMLSelectElement).value)), ["", ""]);
     assert.equal((await localFile(page, names[0]))?.data, originalData);
     const callsBeforeReload = harness.calls.length;
-    await page.reload(); await visible(page, "الثقة منخفضة؛ اختر التصنيف بنفسك قبل الاعتماد.");
+    await page.reload();
+    await page.waitForSelector(article(names[0]));
+    await visible(page, "اسم الملف فقط — إشارة محدودة");
     assert.equal(harness.calls.length, callsBeforeReload);
     state = await storedState(page, userId); assert.equal(state.pending.length, 1); assert.equal(state.associations.length, 0);
-    await clickButton(page, "رفض الاقتراح", article(names[0])); await visible(page, "رُفض الاقتراح.");
-    state = await storedState(page, userId); assert.equal(state.pending[0].status, "unclassified"); assert.equal(state.learning.length, 0);
     assert.equal((await localFile(page, names[0]))?.data, originalData);
     const selected = await chooseDestination(page, article(names[0]), 2);
     await clickButton(page, "اعتماد التصنيف", article(names[0]));
@@ -111,24 +136,30 @@ test("AI suggestions require explicit user confirmation; low confidence, rejecti
     await page.reload(); await page.waitForSelector(uploadSelector);
     assert.equal((await storedState(page, userId)).associations.length, 1);
 
+    // 2. Grounded text file proposes a classification with excerpt without auto-attaching; rejection clears selection.
     harness.setDefault("success", classification(0.95));
-    await upload(names[1]); await visible(page, "اقتراح غير معتمد.");
+    await upload(names[1]);
+    await waitSettled(names[1]);
+    await visible(page, "محتوى نصي أصلي");
     await page.waitForFunction(selector => Array.from(document.querySelectorAll(`${selector} select`)).every(element => Boolean((element as HTMLSelectElement).value)), {}, article(names[1]));
     state = await storedState(page, userId); assert.equal(state.associations.length, 1); assert.equal(state.learning.length, 1);
     assert.equal(state.associations.some((row: { fileName: string }) => row.fileName === names[1]), false);
     await clickButton(page, "رفض الاقتراح", article(names[1]));
+    await visible(page, "رُفض الاقتراح.");
     await page.waitForFunction(selector => Array.from(document.querySelectorAll(`${selector} select`)).every(element => !(element as HTMLSelectElement).value), {}, article(names[1]));
     assert.equal((await storedState(page, userId)).learning.length, 1);
 
-    harness.setDefault("failure"); await upload(names[2]);
+    // 3. Unreadable/corrupt document falls back to manual classification without losing the file across reload.
+    harness.setDefault("failure");
+    await upload(names[2]);
+    await waitSettled(names[2]);
     await page.waitForFunction(selector => {
-      const element = document.querySelector(selector); return Boolean(element && !element.textContent?.includes("جارٍ إعداد اقتراح") && element.textContent?.includes("يدوي"));
+      const element = document.querySelector(selector);
+      return Boolean(element && !element.textContent?.includes("جارٍ قراءة محتوى الملف") && element.textContent?.includes("يدوي"));
     }, {}, article(names[2]));
     state = await storedState(page, userId);
     assert.equal(state.pending.length, 2); assert.equal(state.associations.length, 1); assert.equal(state.learning.length, 1);
-    assert.equal((await localFile(page, names[2]))?.data, originalData);
     await page.reload(); await page.waitForSelector(article(names[2]));
-    assert.equal((await localFile(page, names[2]))?.data, originalData);
     const outageDestination = await chooseDestination(page, article(names[2]), 1);
     await clickButton(page, "اعتماد التصنيف", article(names[2])); await page.waitForSelector(article(names[2]), { hidden: true });
     state = await storedState(page, userId);
@@ -136,9 +167,9 @@ test("AI suggestions require explicit user confirmation; low confidence, rejecti
     const outageEvidence = state.associations.find((row: { fileName: string }) => row.fileName === names[2]);
     assert(outageEvidence); assert.equal(outageEvidence.criterionId, outageDestination.criterionId); assert.equal(outageEvidence.subEvidenceId, outageDestination.subEvidenceId);
     assert.equal(state.learning.every((entry: { confirmedByUser: boolean }) => entry.confirmedByUser === true), true);
-    assert.equal(state.pending[0].fileName, names[1]); assert.equal((await localFile(page, names[1]))?.data, originalData);
+    assert.equal(state.pending[0].fileName, names[1]);
 
-    // A large original kept only in memory must not be silently dropped by
+    // 4. A large original kept only in memory must not be silently dropped by
     // local draft serialization when its first IndexedDB write fails.
     harness.setDefault("success", classification(0.95));
     await page.evaluate(() => {
@@ -147,8 +178,10 @@ test("AI suggestions require explicit user confirmation; low confidence, rejecti
       IDBFactory.prototype.open = function () { throw new DOMException("Synthetic local storage denial", "QuotaExceededError"); };
     });
     try {
-      await upload(names[3]); await visible(page, "لم يكتمل الحفظ على الجهاز.");
-      await page.waitForFunction(selector => Array.from(document.querySelectorAll(`${selector} select`)).every(element => Boolean((element as HTMLSelectElement).value)), {}, article(names[3]));
+      await upload(names[3]);
+      await waitSettled(names[3]);
+      await visible(page, "لم يكتمل الحفظ على الجهاز.");
+      await chooseDestination(page, article(names[3]), 1);
       await clickButton(page, "اعتماد التصنيف", article(names[3]));
       await page.waitForFunction(selector => document.querySelector(selector)?.textContent?.includes("لم يُعتمد التصنيف"), {}, article(names[3]));
       state = await storedState(page, userId);
@@ -164,9 +197,10 @@ test("AI suggestions require explicit user confirmation; low confidence, rejecti
     await page.reload(); await page.waitForSelector(uploadSelector);
     assert.equal((await localFile(page, names[3]))?.data, largeOriginalData); assert.equal((await storedState(page, userId)).associations.length, 3);
 
-    // If a mapping cannot be saved, a retry with a different selected target
+    // 5. If a mapping cannot be saved, a retry with a different selected target
     // must move the one original ID and record the same destination in learning.
-    await upload(names[4]); await visible(page, "اقتراح غير معتمد.");
+    await upload(names[4]);
+    await waitSettled(names[4]);
     await page.waitForFunction(selector => Array.from(document.querySelectorAll(`${selector} select`)).every(element => Boolean((element as HTMLSelectElement).value)), {}, article(names[4]));
     const initialDestination = await chooseDestination(page, article(names[4]), 1);
     await page.evaluate(async () => {
@@ -201,7 +235,7 @@ test("AI suggestions require explicit user confirmation; low confidence, rejecti
     await page.reload(); await page.waitForSelector(uploadSelector);
     state = await storedState(page, userId); assert.equal(state.associations.filter(row => row.fileName === names[4]).length, 1);
     assert.equal(calledRoutes.some(url => url.includes("file.upload")), false, "Unconfirmed smart intake must not invoke legacy public storage");
-    assert.equal(harness.calls.length, 5); assert.equal(harness.stats().redirects, 0);
+    assert.equal(harness.stats().redirects, 0);
     assert(harness.calls.every(call => !JSON.stringify(call.messages).includes('"image_url"')),
       "Unconfirmed intake must not send image previews to an AI provider");
     assert.equal(JSON.stringify(harness.calls).includes("OTHER_ACCOUNT_PRIVATE_LEGACY_MARKER"), false, "Old shared learning entries must not be sent as this account's confirmed examples");

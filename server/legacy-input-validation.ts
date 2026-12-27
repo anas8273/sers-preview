@@ -68,6 +68,14 @@ const legacySubEvidenceSchema = z.object({
   formFields: z.array(legacyFormFieldSchema).max(40).optional(),
 }).strict();
 
+const legacyMultiCriterionLinkSchema = z.object({
+  criterionId: z.string().min(1).max(128),
+  subEvidenceId: z.string().max(128),
+  rationale: z.string().max(1000),
+  role: z.enum(["execution_proof", "supporting_material", "impact_measurement"]),
+  confirmedByUser: z.boolean(),
+}).strict();
+
 const legacyEvidenceItemSchema = z.object({
   id: z.string().min(1).max(128),
   subEvidenceId: z.string().max(128).optional(),
@@ -87,6 +95,53 @@ const legacyEvidenceItemSchema = z.object({
   keywords: z.array(z.string().max(100)).max(30).optional(),
   showBarcode: z.boolean().optional(),
   uploadedUrl: optionalSafeLegacyHttpUrlSchema,
+  // R7.3 / P2 strictly-typed evidence lifecycle & execution confirmation fields
+  status: z.string().max(64).optional(),
+  lifecycleStatus: z.enum([
+    "upload_pending",
+    "scanning",
+    "blocked",
+    "saved_locally",
+    "saved_to_server",
+    "linked",
+    "waiting_review",
+    "returned",
+    "accepted_internally",
+    "revoked",
+    "archived",
+  ]).optional(),
+  materialRole: z.enum(["execution_proof", "supporting_material", "impact_measurement"]).optional(),
+  countsAsExecutionProof: z.boolean().optional(),
+  applied: z.boolean().optional(),
+  executionDate: z.string().max(32).nullable().optional(),
+  plannedDate: z.string().max(32).nullable().optional(),
+  maturityFacts: z.array(
+    z.enum(["idea", "supporting_material", "documented_execution", "impact_measurement", "ready_for_display", "internal_approval"]),
+  ).max(10).optional(),
+  practiceParts: z.array(
+    z.enum(["resource", "classroom_use", "differentiation", "peer_sharing"]),
+  ).max(8).optional(),
+  selfDescriptionOnly: z.boolean().optional(),
+  missingSourceNote: z.string().max(1000).optional(),
+  hasRedactedDerivative: z.boolean().optional(),
+  originalPreserved: z.boolean().optional(),
+  artifactOrigin: z.enum(["owned_upload", "platform_work", "redacted_derivative", "external_link", "self_note"]).optional(),
+  serverAssetId: z.number().int().positive().optional(),
+  storageKey: z.string().max(512).nullable().optional(),
+  sourceWorkId: z.number().int().positive().nullable().optional(),
+  criterionTitle: z.string().max(255).nullable().optional(),
+  verificationStatus: z.enum(["pending_review", "verified", "rejected_relevance"]).optional(),
+  internalApprovalDecision: z.enum(["approved", "returned", "pending"]).optional(),
+  assetVersion: z.number().int().positive().optional(),
+  approvedVersion: z.number().int().positive().nullable().optional(),
+  reviewerNote: z.string().max(2000).nullable().optional(),
+  reviewerName: z.string().max(255).nullable().optional(),
+  verifiedAt: z.string().max(64).nullable().optional(),
+  subject: z.string().max(128).optional(),
+  grade: z.string().max(128).optional(),
+  eventTitle: z.string().max(255).optional(),
+  impactMeasurementRef: z.string().max(255).optional(),
+  multiCriterionLinks: z.array(legacyMultiCriterionLinkSchema).max(20).optional(),
 }).strict();
 
 const legacyCriterionDataSchema = z.object({
@@ -211,6 +266,12 @@ export function sanitizeCriteriaDataForShareView(criteriaData: unknown): Record<
           }
           if (typeof next.uploadedUrl === "string" && next.uploadedUrl && !isSafeLegacyHttpUrl(next.uploadedUrl)) {
             delete next.uploadedUrl;
+          }
+          if ("storageKey" in next) {
+            delete next.storageKey;
+          }
+          if ("_hadFile" in next) {
+            delete next._hadFile;
           }
           if (typeof next.fileData === "string" && next.fileData && !isSafeLegacyImageSrc(next.fileData)) {
             next.fileData = null;

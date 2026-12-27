@@ -131,9 +131,10 @@ function PublicOutputSession({ token }: { token: string }) {
   const schoolLogoSrc = institution?.visible && institution.schoolLogo
     ? safeImageSrc(`data:image/png;base64,${institution.schoolLogo}`)
     : null;
+  const modeQuery = isSupervisorMode ? "?mode=supervisor" : "";
   const verificationUrl = typeof window !== "undefined"
-    ? `${window.location.origin}/output/${token}`
-    : `/output/${token}`;
+    ? `${window.location.origin}/output/${token}${modeQuery}`
+    : `/output/${token}${modeQuery}`;
   const isPinProtectedVerified = Boolean(data?.visibility === "protected" || verifiedWithPin);
 
   return (
@@ -205,7 +206,7 @@ function PublicOutputSession({ token }: { token: string }) {
           <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
               <div>
-                <p className="text-xs font-bold text-teal-700">مشاركة مقيدة لبنود منتقاة فقط (ShareGrant)</p>
+                <p className="text-xs font-bold text-teal-700">مشاركة مقيدة لبنود منتقاة فقط</p>
                 <h2 className="mt-1 text-xl font-black text-slate-950">{grantData.portfolio.title}</h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -333,9 +334,22 @@ function PublicOutputSession({ token }: { token: string }) {
                   </div>
                 </div>
                 <div className="flex flex-col items-start gap-2 sm:items-end">
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs leading-6 text-emerald-800">
-                    <div className="flex items-start gap-2"><CheckCircle2 className="mt-1 h-4 w-4 shrink-0" /><span>المحتوى المعروض مأخوذ من نسخة ثابتة معتمدة، وليس من مسودة متغيرة.</span></div>
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs leading-6 text-emerald-800 max-w-sm">
+                    <div className="flex items-start gap-2">
+                      <CheckCircle2 className="mt-1 h-4 w-4 shrink-0" />
+                      <span>
+                        المحتوى المعروض مأخوذ من نسخة خادمية ثابتة معتمدة
+                        {data.integrity?.versionId ? ` (المعرّف #${data.integrity.versionId}` : ""}
+                        {data.integrity?.digestShort ? ` · البصمة ${data.integrity.digestShort})` : data.integrity?.versionId ? ")" : ""}،
+                        ولا يصادق رمز QR على أي تعديلات محلية أُجريت على ملف Word بعد التنزيل.
+                      </span>
+                    </div>
                   </div>
+                  {data.integrity?.reissueNoticeAr && (
+                    <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-bold leading-6 text-amber-900 max-w-sm">
+                      {data.integrity.reissueNoticeAr}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => setPrintCardOpen(true)}

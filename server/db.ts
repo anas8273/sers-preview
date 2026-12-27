@@ -151,17 +151,46 @@ export async function updatePortfolio(id: number, userId: number, data: Partial<
   });
 }
 
+function parseJsonColumn<T>(value: T): T {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return value;
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    return value;
+  }
+}
+
+function normalizePortfolioRow<T extends { personalInfo: unknown; criteriaData: unknown; customCriteria?: unknown }>(
+  row: T,
+): T {
+  return {
+    ...row,
+    personalInfo: parseJsonColumn(row.personalInfo),
+    criteriaData: parseJsonColumn(row.criteriaData),
+    ...("customCriteria" in row ? { customCriteria: parseJsonColumn(row.customCriteria) } : {}),
+  };
+}
+
 export async function getPortfoliosByUser(userId: number) {
   const db = await getDb();
   if (!db) return [];
-  return db.select().from(portfolios).where(eq(portfolios.userId, userId)).orderBy(desc(portfolios.updatedAt));
+  // R74-E05: Sort in memory by updatedAt DESC after filtering by userId so multi-photo
+  // JSON `criteriaData` payloads never trip MySQL ER_OUT_OF_SORTMEMORY on default sort_buffer_size.
+  const rows = await db.select().from(portfolios).where(eq(portfolios.userId, userId));
+  rows.sort((a, b) => {
+    const dt = new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    return dt !== 0 ? dt : b.id - a.id;
+  });
+  return rows.map(normalizePortfolioRow);
 }
 
 export async function getPortfolioById(id: number) {
   const db = await getDb();
   if (!db) return undefined;
   const result = await db.select().from(portfolios).where(eq(portfolios.id, id)).limit(1);
-  return result.length > 0 ? result[0] : undefined;
+  return result.length > 0 ? normalizePortfolioRow(result[0]!) : undefined;
 }
 
 export async function deletePortfolio(id: number, userId: number) {
@@ -399,17 +428,110 @@ export async function getAllPortfolios(page = 1, limit = 20, status?: string) {
   return { items, total: countResult[0]?.count ?? 0 };
 }
 
-export async function reviewPortfolio(id: number, reviewerId: number, status: string, notes: string) {
+/**
+ * P1.2 / A13 / J4 / A43: Pure governance validator for portfolio review decisions.
+ * - Blocks self-approval (BR01: portfolio owner cannot review/approve their own portfolio).
+ * - Blocks deciding an unsubmitted `draft` portfolio.
+ * - Preserves immutable historical decisions: already `approved` or `rejected` portfolios cannot be overwritten in place.
+ * - Requires a written reason (`notes`) when rejecting/returning a portfolio.
+ */
+export function validatePortfolioReviewTransition(input: {
+  portfolioUserId: number;
+  reviewerId: number;
+  currentStatus: string;
+  nextStatus: "approved" | "rejected" | "reviewed";
+  notes: string;
+}): { ok: true } | { ok: false; code: "FORBIDDEN" | "PRECONDITION_FAILED" | "CONFLICT" | "BAD_REQUEST"; message: string } {
+  if (input.portfolioUserId === input.reviewerId) {
+    return {
+      ok: false,
+      code: "FORBIDDEN",
+      message: "لا يجوز للمراجع اعتماد أو تقييم ملفه الشخصي (منع الاعتماد الذاتي).",
+    };
+  }
+  if (input.currentStatus === "draft") {
+    return {
+      ok: false,
+      code: "PRECONDITION_FAILED",
+      message: "لا يمكن إصدار قرار مراجعة لملف ما زال في حالة مسودة ولم يُقدّم بعد.",
+    };
+  }
+  if (input.currentStatus === "approved" || input.currentStatus === "rejected") {
+    return {
+      ok: false,
+      code: "CONFLICT",
+      message: "القرار التاريخي السابق لهذا الملف ثابت وغير قابل للتعديل المباشر؛ يلزم فتح دورة مراجعة جديدة.",
+    };
+  }
+  if (input.nextStatus === "rejected" && !input.notes.trim()) {
+    return {
+      ok: false,
+      code: "BAD_REQUEST",
+      message: "يلزم إدخال سبب واضح ومكتوب عند رفض الملف أو إعادته للتعديل.",
+    };
+  }
+  return { ok: true };
+}
+
+export async function reviewPortfolio(
+  id: number,
+  reviewerId: number,
+  status: "approved" | "rejected" | "reviewed",
+  notes: string,
+) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  const result = await db.update(portfolios).set({
-    status: status as any,
-    reviewNotes: notes,
-    reviewedBy: reviewerId,
-    reviewedAt: new Date(),
-  }).where(eq(portfolios.id, id));
-  assertAffectedRows(result, "ملف الإنجاز غير موجود");
-  return { success: true };
+  const cleanNotes = notes.trim();
+  return db.transaction(async tx => {
+    const [existing] = await tx
+      .select({
+        id: portfolios.id,
+        userId: portfolios.userId,
+        status: portfolios.status,
+      })
+      .from(portfolios)
+      .where(eq(portfolios.id, id))
+      .limit(1)
+      .for("update");
+    if (!existing) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "ملف الإنجاز غير موجود" });
+    }
+    const transition = validatePortfolioReviewTransition({
+      portfolioUserId: existing.userId,
+      reviewerId,
+      currentStatus: existing.status,
+      nextStatus: status,
+      notes: cleanNotes,
+    });
+    if (!transition.ok) {
+      throw new TRPCError({ code: transition.code, message: transition.message });
+    }
+    const result = await tx
+      .update(portfolios)
+      .set({
+        status,
+        reviewNotes: cleanNotes,
+        reviewedBy: reviewerId,
+        reviewedAt: new Date(),
+      })
+      .where(and(eq(portfolios.id, id), eq(portfolios.status, existing.status)));
+    assertAffectedRows(result, "تغيّرت حالة الملف أثناء المراجعة؛ أعد المحاولة");
+
+    await tx.insert(auditLogs).values({
+      actorUserId: reviewerId,
+      action: "portfolio.reviewed",
+      resourceType: "portfolio",
+      resourceId: String(id),
+      portfolioId: id,
+      metadata: {
+        previousStatus: existing.status,
+        nextStatus: status,
+        ownerUserId: existing.userId,
+        hasNotes: cleanNotes.length > 0,
+      },
+    });
+    return { success: true as const, previousStatus: existing.status, status };
+  });
 }
 
 // ─── Uploaded Files ──────────────────────────────────────

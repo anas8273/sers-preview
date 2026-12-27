@@ -4,8 +4,9 @@
  * المستخدم يدخل بيانات المادة والطلاب → رسوم بيانية تلقائية → تقرير → تصدير PDF
  */
 import { useState, useMemo, useEffect, useRef } from "react";
-import { ArrowLeft, Download, Printer, Plus, Trash2, BarChart3, PieChart, TrendingUp, Users, Eye, Upload, ScanLine, Loader2, CheckCircle2, AlertCircle, FileImage, FileSpreadsheet, Undo2 } from "lucide-react";
+import { ArrowLeft, Download, Printer, Plus, Trash2, BarChart3, PieChart, TrendingUp, Users, Eye, Upload, ScanLine, Loader2, CheckCircle2, AlertCircle, FileImage, FileSpreadsheet, Undo2, ShieldAlert, Lock } from "lucide-react";
 import { useLocation } from "wouter";
+import AppSidebar from "@/components/AppSidebar";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { OfficialHeader } from "@/components/OfficialHeader";
 import { ToolPersistenceBanner } from "@/components/ToolPersistenceBanner";
@@ -19,6 +20,13 @@ import { aiFailureMessage } from "@/lib/ai-feedback";
 import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
 import { toast } from "sonner";
 import { LOCAL_GRADE_CSV_MAX_BYTES, parseLocalGradeCsv } from "@shared/local-csv-helper";
+import {
+  analyzeValidatedGradeSet,
+  type GradeRowAttendanceStatus,
+} from "@shared/m7a-diagnostics-contracts";
+import {
+  buildRedactedGradeReportView,
+} from "@shared/grade-analysis-redaction";
 
 const GRADE_ANALYSIS_DRAFT_KEY = "sers:tool-draft:grade-analysis:v1";
 
@@ -26,6 +34,7 @@ interface Student {
   id: string;
   name: string;
   score: number | null;
+  status?: GradeRowAttendanceStatus;
 }
 
 const AI_DATA_POLICY_VERSION = "ai-data-minimization-v1";
@@ -35,7 +44,7 @@ function normalizeMaxScore(value: number): number {
 }
 
 export default function GradeAnalysis() {
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
   const [isExporting, setIsExporting] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [isScanningSheet, setIsScanningSheet] = useState(false);
@@ -55,12 +64,16 @@ export default function GradeAnalysis() {
     teacher: "",
     grade: "",
     section: "",
-    semester: "الأول",
-    year: "1446-1447",
+    semester: "",
+    year: "",
     maxScore: 100,
     school: "",
     department: "",
   });
+  const [maxScoreInput, setMaxScoreInput] = useState("100");
+  useEffect(() => {
+    setMaxScoreInput(String(subjectInfo.maxScore));
+  }, [subjectInfo.maxScore]);
 
   const [students, setStudents] = useState<Student[]>([
     { id: "1", name: "", score: null },
@@ -100,15 +113,15 @@ export default function GradeAnalysis() {
   const [diagPairSummary, setDiagPairSummary] = useState<any>(null);
   const [nafsSeries, setNafsSeries] = useState<"official" | "simulation">("official");
   const [nafsScorePercent, setNafsScorePercent] = useState(55);
+  const [reportPrivacyMode, setReportPrivacyMode] = useState<"aggregate" | "internal_named">("aggregate");
 
   const handleExportXlsx = async () => {
-    const validRows = students
-      .filter(s => s.name.trim() || s.score !== null)
-      .map(s => ({
-        studentCode: s.name.trim() || `طالب-${s.id}`,
-        score: s.score ?? "",
-      }));
-    if (validRows.length === 0) {
+    if (!gradeValidation.valid) {
+      toast.error(`لا يمكن التصدير قبل تصحيح (${gradeValidation.invalidRows.length}) درجة خارج النطاق المسموح`);
+      return;
+    }
+    const maxScore = normalizeMaxScore(subjectInfo.maxScore);
+    if (!redactedReportView || redactedReportView.xlsxExport.rows.length === 0) {
       toast.error("أدخل طالبًا واحدًا على الأقل قبل تصدير Excel");
       return;
     }
@@ -116,12 +129,11 @@ export default function GradeAnalysis() {
       const res = await exportXlsxMutation.mutateAsync({
         source: "grade-analysis",
         organizationId: activeOrgId,
-        title: subjectInfo.subject.trim() ? `تحليل نتائج ${subjectInfo.subject}` : "تحليل الدرجات",
-        columns: [
-          { header: "الطالب", key: "studentCode", width: 28 },
-          { header: "الدرجة", key: "score", width: 16 },
-        ],
-        rows: validRows,
+        title: subjectInfo.subject.trim()
+          ? `تحليل نتائج ${subjectInfo.subject} (من ${maxScore})`
+          : `تحليل الدرجات (من ${maxScore})`,
+        columns: redactedReportView.xlsxExport.columns,
+        rows: redactedReportView.xlsxExport.rows,
       });
       const bytes = Uint8Array.from(atob(res.base64), c => c.charCodeAt(0));
       const blob = new Blob([bytes], { type: res.mimeType });
@@ -266,8 +278,8 @@ export default function GradeAnalysis() {
       teacher: "",
       grade: "",
       section: "",
-      semester: "الأول",
-      year: "1446-1447",
+      semester: "",
+      year: "",
       maxScore: 100,
       school: "",
       department: "",
@@ -293,48 +305,114 @@ export default function GradeAnalysis() {
   };
 
   const updateStudent = (id: string, field: keyof Student, value: string | number | null) => {
-    const maxScore = normalizeMaxScore(subjectInfo.maxScore);
-    const normalizedValue = field === "score" && value !== null
-      ? Math.min(Math.max(Number(value) || 0, 0), maxScore)
-      : value;
-    setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, [field]: normalizedValue } : s)));
+    setStudents((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        if (field === "status") {
+          const nextStatus = (value as GradeRowAttendanceStatus) || "graded";
+          return {
+            ...s,
+            status: nextStatus,
+            score: nextStatus === "absent" || nextStatus === "exempt" ? null : s.score,
+          };
+        }
+        if (field === "score") {
+          // NEVER silently clamp out-of-range scores (A15); keep exact value so inline validation flags it.
+          const parsedScore = value === null || value === "" ? null : Number(value);
+          return {
+            ...s,
+            score: parsedScore,
+            status: parsedScore !== null ? "graded" : s.status === "absent" || s.status === "exempt" ? s.status : "ungraded",
+          };
+        }
+        return { ...s, [field]: value };
+      }),
+    );
   };
 
-  // الإحصائيات
-  const stats = useMemo(() => {
-    const validStudents = students.filter((s): s is Student & { score: number } => s.name.trim() !== "" && s.score !== null);
-    if (validStudents.length === 0) return null;
-
-    const scores = validStudents.map((s) => s.score);
+  // التحقق الموحد والإحصائيات (بدون تقليص صامت للدرجات وبحساب دقيق قبل التقريب مع حفظ رقم الصف الفعلي)
+  const gradeValidation = useMemo(() => {
     const max = normalizeMaxScore(subjectInfo.maxScore);
-    const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-    const highest = Math.max(...scores);
-    const lowest = Math.min(...scores);
-
-    const excellent = validStudents.filter((s) => (s.score / max) * 100 >= 90).length;
-    const veryGood = validStudents.filter((s) => { const p = (s.score / max) * 100; return p >= 80 && p < 90; }).length;
-    const good = validStudents.filter((s) => { const p = (s.score / max) * 100; return p >= 70 && p < 80; }).length;
-    const pass = validStudents.filter((s) => { const p = (s.score / max) * 100; return p >= 60 && p < 70; }).length;
-    const fail = validStudents.filter((s) => (s.score / max) * 100 < 60).length;
-
-    return {
-      total: validStudents.length,
-      avg: avg.toFixed(1),
-      avgPct: ((avg / max) * 100).toFixed(1),
-      highest,
-      lowest,
-      excellent,
-      veryGood,
-      good,
-      pass,
-      fail,
-      needsSupport: fail,
-      passRate: (((validStudents.length - fail) / validStudents.length) * 100).toFixed(1),
-      students: validStudents,
-    };
+    const activeStudents = students
+      .map((s, idx) => ({ ...s, rowNumber: idx + 1 }))
+      .filter(
+        s => s.name.trim() !== "" || s.score !== null || s.status === "absent" || s.status === "exempt",
+      );
+    return analyzeValidatedGradeSet({
+      maxScore: max,
+      rows: activeStudents.map(s => ({
+        id: s.id,
+        rowNumber: s.rowNumber,
+        name: s.name.trim(),
+        score: s.score,
+        status: s.status,
+      })),
+    });
   }, [students, subjectInfo.maxScore]);
 
+  const rowErrorsById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of gradeValidation.rows) {
+      if (row.id && row.error) {
+        map.set(row.id, row.error);
+      }
+    }
+    return map;
+  }, [gradeValidation.rows]);
+
+  const redactedReportView = useMemo(() => {
+    if (!gradeValidation.valid || !gradeValidation.stats) return null;
+    const activeRows = students
+      .filter(s => s.name.trim() !== "" || s.score !== null || s.status === "absent" || s.status === "exempt")
+      .map(s => ({ name: s.name, score: s.score, status: s.status }));
+    return buildRedactedGradeReportView(gradeValidation, reportPrivacyMode, {
+      subject: subjectInfo.subject,
+      grade: subjectInfo.grade,
+      section: subjectInfo.section,
+      internalRows: activeRows,
+    });
+  }, [gradeValidation, reportPrivacyMode, students, subjectInfo.grade, subjectInfo.section, subjectInfo.subject]);
+
+  const stats = useMemo(() => {
+    if (!gradeValidation.valid || !gradeValidation.stats || !redactedReportView) return null;
+    const validStudents = students.filter(
+      (s): s is Student & { score: number } =>
+        s.score !== null &&
+        s.status !== "absent" &&
+        s.status !== "exempt" &&
+        !rowErrorsById.has(s.id),
+    );
+    if (validStudents.length === 0) return null;
+
+    const s = gradeValidation.stats;
+    const fail = s.distribution.needsSupport;
+
+    return {
+      total: s.total,
+      absentCount: s.absentCount,
+      exemptCount: s.exemptCount,
+      excludedCount: s.excludedCount,
+      avg: s.average.toFixed(1),
+      avgPct: s.averagePercent.toFixed(1),
+      highest: s.highest,
+      lowest: s.lowest,
+      excellent: s.distribution.excellent,
+      veryGood: s.distribution.veryGood,
+      good: s.distribution.good,
+      pass: s.distribution.acceptable,
+      fail,
+      needsSupport: fail,
+      passRate: s.passRate.toFixed(1),
+      students: validStudents,
+      aggregateSummary: redactedReportView.aggregateSummary,
+    };
+  }, [gradeValidation, redactedReportView, rowErrorsById, students]);
+
   const handleSaveCloudSummary = async () => {
+    if (!gradeValidation.valid) {
+      toast.error(`لا يمكن الحفظ السحابي قبل تصحيح (${gradeValidation.invalidRows.length}) درجة خارج النطاق المسموح`);
+      return;
+    }
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       const saved = await saveToolDraftDurably(GRADE_ANALYSIS_DRAFT_KEY, currentDraftPayload);
       if (saved) setLastSavedAt(saved.updatedAt);
@@ -359,16 +437,8 @@ export default function GradeAnalysis() {
         toast.error("تعذر إنشاء سجل التحليل في أعمالي");
         return;
       }
-      const aggregateSummary = stats
-        ? [
-            `تحليل إحصائي مجمّع (دون أسماء طلاب لحماية الخصوصية)`,
-            subjectInfo.subject ? `المادة: ${subjectInfo.subject}` : "",
-            subjectInfo.grade ? `الصف: ${subjectInfo.grade} ${subjectInfo.section ? `(${subjectInfo.section})` : ""}` : "",
-            `العدد الكلي المقيم: ${stats.total} طالب/ـة من الدرجة العظمى ${normalizeMaxScore(subjectInfo.maxScore)}`,
-            `المتوسط الحسابي: ${stats.avg} (${stats.avgPct}%)`,
-            `نسبة النجاح: ${stats.passRate}% | أعلى درجة: ${stats.highest} | أقل درجة: ${stats.lowest}`,
-            `التوزيع: ممتاز (${stats.excellent}) · جيد جداً (${stats.veryGood}) · جيد (${stats.good}) · مقبول (${stats.pass}) · بحاجة دعم (${stats.fail})`,
-          ].filter(Boolean).join("\n")
+      const aggregateSummary = redactedReportView
+        ? redactedReportView.cloudSummaryText
         : `مسودة تحليل درجات (${subjectInfo.subject || "مادة غير محددة"}) — لم تُكتمل درجات الطلاب بعد.`;
       const existingDraft = cloudWorkId
         ? await utils.domain.reportDraft.get.fetch({ workItemId: targetWorkId }).catch(() => null)
@@ -470,24 +540,32 @@ export default function GradeAnalysis() {
   };
 
   const getGradeColor = (score: number) => {
-    const pct = (score / normalizeMaxScore(subjectInfo.maxScore)) * 100;
-    if (pct >= 90) return "#059669";
-    if (pct >= 80) return "#1a5f3f";
-    if (pct >= 70) return "#d97706";
-    if (pct >= 60) return "#ea580c";
+    const max = normalizeMaxScore(subjectInfo.maxScore);
+    if (!Number.isFinite(score) || score < 0 || score > max) return "#b91c1c";
+    const scaled = score * 100;
+    if (scaled >= max * 90) return "#059669";
+    if (scaled >= max * 80) return "#1a5f3f";
+    if (scaled >= max * 70) return "#d97706";
+    if (scaled >= max * 60) return "#ea580c";
     return "#dc2626";
   };
 
   const getGradeLabel = (score: number) => {
-    const pct = (score / normalizeMaxScore(subjectInfo.maxScore)) * 100;
-    if (pct >= 90) return "ممتاز";
-    if (pct >= 80) return "جيد جداً";
-    if (pct >= 70) return "جيد";
-    if (pct >= 60) return "مقبول";
+    const max = normalizeMaxScore(subjectInfo.maxScore);
+    if (!Number.isFinite(score) || score < 0 || score > max) return "خارج النطاق";
+    const scaled = score * 100;
+    if (scaled >= max * 90) return "ممتاز";
+    if (scaled >= max * 80) return "جيد جداً";
+    if (scaled >= max * 70) return "جيد";
+    if (scaled >= max * 60) return "مقبول";
     return "راسب";
   };
 
   const handleExportPDF = async () => {
+    if (!gradeValidation.valid || !stats) {
+      toast.error("لا يمكن تصدير PDF مع وجود درجات خارج النطاق أو بدون بيانات صالحة");
+      return;
+    }
     setIsExporting(true);
     await exportToPDF("analysis-report", `تحليل_نتائج_${subjectInfo.subject || "مادة"}.pdf`);
     setIsExporting(false);
@@ -534,13 +612,24 @@ export default function GradeAnalysis() {
       const imported = result.students.map((student: { name: string; score: number }, index: number) => ({
         id: `scan-${Date.now()}-${index}`,
         name: student.name,
-        score: Math.min(Math.max(student.score, 0), normalizeMaxScore(subjectInfo.maxScore)),
+        score: student.score,
+        status: "graded" as const,
       }));
+      const maxScore = normalizeMaxScore(subjectInfo.maxScore);
+      const outOfRangeCount = imported.filter((s: { score: number }) => !Number.isFinite(s.score) || s.score < 0 || s.score > maxScore).length;
       setStudents((previous) => [...previous.filter((student) => student.name.trim() || student.score !== null), ...imported]);
       setLastImportedIds(imported.map((student: Student) => student.id));
-      setScanPhase("success");
-      setScanNote(result.unreadableNote || `تمت إضافة ${imported.length} طالباً من الصورة. راجع النتائج قبل الاعتماد.`);
-      toast.success(`تم استخراج درجات ${imported.length} طالباً. راجعها قبل الحفظ.`);
+      setScanPhase(outOfRangeCount > 0 ? "error" : "success");
+      setScanNote(
+        outOfRangeCount > 0
+          ? `تم استيراد ${imported.length} صفًا، لكن يوجد (${outOfRangeCount}) درجات خارج النطاق المسموح (0 إلى ${maxScore}) ويلزم تصحيحها قبل اعتماد الحساب.`
+          : (result.unreadableNote || `تمت إضافة ${imported.length} طالباً من الصورة. راجع النتائج قبل الاعتماد.`),
+      );
+      if (outOfRangeCount > 0) {
+        toast.error(`يوجد ${outOfRangeCount} درجات خارج نطاق الدرجة العظمى (${maxScore}) — يلزم مراجعتها وتصحيحها`);
+      } else {
+        toast.success(`تم استخراج درجات ${imported.length} طالباً. راجعها قبل الحفظ.`);
+      }
     } catch (error) {
       const message = aiFailureMessage(error);
       setScanPhase("error");
@@ -566,18 +655,38 @@ export default function GradeAnalysis() {
       if (file.size > LOCAL_GRADE_CSV_MAX_BYTES) {
         throw new Error(`حجم CSV كبير. اختر ملفًا لا يتجاوز ${LOCAL_GRADE_CSV_MAX_BYTES / 1_000_000} ميغابايت.`);
       }
-      const parsed = parseLocalGradeCsv(await file.text());
-      const imported = parsed.rows.map((student, index) => ({
+      const maxScore = normalizeMaxScore(subjectInfo.maxScore);
+      const parsed = parseLocalGradeCsv(await file.text(), { maxScore });
+      const importedValid: Student[] = parsed.entries.map((entry, index) => ({
         id: `csv-${Date.now()}-${index}`,
-        name: student.name,
-        score: Math.min(Math.max(student.score, 0), normalizeMaxScore(subjectInfo.maxScore)),
+        name: entry.name,
+        score: entry.score,
+        status: entry.status,
       }));
+      const importedInvalid: Student[] = parsed.invalidRows.map((bad, index) => ({
+        id: `csv-bad-${Date.now()}-${index}`,
+        name: bad.name,
+        score: bad.score !== null ? bad.score : -1,
+        status: "graded" as const,
+      }));
+      const imported = [...importedValid, ...importedInvalid];
       if (!imported.length) throw new Error("لم نجد صفوفًا بصيغة اسم,درجة");
+      const outOfRangeCount =
+        parsed.invalidRows.length +
+        importedValid.filter(s => s.status === "graded" && (s.score === null || !Number.isFinite(s.score) || s.score < 0 || s.score > maxScore)).length;
       setStudents((previous) => [...previous.filter((student) => student.name.trim() || student.score !== null), ...imported]);
       setLastImportedIds(imported.map((student) => student.id));
-      setScanPhase("success");
-      setScanNote(`تمت إضافة ${imported.length} صفًا من CSV محليًا دون إرسالها إلى مزود AI.${parsed.warnings.length ? ` تحذيرات: ${parsed.warnings.join(" ")}` : ""}`);
-      toast.success(`تم استيراد ${imported.length} صفًا من CSV.`);
+      setScanPhase(outOfRangeCount > 0 ? "error" : "success");
+      setScanNote(
+        outOfRangeCount > 0
+          ? `تم استيراد ${imported.length} صفًا من CSV، مع رصد (${outOfRangeCount}) درجات تتجاوز الدرجة العظمى (${maxScore}) أو سالبة — أوقفت الإحصائيات حتى تصحيحها.`
+          : `تمت إضافة ${imported.length} صفًا من CSV محليًا دون إرسالها إلى مزود AI.${parsed.warnings.length ? ` تحذيرات: ${parsed.warnings.join(" ")}` : ""}`,
+      );
+      if (outOfRangeCount > 0) {
+        toast.error(`يوجد ${outOfRangeCount} درجات خارج النطاق المسموح (0 إلى ${maxScore}) — لا يتم تقليص الدرجات تلقائيًا`);
+      } else {
+        toast.success(`تم استيراد ${imported.length} صفًا من CSV.`);
+      }
     } catch (error) {
       setScanPhase("error");
       setScanNote(error instanceof Error ? error.message : "تعذر قراءة ملف CSV");
@@ -606,25 +715,22 @@ export default function GradeAnalysis() {
   };
 
   return (
-    <div className="min-h-screen pb-20 lg:pb-0 bg-[#F8FAFC] p-4 md:p-6" dir="rtl">
-      <main className="max-w-6xl mx-auto">
-        <button type="button" onClick={() => navigate("/")} className="flex items-center gap-2 text-gray-500 hover:text-gray-700 mb-6">
-          <ArrowLeft className="w-4 h-4" />
-          <span className="text-sm">العودة للرئيسية</span>
-        </button>
-
-        <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
+    <div className="min-h-screen overflow-x-hidden pb-24 lg:pb-10 bg-[#F8FAFC]" dir="rtl">
+      <AppSidebar currentPath={location} />
+      <main className="lg:mr-72">
+        <div className="max-w-6xl mx-auto px-4 pt-16 pb-6 sm:px-6 lg:py-6">
+        <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
           <div>
-            <h1 className="text-2xl font-black text-gray-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+            <h1 className="text-xl sm:text-2xl font-black text-gray-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>
               تحليل النتائج والدرجات
             </h1>
-            <p className="text-sm text-gray-500">أدخل بيانات المادة والدرجات → تحليل تلقائي مع رسوم بيانية</p>
+            <p className="text-xs sm:text-sm text-gray-500">أدخل بيانات المادة والدرجات → تحليل تلقائي مع رسوم بيانية</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setDiagPanelOpen(v => !v)}
-              className="rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100"
+              className="min-h-11 rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
             >
               {diagPanelOpen ? "إخفاء القياس المقترن ونافس" : "القياس القبلي/البعدي ونافس"}
             </button>
@@ -632,15 +738,16 @@ export default function GradeAnalysis() {
               type="button"
               onClick={() => void handleExportXlsx()}
               disabled={exportXlsxMutation.isPending}
-              className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:opacity-50"
             >
               <FileSpreadsheet className="w-4 h-4" />
               تصدير Excel (RTL)
             </button>
             {stats && (
               <button
+                type="button"
                 onClick={() => setShowReport(!showReport)}
-                className="flex items-center gap-2 text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-lg hover:shadow-xl transition-all"
+                className="inline-flex min-h-11 items-center gap-2 text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-lg hover:shadow-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                 style={{ backgroundColor: C.teal }}
               >
                 {showReport ? <ArrowLeft className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -651,67 +758,87 @@ export default function GradeAnalysis() {
         </div>
 
         <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
-          تنبيه النطاق (ADJ-02 / ADJ-07): تحليل الدرجات مخصص لكشوف CSV/XLSX المستوردة بمراجعة بشرية، ولا يرتبط مباشرة بنظام نور أو مدرستي.
+          تنبيه النطاق: تحليل الدرجات مخصص لكشوف CSV/XLSX المستوردة بمراجعة بشرية، ولا يرتبط مباشرة بنظام نور أو مدرستي.
         </div>
 
         {diagPanelOpen && (
           <div className="mb-6 grid gap-4 rounded-xl border border-teal-200 bg-white p-5 shadow-sm lg:grid-cols-2">
             <div className="space-y-3">
-              <h2 className="text-sm font-bold text-teal-900">القياس القبلي والبعدي المقترن (DIAG-PAIR)</h2>
+              <h2 className="text-sm font-bold text-teal-900">القياس القبلي والبعدي المقترن</h2>
               <p className="text-xs text-slate-600">0/٠ درجة صالحة، بينما يُستبعد الغائب والفراغ من المتوسط.</p>
+              <label htmlFor="grade-diag-pair-csv" className="block text-xs font-bold text-slate-700">
+                بيانات القياس القبلي والبعدي (CSV)
+              </label>
               <textarea
+                id="grade-diag-pair-csv"
                 rows={4}
                 value={diagPairCsv}
                 onChange={e => setDiagPairCsv(e.target.value)}
                 dir="ltr"
-                className="w-full rounded-lg border border-slate-200 p-2 font-mono text-xs"
+                className="w-full rounded-lg border border-slate-200 p-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => void handleAnalyzeDiagPair(false)}
-                  className="rounded-lg border border-teal-700 px-3 py-1.5 text-xs font-bold text-teal-800"
+                  className="min-h-11 rounded-lg border border-teal-700 px-3.5 py-2 text-xs font-bold text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                 >
                   تحليل المقترنين
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleAnalyzeDiagPair(true)}
-                  className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white"
+                  className="min-h-11 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                 >
                   حفظ القياس المقترن
                 </button>
               </div>
               {diagPairSummary && (
                 <p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-800">
-                  المقترنون: {diagPairSummary.pairedCount} · القبلي: {diagPairSummary.preMean} · البعدي: {diagPairSummary.postMean} · الفرق: {diagPairSummary.delta} · المستبعدون: {diagPairSummary.excluded?.length ?? 0}
+                  {diagPairSummary.pairedCount === 0 || diagPairSummary.delta === null
+                    ? `تعذرت المقارنة · المقترنون: 0 · القبلي: غير متاح · البعدي: غير متاح · الفرق: غير متاح · المستبعدون: ${diagPairSummary.excluded?.length ?? 0}`
+                    : `المقترنون: ${diagPairSummary.pairedCount} · القبلي: ${diagPairSummary.preMean} · البعدي: ${diagPairSummary.postMean} · الفرق: ${diagPairSummary.displayDelta ?? diagPairSummary.delta} · المستبعدون: ${diagPairSummary.excluded?.length ?? 0}`}
                 </p>
               )}
             </div>
             <div className="space-y-3">
-              <h2 className="text-sm font-bold text-teal-900">بطاقة نافس (NAFS-PLAN) — فصل الرسمي عن المحاكاة</h2>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={nafsSeries}
-                  onChange={e => setNafsSeries(e.target.value as "official" | "simulation")}
-                  className="rounded-lg border border-slate-200 px-2 py-2 text-xs"
-                >
-                  <option value="official">نتيجة نافس الرسمية</option>
-                  <option value="simulation">اختبار محاكاة تدريبي</option>
-                </select>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={nafsScorePercent}
-                  onChange={e => setNafsScorePercent(Number(e.target.value))}
-                  className="rounded-lg border border-slate-200 px-2 py-2 text-xs"
-                />
+              <h2 className="text-sm font-bold text-teal-900">بطاقة نافس — فصل الرسمي عن المحاكاة</h2>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="grade-nafs-series" className="block text-xs font-bold text-slate-700 mb-1">
+                    نوع القياس
+                  </label>
+                  <select
+                    id="grade-nafs-series"
+                    aria-label="نوع سلسلة نافس"
+                    value={nafsSeries}
+                    onChange={e => setNafsSeries(e.target.value as "official" | "simulation")}
+                    className="min-h-11 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                  >
+                    <option value="official">نتيجة نافس الرسمية</option>
+                    <option value="simulation">اختبار محاكاة تدريبي</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="grade-nafs-score" className="block text-xs font-bold text-slate-700 mb-1">
+                    النسبة المئوية (%)
+                  </label>
+                  <input
+                    id="grade-nafs-score"
+                    aria-label="نسبة نتيجة نافس المئوية"
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={nafsScorePercent}
+                    onChange={e => setNafsScorePercent(Number(e.target.value))}
+                    className="min-h-11 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
+                  />
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => void handleRecordNafs()}
-                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
+                className="min-h-11 rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600"
               >
                 تسجيل نتيجة نافس
               </button>
@@ -742,6 +869,25 @@ export default function GradeAnalysis() {
           />
         </div>
 
+        {!gradeValidation.valid && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-xs text-red-900 shadow-sm"
+          >
+            <div className="flex items-center gap-2 font-bold text-red-800 mb-1.5">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              <span>توقف الحساب والتصدير: توجد ({gradeValidation.invalidRows.length}) درجة خارج النطاق المسموح (0 إلى {normalizeMaxScore(subjectInfo.maxScore)})</span>
+            </div>
+            <ul className="list-disc pr-5 space-y-0.5 text-[11px]">
+              {gradeValidation.invalidRows.slice(0, 6).map((err) => (
+                <li key={`${err.rowNumber}-${err.studentLabel}`} data-testid={`grade-invalid-row-${err.rowNumber}`}>
+                  الصف {err.rowNumber} ({err.studentLabel}): {err.reason}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {!showReport ? (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* بيانات المادة */}
@@ -762,32 +908,46 @@ export default function GradeAnalysis() {
                   { key: "year", label: "العام", placeholder: "1446-1447" },
                 ].map((field) => (
                   <div key={field.key}>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">{field.label}</label>
+                    <label htmlFor={`grade-subject-${field.key}`} className="block text-xs font-bold text-gray-700 mb-1">{field.label}</label>
                     <input
+                      id={`grade-subject-${field.key}`}
                       type="text"
                       value={(subjectInfo as any)[field.key]}
                       onChange={(e) => setSubjectInfo((prev) => ({ ...prev, [field.key]: e.target.value }))}
                       placeholder={field.placeholder}
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:border-teal-400"
+                      className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:border-teal-400"
                       style={{ "--tw-ring-color": C.teal + "30" } as any}
                     />
                   </div>
                 ))}
                 <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">الدرجة العظمى</label>
+                  <label htmlFor="grade-subject-maxScore" className="block text-xs font-bold text-gray-700 mb-1">الدرجة العظمى</label>
                   <input
+                    id="grade-subject-maxScore"
                     type="number"
-                    value={subjectInfo.maxScore}
+                    value={maxScoreInput}
                     min={1}
-                    onChange={(e) => setSubjectInfo((prev) => ({ ...prev, maxScore: normalizeMaxScore(Number(e.target.value)) }))}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:border-teal-400"
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setMaxScoreInput(raw);
+                      const parsed = Number(raw);
+                      if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 1) {
+                        setSubjectInfo((prev) => ({ ...prev, maxScore: normalizeMaxScore(parsed) }));
+                      }
+                    }}
+                    onBlur={() => {
+                      const normalized = normalizeMaxScore(Number(maxScoreInput));
+                      setSubjectInfo((prev) => ({ ...prev, maxScore: normalized }));
+                      setMaxScoreInput(String(normalized));
+                    }}
+                    className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:border-teal-400"
                   />
                 </div>
               </div>
 
-              {/* إحصائيات سريعة */}
+              {/* إحصائيات سريعة — خاضعة لسياسة حجب المجموعة الصغيرة (< 5 طلاب) */}
               {stats && (
-                <div className="mt-5 pt-5 border-t border-gray-100">
+                <div className="mt-5 pt-5 border-t border-gray-100" data-testid="grade-quick-stats-sidebar">
                   <h3 className="font-bold text-gray-800 mb-3 text-sm flex items-center gap-2">
                     <div className="w-1.5 h-4 rounded-full" style={{ backgroundColor: C.green }} />
                     إحصائيات سريعة
@@ -802,11 +962,23 @@ export default function GradeAnalysis() {
                       <div className="text-[10px]" style={{ color: C.tealDark }}>نسبة النجاح</div>
                     </div>
                     <div className="rounded-lg p-3 text-center" style={{ backgroundColor: "#05966910" }}>
-                      <div className="text-lg font-black" style={{ color: "#059669" }}>{stats.highest}</div>
+                      <div
+                        className="text-lg font-black"
+                        data-testid="quick-stat-highest"
+                        style={{ color: redactedReportView?.smallGroupRedacted ? "#92400e" : "#059669" }}
+                      >
+                        {redactedReportView?.smallGroupRedacted ? "محجوب (< 5)" : stats.highest}
+                      </div>
                       <div className="text-[10px] text-gray-600">أعلى درجة</div>
                     </div>
                     <div className="rounded-lg p-3 text-center" style={{ backgroundColor: "#dc262610" }}>
-                      <div className="text-lg font-black text-red-600">{stats.needsSupport}</div>
+                      <div
+                        className="text-lg font-black"
+                        data-testid="quick-stat-support"
+                        style={{ color: redactedReportView?.smallGroupRedacted ? "#92400e" : "#dc2626" }}
+                      >
+                        {redactedReportView?.smallGroupRedacted ? "محجوب (< 5)" : stats.needsSupport}
+                      </div>
                       <div className="text-[10px] text-gray-600">بحاجة دعم</div>
                     </div>
                   </div>
@@ -814,45 +986,55 @@ export default function GradeAnalysis() {
                   {/* توزيع التقديرات */}
                   <div className="mt-4">
                     <h4 className="text-xs font-bold text-gray-600 mb-2">توزيع التقديرات</h4>
-                    {[
-                      { label: "ممتاز (90+)", count: stats.excellent, color: "#059669", total: stats.total },
-                      { label: "جيد جداً (80-89)", count: stats.veryGood, color: C.teal, total: stats.total },
-                      { label: "جيد (70-79)", count: stats.good, color: "#d97706", total: stats.total },
-                      { label: "مقبول (60-69)", count: stats.pass, color: "#ea580c", total: stats.total },
-                      { label: "راسب (<60)", count: stats.fail, color: "#dc2626", total: stats.total },
-                    ].map((item) => (
-                      <div key={item.label} className="flex items-center gap-2 mb-1.5">
-                        <div className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: item.color }} />
-                        <span className="text-[11px] text-gray-600 flex-1">{item.label}</span>
-                        <span className="text-[11px] font-bold" style={{ color: item.color }}>{item.count}</span>
-                        <div className="w-16 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                          <div className="h-full rounded-full" style={{ width: `${(item.count / item.total) * 100}%`, backgroundColor: item.color }} />
-                        </div>
+                    {redactedReportView?.smallGroupRedacted ? (
+                      <div
+                        role="note"
+                        data-testid="quick-stats-small-group-notice"
+                        className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] leading-5 text-amber-900"
+                      >
+                        {redactedReportView.privacyNoticeAr}
                       </div>
-                    ))}
+                    ) : (
+                      [
+                        { label: "ممتاز (90+)", count: stats.excellent, color: "#059669", total: stats.total },
+                        { label: "جيد جداً (80-89)", count: stats.veryGood, color: C.teal, total: stats.total },
+                        { label: "جيد (70-79)", count: stats.good, color: "#d97706", total: stats.total },
+                        { label: "مقبول (60-69)", count: stats.pass, color: "#ea580c", total: stats.total },
+                        { label: "راسب (<60)", count: stats.fail, color: "#dc2626", total: stats.total },
+                      ].map((item) => (
+                        <div key={item.label} className="flex items-center gap-2 mb-1.5">
+                          <div className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: item.color }} />
+                          <span className="text-[11px] text-gray-600 flex-1">{item.label}</span>
+                          <span className="text-[11px] font-bold" style={{ color: item.color }}>{item.count}</span>
+                          <div className="w-16 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                            <div className="h-full rounded-full" style={{ width: `${(item.count / item.total) * 100}%`, backgroundColor: item.color }} />
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
               )}
             </div>
 
             {/* جدول الطلاب */}
-            <div className="min-w-0 lg:col-span-2 bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
+            <div className="min-w-0 lg:col-span-2 bg-white rounded-xl border border-gray-200 p-4 sm:p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <h2 className="font-bold text-gray-800 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                   <div className="w-1.5 h-5 rounded-full" style={{ backgroundColor: C.teal }} />
                   درجات الطلاب ({students.length})
                 </h2>
-                <div className="flex items-center gap-2">
-                  <label className={`flex cursor-pointer items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${isScanningSheet || !gradePolicy?.available || !gradePrivacyAcknowledged ? "cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400" : "border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100"}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className={`inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${isScanningSheet || !gradePolicy?.available || !gradePrivacyAcknowledged ? "cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400" : "border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100"}`}>
                     <input type="file" accept="image/png,image/jpeg" className="sr-only" disabled={isScanningSheet || !gradePolicy?.available || !gradePrivacyAcknowledged} onChange={handleGradeSheetUpload} />
                     {isScanningSheet ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />}
                     {isScanningSheet ? "جاري قراءة الصورة..." : gradePolicy?.available ? "استيراد من صورة" : "الصورة متوقفة بالسياسة"}
                   </label>
-                  <label className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100">
+                  <label className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">
                     <input type="file" accept=".csv,text/csv" className="sr-only" onChange={handleCsvUpload} />
                     <FileSpreadsheet className="h-4 w-4" /> CSV يدوي
                   </label>
-                  <button type="button" onClick={addStudent} className="flex items-center gap-1 text-sm font-medium" style={{ color: C.teal }}>
+                  <button type="button" onClick={addStudent} className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600" style={{ color: C.teal }}>
                     <Plus className="w-4 h-4" />
                     إضافة طالب
                   </button>
@@ -914,61 +1096,114 @@ export default function GradeAnalysis() {
                   <tbody>
                     {students.map((student, index) => {
                       const maxScore = normalizeMaxScore(subjectInfo.maxScore);
-                      const pct = student.score !== null ? ((student.score / maxScore) * 100) : 0;
+                      const rowError = rowErrorsById.get(student.id) ?? null;
+                      const isExcludedStatus = student.status === "absent" || student.status === "exempt";
+                      const isOutOfRange =
+                        !isExcludedStatus &&
+                        student.score !== null &&
+                        (!Number.isFinite(student.score) || student.score < 0 || student.score > maxScore);
+                      const pct =
+                        !isExcludedStatus && !isOutOfRange && student.score !== null
+                          ? ((student.score / maxScore) * 100)
+                          : null;
                       return (
                         <tr
                           key={student.id}
                           className={`border-b border-gray-100 hover:bg-gray-50 transition-colors ${
-                            voiceActiveIndex === index
-                              ? "bg-teal-100/80 ring-2 ring-inset ring-teal-500"
-                              : lastImportedIds.includes(student.id)
-                                ? "bg-emerald-50/70"
-                                : index % 2 === 1
-                                  ? "bg-gray-50/50"
-                                  : ""
+                            isOutOfRange || rowError
+                              ? "bg-red-50/80"
+                              : voiceActiveIndex === index
+                                ? "bg-teal-100/80 ring-2 ring-inset ring-teal-500"
+                                : lastImportedIds.includes(student.id)
+                                  ? "bg-emerald-50/70"
+                                  : index % 2 === 1
+                                    ? "bg-gray-50/50"
+                                    : ""
                           }`}
                         >
                           <td className="p-2 text-center text-gray-500 font-medium">{index + 1}</td>
                           <td className="p-2">
                             <input
                               type="text"
+                              aria-label={`اسم الطالب رقم ${index + 1}`}
                               value={student.name}
                               onChange={(e) => updateStudent(student.id, "name", e.target.value)}
                               placeholder="اسم الطالب..."
-                              className="w-full px-2 py-1.5 rounded border border-gray-200 text-sm focus:outline-none focus:ring-1 focus:border-teal-400"
+                              className="min-h-10 w-full min-w-[120px] px-2 py-1.5 rounded border border-gray-200 text-sm focus:outline-none focus:ring-1 focus:border-teal-400"
                             />
                           </td>
                           <td className="p-2">
-                            <input
-                              type="number"
-                              value={student.score ?? ""}
-                              onChange={(e) => updateStudent(student.id, "score", e.target.value === "" ? null : Number(e.target.value))}
-                              placeholder="0"
-                              min={0}
-                              max={maxScore}
-                              className="w-full px-2 py-1.5 rounded border border-gray-200 text-sm text-center focus:outline-none focus:ring-1 focus:border-teal-400"
-                            />
-                          </td>
-                          <td className="p-2 text-center">
-                            {student.score !== null && (
-                              <span className="text-xs font-bold" style={{ color: getGradeColor(student.score) }}>
-                                {pct.toFixed(0)}%
-                              </span>
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                aria-label={`درجة الطالب رقم ${index + 1}`}
+                                value={isExcludedStatus ? "" : (student.score ?? "")}
+                                disabled={isExcludedStatus}
+                                onChange={(e) => updateStudent(student.id, "score", e.target.value === "" ? null : Number(e.target.value))}
+                                placeholder={isExcludedStatus ? (student.status === "absent" ? "غائب" : "معفى") : "0"}
+                                min={0}
+                                max={maxScore}
+                                aria-invalid={Boolean(isOutOfRange || rowError)}
+                                className={`min-h-10 w-full min-w-[60px] px-2 py-1.5 rounded border text-sm text-center focus:outline-none focus:ring-1 ${
+                                  isOutOfRange || rowError
+                                    ? "border-red-400 bg-red-50 text-red-700 font-bold"
+                                    : "border-gray-200 focus:border-teal-400"
+                                } disabled:bg-gray-100 disabled:text-gray-400`}
+                              />
+                              <select
+                                aria-label="حالة رصد الطالب"
+                                value={student.status === "absent" || student.status === "exempt" ? student.status : "graded"}
+                                onChange={(e) => updateStudent(student.id, "status", e.target.value)}
+                                className="min-h-10 rounded border border-gray-200 bg-white px-1 py-1.5 text-[11px] text-gray-700"
+                              >
+                                <option value="graded">مرصود</option>
+                                <option value="absent">غائب</option>
+                                <option value="exempt">معفى</option>
+                              </select>
+                            </div>
+                            {(rowError || isOutOfRange) && (
+                              <div className="mt-1 text-[10px] font-bold text-red-700">
+                                {rowError ?? `الدرجة (${student.score}) خارج النطاق المسموح (0 إلى ${maxScore})`}
+                              </div>
                             )}
                           </td>
                           <td className="p-2 text-center">
-                            {student.score !== null && (
+                            {isExcludedStatus ? (
+                              <span className="text-[11px] font-medium text-amber-700">مستبعد</span>
+                            ) : isOutOfRange ? (
+                              <span className="text-[11px] font-bold text-red-700">غير صالح</span>
+                            ) : pct !== null && student.score !== null ? (
+                              <span className="text-xs font-bold" style={{ color: getGradeColor(student.score) }}>
+                                {pct.toFixed(1)}%
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="p-2 text-center">
+                            {isExcludedStatus ? (
+                              <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+                                {student.status === "absent" ? "غائب" : "معفى"}
+                              </span>
+                            ) : isOutOfRange ? (
+                              <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white">
+                                خطأ نطاق
+                              </span>
+                            ) : student.score !== null ? (
                               <span
                                 className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold text-white"
                                 style={{ backgroundColor: getGradeColor(student.score) }}
                               >
                                 {getGradeLabel(student.score)}
                               </span>
-                            )}
+                            ) : null}
                           </td>
                           <td className="p-2">
                             {students.length > 1 && (
-                              <button type="button" aria-label="حذف الطالب" onClick={() => removeStudent(student.id)} className="text-red-400 hover:text-red-600">
+                              <button
+                                type="button"
+                                aria-label="حذف الطالب"
+                                onClick={() => removeStudent(student.id)}
+                                className="inline-flex min-h-11 min-w-11 h-11 w-11 shrink-0 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                              >
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             )}
@@ -980,12 +1215,13 @@ export default function GradeAnalysis() {
                 </table>
               </div>
 
-              <div className="mt-4 flex gap-3">
-                <button type="button" onClick={addStudent} className="flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 bg-gray-50 px-4 py-2 rounded-lg border border-gray-200">
+              <div className="mt-4 flex flex-wrap gap-3">
+                <button type="button" onClick={addStudent} className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-gray-700 hover:text-gray-900 bg-gray-50 px-4 py-2 rounded-lg border border-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
                   <Plus className="w-4 h-4" />
                   إضافة 1 طالب
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     const newStudents = Array.from({ length: 5 }, (_, i) => ({
                       id: `${Date.now()}-${i}`,
@@ -994,7 +1230,7 @@ export default function GradeAnalysis() {
                     }));
                     setStudents((prev) => [...prev, ...newStudents]);
                   }}
-                  className="flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 bg-gray-50 px-4 py-2 rounded-lg border border-gray-200"
+                  className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-gray-700 hover:text-gray-900 bg-gray-50 px-4 py-2 rounded-lg border border-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                 >
                   <Plus className="w-4 h-4" />
                   إضافة 5 طلاب
@@ -1006,18 +1242,44 @@ export default function GradeAnalysis() {
           /* ═══════════ التقرير الكامل بالهوية البصرية ═══════════ */
           <div>
             <div className="flex gap-3 mb-4 flex-wrap">
-              <button type="button" onClick={() => setShowReport(false)} className="flex items-center gap-2 bg-white text-gray-700 px-4 py-2 rounded-lg text-sm border border-gray-200 shadow-sm">
+              <button type="button" onClick={() => setShowReport(false)} className="inline-flex min-h-11 items-center gap-2 bg-white text-gray-700 px-4 py-2 rounded-lg text-sm border border-gray-200 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
                 <ArrowLeft className="w-4 h-4" />
                 العودة للإدخال
               </button>
-              <button type="button" onClick={handleExportPDF} disabled={isExporting} className="flex items-center gap-2 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-lg disabled:opacity-50" style={{ backgroundColor: C.teal }}>
+              <button type="button" onClick={handleExportPDF} disabled={isExporting} className="inline-flex min-h-11 items-center gap-2 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-lg disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600" style={{ backgroundColor: C.teal }}>
                 <Download className="w-4 h-4" />
                 {isExporting ? "جاري التصدير..." : "تحميل PDF"}
               </button>
-              <button type="button" onClick={() => printElement("analysis-report")} className="flex items-center gap-2 bg-white text-gray-700 px-4 py-2 rounded-lg text-sm border border-gray-200 shadow-sm">
+              <button type="button" onClick={() => printElement("analysis-report")} className="inline-flex min-h-11 items-center gap-2 bg-white text-gray-700 px-4 py-2 rounded-lg text-sm border border-gray-200 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
                 <Printer className="w-4 h-4" />
                 طباعة
               </button>
+              <div className="mr-auto flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 bg-white px-3 py-1.5 text-xs">
+                <Lock className="w-3.5 h-3.5 text-teal-700" />
+                <span className="font-bold text-slate-700">نطاق التقرير:</span>
+                <button
+                  type="button"
+                  onClick={() => setReportPrivacyMode("aggregate")}
+                  className={`min-h-10 rounded px-2.5 py-1 font-bold transition-colors ${
+                    reportPrivacyMode === "aggregate"
+                      ? "bg-teal-700 text-white"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  ملخص تجميعي فقط (افتراضي)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportPrivacyMode("internal_named")}
+                  className={`min-h-10 rounded px-2.5 py-1 font-bold transition-colors ${
+                    reportPrivacyMode === "internal_named"
+                      ? "bg-amber-700 text-white"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  كشف داخلي بالأسماء (للاستخدام المصرح به)
+                </button>
+              </div>
             </div>
 
             <div id="analysis-report" className="bg-white rounded-xl shadow-lg overflow-hidden" style={{ fontFamily: "'Cairo', 'Tajawal', sans-serif" }}>
@@ -1032,7 +1294,7 @@ export default function GradeAnalysis() {
                   subjectInfo.department ? `الإدارة العامة للتعليم بـ ${subjectInfo.department}` : "الإدارة العامة للتعليم بـ ................",
                 ]}
                 schoolName={subjectInfo.school || undefined}
-                logoUrl="https://d2xsxph8kpxj0f.cloudfront.net/310519663047121386/h34s4aPNVyHXdtjgZ7eNNf/moe-logo_b9fec681.png"
+                logoUrl="/ministry-logo.png"
                 variant="full"
                 accentColor={C.teal}
                 headerBg={`linear-gradient(135deg, ${C.tealDark} 0%, ${C.teal} 50%, ${C.green} 100%)`}
@@ -1099,34 +1361,33 @@ export default function GradeAnalysis() {
                 </div>
               </div>
 
-              {stats && (
+              {stats && redactedReportView && (
                 <div style={{ padding: '0 28px 20px' }}>
-                  {/* ── الإحصائيات ── */}
+                  {/* ── الإحصائيات (مطبّق عليها سياسة إخفاء المجموعة الصغيرة قبل العرض) ── */}
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" style={{
                     marginBottom: '16px',
                     marginTop: '8px',
                   }}>
-                    {[
-                      { label: "عدد الطلاب", value: stats.total, color: C.tealDark },
-                      { label: "المتوسط", value: `${stats.avg} (${stats.avgPct}%)`, color: C.teal },
-                      { label: "أعلى درجة", value: stats.highest, color: "#059669" },
-                      { label: "أدنى درجة", value: stats.lowest, color: "#dc2626" },
-                      { label: "نسبة النجاح", value: `${stats.passRate}%`, color: C.green },
-                    ].map((item) => (
-                      <div key={item.label} style={{
+                    {redactedReportView.cards.map((item) => (
+                      <div key={item.key} data-testid={`grade-summary-card-${item.key}`} data-redacted={item.redacted ? "true" : "false"} style={{
                         border: `1px solid ${item.color}20`,
                         borderRadius: '10px',
                         padding: '10px 8px',
                         textAlign: 'center',
                         backgroundColor: `${item.color}08`,
                       }}>
-                        <div style={{ fontSize: '16px', fontWeight: 900, color: item.color }}>{item.value}</div>
+                        <div style={{ fontSize: item.redacted ? '13px' : '16px', fontWeight: 900, color: item.redacted ? '#92400e' : item.color }}>{item.value}</div>
                         <div style={{ fontSize: '9px', color: '#666', marginTop: '2px' }}>{item.label}</div>
+                        {item.key === "avg" && !item.redacted && String(redactedReportView.averageExact) !== redactedReportView.averageDisplay && (
+                          <div style={{ fontSize: '8.5px', color: '#475569', marginTop: '2px' }} data-testid="grade-summary-avg-exact">
+                            الدقيق: {redactedReportView.averageExact}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
 
-                  {/* ── رسم بياني شريطي ── */}
+                  {/* ── رسم بياني شريطي (مخفي تلقائيًا للمجموعة الصغيرة < 5 في الوضع التجميعي) ── */}
                   <div style={{ marginBottom: '16px' }}>
                     <div style={{
                       fontSize: '12px',
@@ -1140,6 +1401,23 @@ export default function GradeAnalysis() {
                       <div style={{ width: '4px', height: '14px', borderRadius: '2px', backgroundColor: C.teal }} />
                       توزيع التقديرات
                     </div>
+                    {!redactedReportView.chart.visible || !redactedReportView.chart.bins ? (
+                      <div
+                        data-testid="grade-chart-small-group-suppressed"
+                        style={{
+                          padding: '14px 16px',
+                          borderRadius: '10px',
+                          border: '1px solid #f59e0b60',
+                          backgroundColor: '#fffbeb',
+                          color: '#92400e',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          textAlign: 'center',
+                        }}
+                      >
+                        {redactedReportView.chart.suppressionReasonAr}
+                      </div>
+                    ) : (
                     <div className="overflow-x-auto rounded-[10px] border border-gray-100" role="region" aria-label="رسم توزيع التقديرات" tabIndex={0}>
                     <div className="min-w-[420px]" style={{
                       display: 'flex',
@@ -1152,17 +1430,11 @@ export default function GradeAnalysis() {
                       borderRadius: '10px',
                       border: '1px solid #f0f0f0',
                     }}>
-                      {[
-                        { label: "ممتاز", count: stats.excellent, color: "#059669" },
-                        { label: "جيد جداً", count: stats.veryGood, color: C.teal },
-                        { label: "جيد", count: stats.good, color: "#d97706" },
-                        { label: "مقبول", count: stats.pass, color: "#ea580c" },
-                        { label: "راسب", count: stats.fail, color: "#dc2626" },
-                      ].map((item) => {
-                        const maxCount = Math.max(stats.excellent, stats.veryGood, stats.good, stats.pass, stats.fail, 1);
+                      {redactedReportView.chart.bins.map((item) => {
+                        const maxCount = Math.max(...redactedReportView.chart.bins!.map(b => b.count), 1);
                         const height = (item.count / maxCount) * 100;
                         return (
-                          <div key={item.label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+                          <div key={item.key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
                             <span style={{ fontSize: '12px', fontWeight: 800, color: item.color }}>{item.count}</span>
                             <div
                               style={{
@@ -1179,9 +1451,26 @@ export default function GradeAnalysis() {
                       })}
                     </div>
                     </div>
+                    )}
                   </div>
 
-                  {/* ── جدول النتائج التفصيلي ── */}
+                  {/* ── إشعار حماية خصوصية الطلاب وفصل الملخص التجميعي عن الكشف الداخلي (A31) ── */}
+                  <div
+                    style={{
+                      marginBottom: '12px',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: reportPrivacyMode === "aggregate" ? `1px solid ${C.teal}35` : "1px solid #d9770660",
+                      backgroundColor: reportPrivacyMode === "aggregate" ? "#f0fdf4" : "#fffbeb",
+                      fontSize: '10px',
+                      color: reportPrivacyMode === "aggregate" ? "#166534" : "#92400e",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {redactedReportView.privacyNoticeAr}
+                  </div>
+
+                  {/* ── جدول النتائج: افتراضيًا تجميعي بدون أسماء (A31)، مع كشف داخلي منفصل عند التفعيل ── */}
                   <div style={{
                     fontSize: '12px',
                     fontWeight: 800,
@@ -1192,9 +1481,39 @@ export default function GradeAnalysis() {
                     gap: '6px',
                   }}>
                     <div style={{ width: '4px', height: '14px', borderRadius: '2px', backgroundColor: C.teal }} />
-                    تفاصيل الدرجات
+                    {reportPrivacyMode === "aggregate" ? "الملخص الإحصائي التجميعي (بدون أسماء طلاب)" : "كشف تفاصيل الدرجات الداخلي"}
                   </div>
                   <div className="overflow-x-auto rounded-lg border border-transparent" role="region" aria-label="جدول تفاصيل درجات الطلاب" tabIndex={0}>
+                  {reportPrivacyMode === "aggregate" ? (
+                    <table className="min-w-[650px]" style={{ width: '100%', fontSize: '11px', borderCollapse: 'collapse', borderRadius: '8px', overflow: 'hidden' }}>
+                      <thead>
+                        <tr style={{ background: `linear-gradient(to left, ${C.tealDark}, ${C.teal})`, color: '#fff' }}>
+                          <th style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 700, fontSize: '10px' }}>الفئة الإحصائية</th>
+                          <th style={{ padding: '8px 6px', textAlign: 'center', fontWeight: 700, fontSize: '10px' }}>العدد</th>
+                          <th style={{ padding: '8px 6px', textAlign: 'center', fontWeight: 700, fontSize: '10px' }}>النسبة المئوية</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {redactedReportView.table.mode === "aggregate_redacted" || !redactedReportView.table.bins ? (
+                          <tr>
+                            <td colSpan={3} style={{ padding: '10px', border: `1px solid ${C.teal}15`, textAlign: 'center', color: '#92400e', fontWeight: 700 }}>
+                              {redactedReportView.table.suppressedMessageAr}
+                            </td>
+                          </tr>
+                        ) : (
+                          redactedReportView.table.bins.map((row, idx) => (
+                            <tr key={row.key} style={{ backgroundColor: idx % 2 === 0 ? '#fff' : '#f8fffe' }}>
+                              <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, fontWeight: 600 }}>{row.rangeLabel}</td>
+                              <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, textAlign: 'center', fontWeight: 800 }}>{row.count}</td>
+                              <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, textAlign: 'center', fontWeight: 700, color: C.teal }}>
+                                {row.percentDisplay}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  ) : (
                   <table className="min-w-[650px]" style={{ width: '100%', fontSize: '11px', borderCollapse: 'collapse', borderRadius: '8px', overflow: 'hidden' }}>
                     <thead>
                       <tr style={{ background: `linear-gradient(to left, ${C.tealDark}, ${C.teal})`, color: '#fff' }}>
@@ -1207,14 +1526,14 @@ export default function GradeAnalysis() {
                       </tr>
                     </thead>
                     <tbody>
-                      {stats.students.sort((a, b) => b.score - a.score).map((student, index) => (
+                      {[...stats.students].sort((a, b) => b.score - a.score).map((student, index) => (
                         <tr key={student.id} style={{ backgroundColor: index % 2 === 0 ? '#fff' : '#f8fffe' }}>
                           <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, textAlign: 'center', fontWeight: 700, color: C.teal }}>{index + 1}</td>
                           <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, fontWeight: 600 }}>{student.name}</td>
                           <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, textAlign: 'center', fontWeight: 800 }}>{student.score}</td>
                           <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, textAlign: 'center', color: '#999' }}>{subjectInfo.maxScore}</td>
                           <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, textAlign: 'center', fontWeight: 700, color: getGradeColor(student.score) }}>
-                            {((student.score / normalizeMaxScore(subjectInfo.maxScore)) * 100).toFixed(0)}%
+                            {((student.score / normalizeMaxScore(subjectInfo.maxScore)) * 100).toFixed(1)}%
                           </td>
                           <td style={{ padding: '6px', border: `1px solid ${C.teal}15`, textAlign: 'center' }}>
                             <span style={{
@@ -1233,6 +1552,7 @@ export default function GradeAnalysis() {
                       ))}
                     </tbody>
                   </table>
+                  )}
                   </div>
 
                   {/* ── التوقيعات ── */}
@@ -1288,6 +1608,7 @@ export default function GradeAnalysis() {
             </div>
           </div>
         )}
+        </div>
       </main>
     </div>
   );

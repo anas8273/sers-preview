@@ -32,7 +32,7 @@ export function verifyStandalonePassword(password: string, stored: string): bool
 }
 
 let tableEnsured = false;
-async function ensureLocalCredentialsTable() {
+export async function ensureLocalCredentialsTable() {
   if (tableEnsured) return;
   const db = await getDb();
   if (!db) throw new Error("Authentication database unavailable");

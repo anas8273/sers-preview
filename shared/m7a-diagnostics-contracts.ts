@@ -126,11 +126,21 @@ const ABSENT_TOKENS = new Set([
   "absent_post",
 ]);
 
+const EXEMPT_TOKENS = new Set([
+  "exempt",
+  "excused",
+  "معفى",
+  "معفي",
+  "إعفاء",
+  "اعفاء",
+]);
+
 const MISSING_TOKENS = new Set(["", "-", "—", "null", "undefined", "غير مرصود"]);
 
 export type ScoreClassification =
   | { kind: "valid"; value: number }
   | { kind: "absent" }
+  | { kind: "exempt" }
   | { kind: "missing" }
   | { kind: "invalid"; reason: string };
 
@@ -148,7 +158,7 @@ export function classifyScoreToken(raw: unknown, scaleMax: number): ScoreClassif
         reason: `الدرجة (${raw}) خارج النطاق المسموح (0 إلى ${scaleMax})`,
       };
     }
-    return { kind: "valid", value: Math.round(raw * 1000) / 1000 };
+    return { kind: "valid", value: raw };
   }
 
   const normalized = normalizeArabicScoreText(String(raw));
@@ -159,6 +169,9 @@ export function classifyScoreToken(raw: unknown, scaleMax: number): ScoreClassif
   }
   if (ABSENT_TOKENS.has(lower)) {
     return { kind: "absent" };
+  }
+  if (EXEMPT_TOKENS.has(lower)) {
+    return { kind: "exempt" };
   }
   if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(normalized)) {
     return { kind: "invalid", reason: `قيمة درجة غير صالحة: "${normalized}"` };
@@ -171,13 +184,15 @@ export function classifyScoreToken(raw: unknown, scaleMax: number): ScoreClassif
       reason: `الدرجة (${parsed}) خارج النطاق المسموح (0 إلى ${scaleMax})`,
     };
   }
-  return { kind: "valid", value: Math.round(parsed * 1000) / 1000 };
+  return { kind: "valid", value: parsed };
 }
 
 export type DiagPairRowStatus =
   | "paired"
   | "excluded_absent_pre"
   | "excluded_absent_post"
+  | "excluded_exempt_pre"
+  | "excluded_exempt_post"
   | "excluded_missing_pre"
   | "excluded_missing_post"
   | "excluded_late_entry"
@@ -203,26 +218,103 @@ export type DiagPairAnalyzedRow = {
   delta: number | null;
 };
 
+export type DiagPairComparisonStatus =
+  | "تعذرت المقارنة"
+  | "تحسّن"
+  | "تراجع"
+  | "ثبات";
+
 export type DiagPairAnalysisResult = {
   pairedCount: number;
   excludedCount: number;
-  preMean: number;
-  postMean: number;
-  delta: number;
+  preMean: number | null;
+  postMean: number | null;
+  delta: number | null;
+  comparable: boolean;
+  comparisonStatus: DiagPairComparisonStatus;
+  displayDelta: string;
+  hasHeaderDetected: boolean;
   excluded: Array<{ studentCode: string; reason: string; status: DiagPairRowStatus }>;
   rows: DiagPairAnalyzedRow[];
 };
 
-function looksLikeDiagHeaderRow(cells: string[]): boolean {
-  const joined = cells.map(c => normalizeArabicScoreText(c).toLowerCase()).join("|");
-  return (
-    joined.includes("student") ||
-    joined.includes("prescore") ||
-    joined.includes("postscore") ||
-    joined.includes("الطالب") ||
-    joined.includes("القبلي") ||
-    joined.includes("البعدي")
-  );
+const NUMERIC_TOKEN_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+const STUDENT_HEADER_EXACT = new Set([
+  "studentcode",
+  "student_code",
+  "student",
+  "studentid",
+  "student_id",
+  "studentname",
+  "student_name",
+  "learner",
+  "learnerid",
+  "code",
+  "id",
+  "name",
+  "الطالب",
+  "اسم الطالب",
+  "الاسم",
+  "الرمز",
+  "رمز الطالب",
+  "رقم الطالب",
+  "المتعلم",
+]);
+
+const SCORE_HEADER_EXACT = new Set([
+  "prescore",
+  "pre_score",
+  "pre",
+  "postscore",
+  "post_score",
+  "post",
+  "score",
+  "grade",
+  "mark",
+  "total",
+  "القبلي",
+  "قبلي",
+  "الدرجة القبلية",
+  "الاختبار القبلي",
+  "البعدي",
+  "بعدي",
+  "الدرجة البعدية",
+  "الاختبار البعدي",
+  "الدرجة",
+  "الدرجه",
+  "النتيجة",
+  "المجموع",
+]);
+
+function normalizeStudentCodeKey(raw: string): string {
+  // Preserves leading zeros (e.g. "001" !== "01") while normalizing Arabic-Indic digits & bidi/spaces.
+  return normalizeArabicScoreText(raw).replace(/\s+/g, " ").toLowerCase();
+}
+
+function isNumericCell(cell: string | undefined): boolean {
+  if (cell === undefined) return false;
+  const normalized = normalizeArabicScoreText(cell);
+  return normalized.length > 0 && NUMERIC_TOKEN_RE.test(normalized);
+}
+
+/**
+ * Header detection that NEVER drops valid Arabic data rows such as "الطالب ١,0,20".
+ * Any row whose score columns contain numeric values is strictly treated as data.
+ */
+function looksLikeDiagHeaderRow(cells: string[], scoreColIndices: number[] = [1, 2]): boolean {
+  if (cells.length === 0) return false;
+  for (const idx of scoreColIndices) {
+    if (idx < cells.length && isNumericCell(cells[idx])) {
+      return false;
+    }
+  }
+  const normalizedCells = cells.map(c => normalizeArabicScoreText(c).toLowerCase());
+  const firstCell = normalizedCells[0] ?? "";
+  if (STUDENT_HEADER_EXACT.has(firstCell)) {
+    return true;
+  }
+  return scoreColIndices.some(idx => idx < normalizedCells.length && SCORE_HEADER_EXACT.has(normalizedCells[idx]!));
 }
 
 export function analyzeDiagnosticPair(input: {
@@ -230,6 +322,7 @@ export function analyzeDiagnosticPair(input: {
   csvContent?: string;
   rows?: DiagPairRawRow[];
   rowCount?: number;
+  hasHeader?: boolean;
 }): DiagPairAnalysisResult {
   const scaleMax = input.scaleMax ?? 20;
   if (!Number.isFinite(scaleMax) || scaleMax <= 0) {
@@ -240,6 +333,7 @@ export function analyzeDiagnosticPair(input: {
   }
 
   let rawRows: DiagPairRawRow[] = [];
+  let hasHeaderDetected = false;
   if (typeof input.csvContent === "string") {
     const matrix = parseMultiColumnCsv(input.csvContent, { maxRows: MAX_DIAG_ROWS });
     if (matrix.length === 0) {
@@ -251,17 +345,21 @@ export function analyzeDiagnosticPair(input: {
     let colPost = 2;
     let colNote = 3;
 
-    if (looksLikeDiagHeaderRow(matrix[0]!)) {
+    const useHeader =
+      typeof input.hasHeader === "boolean"
+        ? input.hasHeader
+        : looksLikeDiagHeaderRow(matrix[0]!, [1, 2]);
+    hasHeaderDetected = useHeader;
+
+    if (useHeader) {
       startIdx = 1;
       const headers = matrix[0]!.map(h => normalizeArabicScoreText(h).toLowerCase());
-      const sIdx = headers.findIndex(h =>
-        ["studentcode", "student", "code", "name", "الطالب", "الاسم", "الرمز"].includes(h),
-      );
+      const sIdx = headers.findIndex(h => STUDENT_HEADER_EXACT.has(h));
       const preIdx = headers.findIndex(h =>
-        ["prescore", "pre", "القبلي", "قبلي", "الدرجة القبلية"].includes(h),
+        ["prescore", "pre_score", "pre", "القبلي", "قبلي", "الدرجة القبلية", "الاختبار القبلي"].includes(h),
       );
       const postIdx = headers.findIndex(h =>
-        ["postscore", "post", "البعدي", "بعدي", "الدرجة البعدية"].includes(h),
+        ["postscore", "post_score", "post", "البعدي", "بعدي", "الدرجة البعدية", "الاختبار البعدي"].includes(h),
       );
       const nIdx = headers.findIndex(h => ["note", "notes", "ملاحظة", "ملاحظات"].includes(h));
       if (sIdx >= 0) colStudent = sIdx;
@@ -291,6 +389,7 @@ export function analyzeDiagnosticPair(input: {
 
   const analyzedRows: DiagPairAnalyzedRow[] = [];
   const excluded: Array<{ studentCode: string; reason: string; status: DiagPairRowStatus }> = [];
+  const seenStudentKeys = new Set<string>();
   let preSum = 0;
   let postSum = 0;
   let pairedCount = 0;
@@ -298,6 +397,15 @@ export function analyzeDiagnosticPair(input: {
   for (let i = 0; i < rawRows.length; i += 1) {
     const row = rawRows[i]!;
     const studentCode = (row.studentCode ?? "").trim() || `S-${i + 1}`;
+    const dedupeKey = normalizeStudentCodeKey(studentCode);
+    if (seenStudentKeys.has(dedupeKey)) {
+      throw new DiagValidationError(
+        `DUPLICATE_STUDENT_CODE: رمز الطالب مكرر في بيانات القياس (${studentCode})`,
+        "DUPLICATE_STUDENT_CODE",
+      );
+    }
+    seenStudentKeys.add(dedupeKey);
+
     const rawPre = row.preScore !== undefined ? row.preScore : row.pre;
     const rawPost = row.postScore !== undefined ? row.postScore : row.post;
 
@@ -346,6 +454,12 @@ export function analyzeDiagnosticPair(input: {
     } else if (postClass.kind === "absent") {
       status = "excluded_absent_post";
       reason = "غائب في القياس البعدي — مستبعد من متوسط الاقتران";
+    } else if (preClass.kind === "exempt") {
+      status = "excluded_exempt_pre";
+      reason = "معفى في القياس القبلي — مستبعد من متوسط الاقتران";
+    } else if (postClass.kind === "exempt") {
+      status = "excluded_exempt_post";
+      reason = "معفى في القياس البعدي — مستبعد من متوسط الاقتران";
     } else if (preClass.kind === "missing") {
       if (noteText.includes("متأخر") || noteText.toLowerCase().includes("late")) {
         status = "excluded_late_entry";
@@ -372,15 +486,40 @@ export function analyzeDiagnosticPair(input: {
     });
   }
 
-  const preMean = pairedCount > 0 ? round2(preSum / pairedCount) : 0;
-  const postMean = pairedCount > 0 ? round2(postSum / pairedCount) : 0;
+  if (pairedCount === 0) {
+    return {
+      pairedCount: 0,
+      excludedCount: excluded.length,
+      preMean: null,
+      postMean: null,
+      delta: null,
+      comparable: false,
+      comparisonStatus: "تعذرت المقارنة",
+      displayDelta: "غير متاح",
+      hasHeaderDetected,
+      excluded,
+      rows: analyzedRows,
+    };
+  }
+
+  const preMeanUnrounded = preSum / pairedCount;
+  const postMeanUnrounded = postSum / pairedCount;
+  const preMean = round2(preMeanUnrounded);
+  const postMean = round2(postMeanUnrounded);
+  const delta = round2(postMeanUnrounded - preMeanUnrounded);
+  const comparisonStatus: DiagPairComparisonStatus =
+    delta > 0 ? "تحسّن" : delta < 0 ? "تراجع" : "ثبات";
 
   return {
     pairedCount,
     excludedCount: excluded.length,
     preMean,
     postMean,
-    delta: pairedCount > 0 ? round2(postMean - preMean) : 0,
+    delta,
+    comparable: true,
+    comparisonStatus,
+    displayDelta: delta > 0 ? `+${delta}` : String(delta),
+    hasHeaderDetected,
     excluded,
     rows: analyzedRows,
   };
@@ -622,6 +761,7 @@ export function parseGradeScores(input: {
   scaleMax: number;
   csvContent?: string;
   rows?: Array<{ studentCode: string; score: number | string | null }>;
+  hasHeader?: boolean;
 }) {
   const scaleMax = input.scaleMax;
   if (!Number.isFinite(scaleMax) || scaleMax <= 0) {
@@ -629,19 +769,18 @@ export function parseGradeScores(input: {
   }
 
   let rawRows: Array<{ studentCode: string; score: unknown }> = [];
+  let hasHeaderDetected = false;
   if (typeof input.csvContent === "string") {
     const matrix = parseMultiColumnCsv(input.csvContent, { maxRows: MAX_DIAG_ROWS });
     if (matrix.length === 0) {
       throw new DiagValidationError("ملف الدرجات فارغ");
     }
-    const firstJoined = matrix[0]!.map(c => normalizeArabicScoreText(c).toLowerCase()).join("|");
-    const hasHeader =
-      firstJoined.includes("student") ||
-      firstJoined.includes("score") ||
-      firstJoined.includes("الطالب") ||
-      firstJoined.includes("الدرجة") ||
-      firstJoined.includes("الاسم");
-    const dataRows = hasHeader ? matrix.slice(1) : matrix;
+    const useHeader =
+      typeof input.hasHeader === "boolean"
+        ? input.hasHeader
+        : looksLikeDiagHeaderRow(matrix[0]!, [1]);
+    hasHeaderDetected = useHeader;
+    const dataRows = useHeader ? matrix.slice(1) : matrix;
     if (dataRows.length > MAX_DIAG_ROWS) {
       throw new DiagPayloadTooLargeError();
     }
@@ -663,6 +802,7 @@ export function parseGradeScores(input: {
 
   let presentCount = 0;
   let absentCount = 0;
+  let exemptCount = 0;
   let excludedCount = 0;
   const validScores: number[] = [];
   const validRows: Array<{ studentCode: string; score: number }> = [];
@@ -682,6 +822,9 @@ export function parseGradeScores(input: {
     } else if (cls.kind === "absent") {
       absentCount += 1;
       excludedCount += 1;
+    } else if (cls.kind === "exempt") {
+      exemptCount += 1;
+      excludedCount += 1;
     } else {
       excludedCount += 1;
     }
@@ -695,10 +838,796 @@ export function parseGradeScores(input: {
   return {
     presentCount,
     absentCount,
+    exemptCount,
     excludedCount,
+    hasHeaderDetected,
     mean,
     validScores,
     rows: validRows,
+  };
+}
+
+export type GradeRowAttendanceStatus = "graded" | "absent" | "exempt" | "ungraded";
+
+export type GradeValidationInputRow = {
+  id?: string;
+  /** Optional 1-based physical row number in table/CSV (defaults to rowIndex + 1). */
+  rowNumber?: number;
+  studentCode?: string;
+  name?: string;
+  score: unknown;
+  status?: GradeRowAttendanceStatus;
+};
+
+export type GradeValidationErrorItem = {
+  rowIndex: number;
+  rowNumber: number;
+  studentLabel: string;
+  rawValue: string;
+  reason: string;
+};
+
+export type ValidatedGradeRowResult = {
+  rowIndex: number;
+  id?: string;
+  studentLabel: string;
+  status: GradeRowAttendanceStatus | "invalid";
+  score: number | null;
+  percentExact: number | null;
+  percentDisplay: number | null;
+  passed: boolean | null;
+  tier: "excellent" | "veryGood" | "good" | "acceptable" | "needsSupport" | null;
+  error: string | null;
+};
+
+export type ValidatedGradeSetStats = {
+  total: number;
+  totalRows: number;
+  absentCount: number;
+  exemptCount: number;
+  ungradedCount: number;
+  excludedCount: number;
+  average: number;
+  averagePercent: number;
+  highest: number;
+  lowest: number;
+  passCount: number;
+  failCount: number;
+  passRate: number;
+  stdDev: number;
+  distribution: {
+    excellent: number;
+    veryGood: number;
+    good: number;
+    acceptable: number;
+    needsSupport: number;
+  };
+};
+
+export type ValidatedGradeSetResult = {
+  valid: boolean;
+  canExport: boolean;
+  maxScore: number;
+  passThresholdPercent: number;
+  invalidRows: GradeValidationErrorItem[];
+  rows: ValidatedGradeRowResult[];
+  stats: ValidatedGradeSetStats | null;
+};
+
+/**
+ * Single authoritative grade validator & statistics engine shared by CSV/XLSX parser and UI.
+ * - NEVER clamps scores (`score > maxScore` or `score < 0` blocks analysis with explicit Arabic error)
+ * - NEVER bumps `maxScore` silently
+ * - Compares pass & tier thresholds using EXACT unrounded ratios (`score * 100 >= maxScore * threshold`)
+ * - Excludes explicit `absent`, `exempt`, and blank/ungraded rows from the denominator while preserving explicit `0`.
+ */
+export function analyzeValidatedGradeSet(input: {
+  maxScore: number;
+  rows: GradeValidationInputRow[];
+  passThresholdPercent?: number;
+}): ValidatedGradeSetResult {
+  const maxScore = input.maxScore;
+  const passThresholdPercent = input.passThresholdPercent ?? 60;
+  if (!Number.isFinite(maxScore) || maxScore <= 0) {
+    throw new DiagValidationError("الدرجة العظمى يجب أن تكون رقمًا موجبًا أكبر من صفر", "INVALID_MAX_SCORE");
+  }
+
+  const invalidRows: GradeValidationErrorItem[] = [];
+  const rows: ValidatedGradeRowResult[] = [];
+  const validScores: number[] = [];
+  let absentCount = 0;
+  let exemptCount = 0;
+  let ungradedCount = 0;
+  let passCount = 0;
+  let failCount = 0;
+  const distribution = {
+    excellent: 0,
+    veryGood: 0,
+    good: 0,
+    acceptable: 0,
+    needsSupport: 0,
+  };
+
+  for (let i = 0; i < input.rows.length; i += 1) {
+    const r = input.rows[i]!;
+    const rowNumber =
+      typeof r.rowNumber === "number" && Number.isInteger(r.rowNumber) && r.rowNumber > 0
+        ? r.rowNumber
+        : i + 1;
+    const studentLabel = (r.name ?? r.studentCode ?? "").trim() || `طالب ${rowNumber}`;
+    const explicitStatus = r.status;
+
+    if (explicitStatus === "absent") {
+      absentCount += 1;
+      rows.push({
+        rowIndex: i,
+        id: r.id,
+        studentLabel,
+        status: "absent",
+        score: null,
+        percentExact: null,
+        percentDisplay: null,
+        passed: null,
+        tier: null,
+        error: null,
+      });
+      continue;
+    }
+
+    if (explicitStatus === "exempt") {
+      exemptCount += 1;
+      rows.push({
+        rowIndex: i,
+        id: r.id,
+        studentLabel,
+        status: "exempt",
+        score: null,
+        percentExact: null,
+        percentDisplay: null,
+        passed: null,
+        tier: null,
+        error: null,
+      });
+      continue;
+    }
+
+    const cls = classifyScoreToken(r.score, maxScore);
+    if (cls.kind === "invalid") {
+      const reasonWithRow = `الصف ${rowNumber}: ${cls.reason}`;
+      invalidRows.push({
+        rowIndex: i,
+        rowNumber,
+        studentLabel,
+        rawValue: String(r.score ?? ""),
+        reason: reasonWithRow,
+      });
+      rows.push({
+        rowIndex: i,
+        id: r.id,
+        studentLabel,
+        status: "invalid",
+        score: null,
+        percentExact: null,
+        percentDisplay: null,
+        passed: null,
+        tier: null,
+        error: reasonWithRow,
+      });
+      continue;
+    }
+
+    if (cls.kind === "absent") {
+      absentCount += 1;
+      rows.push({
+        rowIndex: i,
+        id: r.id,
+        studentLabel,
+        status: "absent",
+        score: null,
+        percentExact: null,
+        percentDisplay: null,
+        passed: null,
+        tier: null,
+        error: null,
+      });
+      continue;
+    }
+
+    if (cls.kind === "exempt") {
+      exemptCount += 1;
+      rows.push({
+        rowIndex: i,
+        id: r.id,
+        studentLabel,
+        status: "exempt",
+        score: null,
+        percentExact: null,
+        percentDisplay: null,
+        passed: null,
+        tier: null,
+        error: null,
+      });
+      continue;
+    }
+
+    if (cls.kind === "missing") {
+      ungradedCount += 1;
+      rows.push({
+        rowIndex: i,
+        id: r.id,
+        studentLabel,
+        status: "ungraded",
+        score: null,
+        percentExact: null,
+        percentDisplay: null,
+        passed: null,
+        tier: null,
+        error: null,
+      });
+      continue;
+    }
+
+    // Valid numeric score (including explicit 0)
+    const val = cls.value;
+    const scaled = val * 100;
+    const percentExact = scaled / maxScore;
+    const passed = scaled >= maxScore * passThresholdPercent;
+    let tier: ValidatedGradeRowResult["tier"];
+    if (scaled >= maxScore * 90) {
+      tier = "excellent";
+      distribution.excellent += 1;
+    } else if (scaled >= maxScore * 80) {
+      tier = "veryGood";
+      distribution.veryGood += 1;
+    } else if (scaled >= maxScore * 70) {
+      tier = "good";
+      distribution.good += 1;
+    } else if (scaled >= maxScore * passThresholdPercent) {
+      tier = "acceptable";
+      distribution.acceptable += 1;
+    } else {
+      tier = "needsSupport";
+      distribution.needsSupport += 1;
+    }
+
+    if (passed) passCount += 1;
+    else failCount += 1;
+    validScores.push(val);
+
+    rows.push({
+      rowIndex: i,
+      id: r.id,
+      studentLabel,
+      status: "graded",
+      score: val,
+      percentExact,
+      percentDisplay: round2(percentExact),
+      passed,
+      tier,
+      error: null,
+    });
+  }
+
+  if (invalidRows.length > 0) {
+    return {
+      valid: false,
+      canExport: false,
+      maxScore,
+      passThresholdPercent,
+      invalidRows,
+      rows,
+      stats: null,
+    };
+  }
+
+  const total = validScores.length;
+  const excludedCount = absentCount + exemptCount + ungradedCount;
+  if (total === 0) {
+    return {
+      valid: true,
+      canExport: false,
+      maxScore,
+      passThresholdPercent,
+      invalidRows: [],
+      rows,
+      stats: null,
+    };
+  }
+
+  const sum = validScores.reduce((acc, v) => acc + v, 0);
+  const avgExact = sum / total;
+  const variance = validScores.reduce((acc, v) => acc + (v - avgExact) ** 2, 0) / total;
+
+  return {
+    valid: true,
+    canExport: true,
+    maxScore,
+    passThresholdPercent,
+    invalidRows: [],
+    rows,
+    stats: {
+      total,
+      totalRows: input.rows.length,
+      absentCount,
+      exemptCount,
+      ungradedCount,
+      excludedCount,
+      average: round2(avgExact),
+      averagePercent: round2((avgExact / maxScore) * 100),
+      highest: Math.max(...validScores),
+      lowest: Math.min(...validScores),
+      passCount,
+      failCount,
+      passRate: round2((passCount / total) * 100),
+      stdDev: round2(Math.sqrt(variance)),
+      distribution,
+    },
+  };
+}
+
+export type AggregateGradeSummary = {
+  privacyMode: "aggregate_only";
+  containsStudentNames: false;
+  smallGroupPrivacyGuarded: boolean;
+  privacyNoticeAr: string;
+  gradedCount: number;
+  absentCount: number;
+  exemptCount: number;
+  ungradedCount: number;
+  excludedCount: number;
+  maxScore: number;
+  average: number;
+  averagePercent: number;
+  passRate: number;
+  passCount: number;
+  failCount: number;
+  highest: number | null;
+  lowest: number | null;
+  stdDev: number | null;
+  distribution: ValidatedGradeSetStats["distribution"] | null;
+};
+
+/**
+ * Produces an export-safe aggregate summary with ZERO student names/IDs
+ * and small-group privacy guarding when graded cohort size < 5 (A31).
+ */
+export function buildAggregateGradeSummary(result: ValidatedGradeSetResult): AggregateGradeSummary | null {
+  if (!result.valid || !result.stats) return null;
+  const s = result.stats;
+  const smallGroup = s.total < 5;
+  return {
+    privacyMode: "aggregate_only",
+    containsStudentNames: false,
+    smallGroupPrivacyGuarded: smallGroup,
+    privacyNoticeAr: smallGroup
+      ? "تم إخفاء توزيع التقديرات التفصيلي والقيم الطرفية لحماية خصوصية المجموعة الصغيرة (أقل من 5 طلاب)، ولا يتضمن هذا الملخص أي أسماء طلاب."
+      : "ملخص إحصائي تجميعي خالٍ من أسماء وبيانات الطلاب الفردية — مناسب للمشاركة والتقارير الرسمية.",
+    gradedCount: s.total,
+    absentCount: s.absentCount,
+    exemptCount: s.exemptCount,
+    ungradedCount: s.ungradedCount,
+    excludedCount: s.excludedCount,
+    maxScore: result.maxScore,
+    average: s.average,
+    averagePercent: s.averagePercent,
+    passRate: s.passRate,
+    passCount: s.passCount,
+    failCount: s.failCount,
+    highest: smallGroup ? null : s.highest,
+    lowest: smallGroup ? null : s.lowest,
+    stdDev: smallGroup ? null : s.stdDev,
+    distribution: smallGroup ? null : { ...s.distribution },
+  };
+}
+
+// ============================================================================
+// V14 / V15 Item-Level Diagnostic Mastery & Skill Diagnosis Engine
+// ============================================================================
+
+export type SkillQuestionMapping = {
+  skillId: string;
+  skillName?: string;
+  /** 1-based item numbers (e.g. [1,2,3,4,5]) */
+  questionNumbers: number[];
+  /** Minimum mastery points required on this skill (e.g. 4 out of 5) */
+  masteryThreshold: number;
+};
+
+export type ItemLevelLearnerInput = {
+  learnerId: string;
+  /** Optional bitstring ("1111111100") or binary array ([1,1,...]) for item-level mode */
+  preItems?: string | number[];
+  postItems?: string | number[];
+  /** Optional explicit totals (used in totals-only mode, or cross-checked against item sums when provided) */
+  preTotal?: number | null;
+  postTotal?: number | null;
+};
+
+export type SkillMasterySummary = {
+  skillId: string;
+  skillName: string;
+  itemCount: number;
+  masteryThreshold: number;
+  postMasteredCount: number;
+  postMasteredPct: number;
+  belowThresholdIds: string[];
+};
+
+export type TotalsOnlyMasteryResult = {
+  mode: "totals_only";
+  validPairs: number;
+  excludedCount: number;
+  excluded: Array<{ learnerId: string; reason: string }>;
+  preMasteredCount: number;
+  preMasteredPct: number | null;
+  postMasteredCount: number;
+  postMasteredPct: number | null;
+  deltaPercentagePoints: number | null;
+  comparisonStatus: DiagPairComparisonStatus;
+  skillDiagnosisAbstained: true;
+  skillAbstentionReasonAr: string;
+  skillClaims: [];
+};
+
+export type ItemLevelMasteryResult = {
+  mode: "item_level";
+  itemCount: number;
+  overallThreshold: number;
+  validPairs: number;
+  excludedCount: number;
+  excluded: Array<{ learnerId: string; reason: string }>;
+  preMasteredCount: number;
+  preMasteredPct: number | null;
+  postMasteredCount: number;
+  postMasteredPct: number | null;
+  deltaPercentagePoints: number | null;
+  comparisonStatus: DiagPairComparisonStatus;
+  skillDiagnosisAbstained: false;
+  skills: Record<string, SkillMasterySummary>;
+  skillA?: { postMasteredCount: number; belowThresholdIds: string[] };
+  skillB?: { postMasteredCount: number; belowThresholdIds: string[] };
+};
+
+function parseBinaryItemVector(
+  raw: string | number[] | undefined,
+  expectedLength: number,
+  learnerId: string,
+  phase: "pre" | "post",
+): number[] | null {
+  if (raw === undefined) return null;
+  if (typeof raw === "string") {
+    const cleaned = normalizeArabicScoreText(raw).replace(/\s+/g, "");
+    if (!cleaned) return null;
+    if (cleaned.length !== expectedLength) {
+      throw new DiagValidationError(
+        `ITEM_COUNT_MISMATCH: عدد فقرات المتعلم (${learnerId}) في القياس (${phase}) هو ${cleaned.length} وليس ${expectedLength}`,
+        "ITEM_COUNT_MISMATCH",
+      );
+    }
+    const vec: number[] = [];
+    for (const ch of cleaned) {
+      if (ch !== "0" && ch !== "1") {
+        throw new DiagValidationError(
+          `INVALID_ITEM_SCORE: قيمة فقرة غير ثنائية (${ch}) للمتعلم (${learnerId})`,
+          "INVALID_ITEM_SCORE",
+        );
+      }
+      vec.push(ch === "1" ? 1 : 0);
+    }
+    return vec;
+  }
+
+  if (Array.isArray(raw)) {
+    if (raw.length !== expectedLength) {
+      throw new DiagValidationError(
+        `ITEM_COUNT_MISMATCH: عدد فقرات المتعلم (${learnerId}) في القياس (${phase}) هو ${raw.length} وليس ${expectedLength}`,
+        "ITEM_COUNT_MISMATCH",
+      );
+    }
+    return raw.map(val => {
+      if (val !== 0 && val !== 1) {
+        throw new DiagValidationError(
+          `INVALID_ITEM_SCORE: قيمة فقرة غير صالحة (${String(val)}) للمتعلم (${learnerId})`,
+          "INVALID_ITEM_SCORE",
+        );
+      }
+      return val;
+    });
+  }
+
+  throw new DiagValidationError(`تنسيق إجابات الفقرات غير صالح للمتعلم (${learnerId})`, "INVALID_ITEM_SCORE");
+}
+
+/**
+ * Mode A (totals-only): Computes overall pre/post mastery from totals ONLY,
+ * and STRICTLY abstains from any skill-level claim (`skillDiagnosisAbstained: true`, `skillClaims: []`).
+ */
+export function analyzeTotalsOnlyMastery(input: {
+  learners: Array<{ learnerId: string; preTotal?: unknown; postTotal?: unknown }>;
+  scaleMax: number;
+  overallThreshold: number;
+}): TotalsOnlyMasteryResult {
+  if (!Number.isFinite(input.scaleMax) || input.scaleMax <= 0) {
+    throw new DiagValidationError("الدرجة العظمى يجب أن تكون أكبر من صفر");
+  }
+  if (!Number.isFinite(input.overallThreshold) || input.overallThreshold < 0 || input.overallThreshold > input.scaleMax) {
+    throw new DiagValidationError("عتبة الإتقان الكلية خارج نطاق السلم المعتمد");
+  }
+
+  const seen = new Set<string>();
+  const excluded: Array<{ learnerId: string; reason: string }> = [];
+  let validPairs = 0;
+  let preMasteredCount = 0;
+  let postMasteredCount = 0;
+
+  for (const row of input.learners) {
+    const learnerId = row.learnerId.trim();
+    if (!learnerId) {
+      throw new DiagValidationError("معرّف المتعلم مطلوب لكل صف", "MISSING_LEARNER_ID");
+    }
+    const key = normalizeStudentCodeKey(learnerId);
+    if (seen.has(key)) {
+      throw new DiagValidationError(`DUPLICATE_STUDENT_CODE: رمز المتعلم مكرر (${learnerId})`, "DUPLICATE_STUDENT_CODE");
+    }
+    seen.add(key);
+
+    const preCls = classifyScoreToken(row.preTotal, input.scaleMax);
+    const postCls = classifyScoreToken(row.postTotal, input.scaleMax);
+    if (preCls.kind === "invalid") {
+      throw new DiagValidationError(`المتعلم ${learnerId} (القبلي): ${preCls.reason}`, "INVALID_SCORE");
+    }
+    if (postCls.kind === "invalid") {
+      throw new DiagValidationError(`المتعلم ${learnerId} (البعدي): ${postCls.reason}`, "INVALID_SCORE");
+    }
+    if (preCls.kind !== "valid" || postCls.kind !== "valid") {
+      excluded.push({ learnerId, reason: "سجل غير مقترن (غياب أو إعفاء أو نقص في أحد القياسين)" });
+      continue;
+    }
+
+    validPairs += 1;
+    if (preCls.value >= input.overallThreshold) preMasteredCount += 1;
+    if (postCls.value >= input.overallThreshold) postMasteredCount += 1;
+  }
+
+  if (validPairs === 0) {
+    return {
+      mode: "totals_only",
+      validPairs: 0,
+      excludedCount: excluded.length,
+      excluded,
+      preMasteredCount: 0,
+      preMasteredPct: null,
+      postMasteredCount: 0,
+      postMasteredPct: null,
+      deltaPercentagePoints: null,
+      comparisonStatus: "تعذرت المقارنة",
+      skillDiagnosisAbstained: true,
+      skillAbstentionReasonAr: "لا يمكن استنتاج إتقان المهارات الفرعية من الدرجات الكلية فقط؛ يلزم رفع نتائج الفقرات وخريطة ربط الأسئلة بالمهارات.",
+      skillClaims: [],
+    };
+  }
+
+  const prePctExact = (preMasteredCount * 100) / validPairs;
+  const postPctExact = (postMasteredCount * 100) / validPairs;
+  const deltaExact = postPctExact - prePctExact;
+  const deltaRounded = round2(deltaExact);
+
+  return {
+    mode: "totals_only",
+    validPairs,
+    excludedCount: excluded.length,
+    excluded,
+    preMasteredCount,
+    preMasteredPct: round2(prePctExact),
+    postMasteredCount,
+    postMasteredPct: round2(postPctExact),
+    deltaPercentagePoints: deltaRounded,
+    comparisonStatus: deltaRounded > 0 ? "تحسّن" : deltaRounded < 0 ? "تراجع" : "ثبات",
+    skillDiagnosisAbstained: true,
+    skillAbstentionReasonAr: "لا يمكن استنتاج إتقان المهارات الفرعية من الدرجات الكلية فقط؛ يلزم رفع نتائج الفقرات وخريطة ربط الأسئلة بالمهارات.",
+    skillClaims: [],
+  };
+}
+
+/**
+ * Mode B (item-level + verified question-to-skill map):
+ * - Rejects duplicated question mappings, out-of-range or missing question mappings
+ * - Rejects conflicting declared totals vs item sums
+ * - Rejects duplicate learner IDs and unmatched records (unless `allowPartialExclusion: true`)
+ * - Computes exact unrounded percentage-point deltas before rounding to 2 decimal places.
+ */
+export function analyzeItemLevelSkillMastery(input: {
+  learners: ItemLevelLearnerInput[];
+  itemCount: number;
+  overallThreshold: number;
+  skillMap: SkillQuestionMapping[];
+  allowPartialExclusion?: boolean;
+}): ItemLevelMasteryResult {
+  if (!Number.isInteger(input.itemCount) || input.itemCount <= 0) {
+    throw new DiagValidationError("عدد الفقرات يجب أن يكون عددًا صحيحًا موجبًا", "INVALID_ITEM_COUNT");
+  }
+  if (!Number.isFinite(input.overallThreshold) || input.overallThreshold < 0 || input.overallThreshold > input.itemCount) {
+    throw new DiagValidationError("عتبة الإتقان الكلية خارج نطاق عدد الفقرات", "INVALID_THRESHOLD");
+  }
+  if (!Array.isArray(input.skillMap) || input.skillMap.length === 0) {
+    throw new DiagValidationError("خريطة ربط الفقرات بالمهارات مطلوبة للتشخيص المهاري", "MISSING_SKILL_MAP");
+  }
+
+  // Validate question-to-skill mapping completeness & non-duplication
+  const mappedQuestions = new Map<number, string>();
+  const seenSkillIds = new Set<string>();
+  for (const sk of input.skillMap) {
+    const skillId = sk.skillId.trim();
+    if (!skillId) {
+      throw new DiagValidationError("معرّف المهارة فارغ في خريطة المهارات", "INVALID_SKILL_MAP");
+    }
+    if (seenSkillIds.has(skillId)) {
+      throw new DiagValidationError(`DUPLICATE_SKILL_ID: المهارة (${skillId}) مكررة في الخريطة`, "DUPLICATE_SKILL_ID");
+    }
+    seenSkillIds.add(skillId);
+    if (!Array.isArray(sk.questionNumbers) || sk.questionNumbers.length === 0) {
+      throw new DiagValidationError(`المهارة (${skillId}) لا تحتوي على أي فقرات مرتبطة`, "INVALID_SKILL_MAP");
+    }
+    if (!Number.isFinite(sk.masteryThreshold) || sk.masteryThreshold < 0 || sk.masteryThreshold > sk.questionNumbers.length) {
+      throw new DiagValidationError(`عتبة إتقان المهارة (${skillId}) خارج نطاق عدد فقراتها`, "INVALID_THRESHOLD");
+    }
+    for (const qNum of sk.questionNumbers) {
+      if (!Number.isInteger(qNum) || qNum < 1 || qNum > input.itemCount) {
+        throw new DiagValidationError(
+          `QUESTION_OUT_OF_RANGE: رقم الفقرة (${qNum}) خارج النطاق (1 إلى ${input.itemCount})`,
+          "QUESTION_OUT_OF_RANGE",
+        );
+      }
+      if (mappedQuestions.has(qNum)) {
+        throw new DiagValidationError(
+          `DUPLICATE_QUESTION_MAPPING: الفقرة رقم (${qNum}) مرتبطة بأكثر من مهارة (${mappedQuestions.get(qNum)} و ${skillId})`,
+          "DUPLICATE_QUESTION_MAPPING",
+        );
+      }
+      mappedQuestions.set(qNum, skillId);
+    }
+  }
+
+  const missingQuestions: number[] = [];
+  for (let q = 1; q <= input.itemCount; q += 1) {
+    if (!mappedQuestions.has(q)) missingQuestions.push(q);
+  }
+  if (missingQuestions.length > 0) {
+    throw new DiagValidationError(
+      `MISSING_QUESTION_MAPPING: توجد فقرات غير مربوطة بأي مهارة: (${missingQuestions.join(", ")})`,
+      "MISSING_QUESTION_MAPPING",
+    );
+  }
+
+  const seenLearners = new Set<string>();
+  const excluded: Array<{ learnerId: string; reason: string }> = [];
+  let validPairs = 0;
+  let preMasteredCount = 0;
+  let postMasteredCount = 0;
+
+  const skillCounters = new Map<string, { mastered: number; below: string[] }>();
+  for (const sk of input.skillMap) {
+    skillCounters.set(sk.skillId.trim(), { mastered: 0, below: [] });
+  }
+
+  for (const learner of input.learners) {
+    const learnerId = learner.learnerId.trim();
+    if (!learnerId) {
+      throw new DiagValidationError("معرّف المتعلم مطلوب لكل صف", "MISSING_LEARNER_ID");
+    }
+    const key = normalizeStudentCodeKey(learnerId);
+    if (seenLearners.has(key)) {
+      throw new DiagValidationError(`DUPLICATE_STUDENT_CODE: رمز المتعلم مكرر (${learnerId})`, "DUPLICATE_STUDENT_CODE");
+    }
+    seenLearners.add(key);
+
+    const preVec = parseBinaryItemVector(learner.preItems, input.itemCount, learnerId, "pre");
+    const postVec = parseBinaryItemVector(learner.postItems, input.itemCount, learnerId, "post");
+
+    if (!preVec || !postVec) {
+      if (input.allowPartialExclusion) {
+        excluded.push({ learnerId, reason: "سجل غير مقترن — نقص في فقرات القبلي أو البعدي" });
+        continue;
+      }
+      throw new DiagValidationError(
+        `UNMATCHED_LEARNER_RECORD: المتعلم (${learnerId}) يفتقر إلى بيانات فقرات القبلي أو البعدي`,
+        "UNMATCHED_LEARNER_RECORD",
+      );
+    }
+
+    const preSum = preVec.reduce((acc, v) => acc + v, 0);
+    const postSum = postVec.reduce((acc, v) => acc + v, 0);
+
+    if (learner.preTotal !== undefined && learner.preTotal !== null && learner.preTotal !== preSum) {
+      throw new DiagValidationError(
+        `CONFLICTING_TOTAL: مجموع فقرات القبلي (${preSum}) للمتعلم (${learnerId}) لا يطابق الدرجة الكلية المُعلنة (${learner.preTotal})`,
+        "CONFLICTING_TOTAL",
+      );
+    }
+    if (learner.postTotal !== undefined && learner.postTotal !== null && learner.postTotal !== postSum) {
+      throw new DiagValidationError(
+        `CONFLICTING_TOTAL: مجموع فقرات البعدي (${postSum}) للمتعلم (${learnerId}) لا يطابق الدرجة الكلية المُعلنة (${learner.postTotal})`,
+        "CONFLICTING_TOTAL",
+      );
+    }
+
+    validPairs += 1;
+    if (preSum >= input.overallThreshold) preMasteredCount += 1;
+    if (postSum >= input.overallThreshold) postMasteredCount += 1;
+
+    for (const sk of input.skillMap) {
+      const sid = sk.skillId.trim();
+      const counter = skillCounters.get(sid)!;
+      const skillScore = sk.questionNumbers.reduce((acc, qNum) => acc + postVec[qNum - 1]!, 0);
+      if (skillScore >= sk.masteryThreshold) {
+        counter.mastered += 1;
+      } else {
+        counter.below.push(learnerId);
+      }
+    }
+  }
+
+  const skills: Record<string, SkillMasterySummary> = {};
+  for (const sk of input.skillMap) {
+    const sid = sk.skillId.trim();
+    const counter = skillCounters.get(sid)!;
+    const sortedBelow = [...counter.below].sort();
+    skills[sid] = {
+      skillId: sid,
+      skillName: sk.skillName?.trim() || sid,
+      itemCount: sk.questionNumbers.length,
+      masteryThreshold: sk.masteryThreshold,
+      postMasteredCount: counter.mastered,
+      postMasteredPct: validPairs > 0 ? round2((counter.mastered * 100) / validPairs) : 0,
+      belowThresholdIds: sortedBelow,
+    };
+  }
+
+  const skillAEntry = skills.skillA ?? skills.A;
+  const skillBEntry = skills.skillB ?? skills.B;
+
+  if (validPairs === 0) {
+    return {
+      mode: "item_level",
+      itemCount: input.itemCount,
+      overallThreshold: input.overallThreshold,
+      validPairs: 0,
+      excludedCount: excluded.length,
+      excluded,
+      preMasteredCount: 0,
+      preMasteredPct: null,
+      postMasteredCount: 0,
+      postMasteredPct: null,
+      deltaPercentagePoints: null,
+      comparisonStatus: "تعذرت المقارنة",
+      skillDiagnosisAbstained: false,
+      skills,
+      ...(skillAEntry ? { skillA: { postMasteredCount: skillAEntry.postMasteredCount, belowThresholdIds: skillAEntry.belowThresholdIds } } : {}),
+      ...(skillBEntry ? { skillB: { postMasteredCount: skillBEntry.postMasteredCount, belowThresholdIds: skillBEntry.belowThresholdIds } } : {}),
+    };
+  }
+
+  const prePctExact = (preMasteredCount * 100) / validPairs;
+  const postPctExact = (postMasteredCount * 100) / validPairs;
+  const deltaRounded = round2(postPctExact - prePctExact);
+
+  return {
+    mode: "item_level",
+    itemCount: input.itemCount,
+    overallThreshold: input.overallThreshold,
+    validPairs,
+    excludedCount: excluded.length,
+    excluded,
+    preMasteredCount,
+    preMasteredPct: round2(prePctExact),
+    postMasteredCount,
+    postMasteredPct: round2(postPctExact),
+    deltaPercentagePoints: deltaRounded,
+    comparisonStatus: deltaRounded > 0 ? "تحسّن" : deltaRounded < 0 ? "تراجع" : "ثبات",
+    skillDiagnosisAbstained: false,
+    skills,
+    ...(skillAEntry ? { skillA: { postMasteredCount: skillAEntry.postMasteredCount, belowThresholdIds: skillAEntry.belowThresholdIds } } : {}),
+    ...(skillBEntry ? { skillB: { postMasteredCount: skillBEntry.postMasteredCount, belowThresholdIds: skillBEntry.belowThresholdIds } } : {}),
   };
 }
 
@@ -716,6 +1645,15 @@ export type CertBatchCleanRow = {
   role?: string;
 };
 
+export type CertBatchDetectedColumns = {
+  hasHeader: boolean;
+  headers: string[];
+  nameColumn: number | null;
+  titleColumn: number | null;
+  dateColumn: number | null;
+  roleColumn: number | null;
+};
+
 export type CertBatchPreflightResult = {
   canIssue: boolean;
   valid: boolean;
@@ -724,14 +1662,22 @@ export type CertBatchPreflightResult = {
   cleanCount: number;
   blankCount: number;
   blankRows: number;
+  missingTitleCount: number;
   duplicateCount: number;
   duplicateRows: number;
   formulaInjectionCount: number;
+  detectedColumns: CertBatchDetectedColumns;
   errors: Array<{ rowNumber: number; reason: string }>;
   cleanRows: CertBatchCleanRow[];
 };
 
 const FORMULA_INJECTION_REGEX = /^[\s]*[=+\-@\t\r]/;
+const BARE_DATE_ONLY_REGEX = /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})$/;
+
+const CERT_NAME_HEADERS = new Set(["name", "recipientname", "recipient", "الاسم", "اسم المستلم", "المستلم"]);
+const CERT_TITLE_HEADERS = new Set(["title", "certtitle", "certificatetitle", "certificate_title", "العنوان", "عنوان الشهادة", "الشهادة"]);
+const CERT_DATE_HEADERS = new Set(["date", "issueddate", "issue_date", "التاريخ", "تاريخ الإصدار"]);
+const CERT_ROLE_HEADERS = new Set(["role", "الصفة", "الدور", "المسمى"]);
 
 export function preflightCertificateBatch(input: {
   rows?: CertBatchInputRow[];
@@ -739,6 +1685,14 @@ export function preflightCertificateBatch(input: {
 }): CertBatchPreflightResult {
   const errors: Array<{ rowNumber: number; reason: string }> = [];
   let rawRows: CertBatchInputRow[] = [];
+  let detectedColumns: CertBatchDetectedColumns = {
+    hasHeader: false,
+    headers: [],
+    nameColumn: 0,
+    titleColumn: 1,
+    dateColumn: 2,
+    roleColumn: 3,
+  };
 
   if (typeof input.csvContent === "string") {
     const matrix = parseMultiColumnCsv(input.csvContent, { maxRows: MAX_DIAG_ROWS });
@@ -751,19 +1705,31 @@ export function preflightCertificateBatch(input: {
         cleanCount: 0,
         blankCount: 0,
         blankRows: 0,
+        missingTitleCount: 0,
         duplicateCount: 0,
         duplicateRows: 0,
         formulaInjectionCount: 0,
+        detectedColumns: {
+          hasHeader: false,
+          headers: [],
+          nameColumn: null,
+          titleColumn: null,
+          dateColumn: null,
+          roleColumn: null,
+        },
         errors: [{ rowNumber: 1, reason: "الملف فارغ ولا يحتوي على أسماء مستلمين" }],
         cleanRows: [],
       };
     }
 
     const firstRow = matrix[0]!.map(c => normalizeArabicScoreText(c).toLowerCase());
-    const looksLikeHeader =
-      firstRow.some(h =>
-        ["name", "recipientname", "title", "certtitle", "date", "role", "الاسم", "اسم المستلم", "العنوان", "التاريخ", "الدور"].includes(h),
-      );
+    const looksLikeHeader = firstRow.some(
+      h =>
+        CERT_NAME_HEADERS.has(h) ||
+        CERT_TITLE_HEADERS.has(h) ||
+        CERT_DATE_HEADERS.has(h) ||
+        CERT_ROLE_HEADERS.has(h),
+    );
 
     let nameIdx = 0;
     let titleIdx = 1;
@@ -773,32 +1739,58 @@ export function preflightCertificateBatch(input: {
 
     if (looksLikeHeader) {
       startIdx = 1;
-      const foundName = firstRow.findIndex(h =>
-        ["name", "recipientname", "الاسم", "اسم المستلم"].includes(h),
-      );
-      if (foundName < 0) {
+      // CRITICAL (C01/A47): Never leave positional defaults when header exists — unmapped columns stay -1!
+      nameIdx = firstRow.findIndex(h => CERT_NAME_HEADERS.has(h));
+      titleIdx = firstRow.findIndex(h => CERT_TITLE_HEADERS.has(h));
+      dateIdx = firstRow.findIndex(h => CERT_DATE_HEADERS.has(h));
+      roleIdx = firstRow.findIndex(h => CERT_ROLE_HEADERS.has(h));
+
+      detectedColumns = {
+        hasHeader: true,
+        headers: matrix[0]!,
+        nameColumn: nameIdx >= 0 ? nameIdx : null,
+        titleColumn: titleIdx >= 0 ? titleIdx : null,
+        dateColumn: dateIdx >= 0 ? dateIdx : null,
+        roleColumn: roleIdx >= 0 ? roleIdx : null,
+      };
+
+      const headerErrors: Array<{ rowNumber: number; reason: string }> = [];
+      if (nameIdx < 0) {
+        headerErrors.push({ rowNumber: 1, reason: "عمود الاسم (name / الاسم) مفقود في الترويسة" });
+      }
+      if (titleIdx < 0) {
+        headerErrors.push({
+          rowNumber: 1,
+          reason: "عمود عنوان الشهادة (title / العنوان) مفقود في الترويسة — لا يمكن اعتماد التاريخ أو عمود آخر كعنوان للشهادة",
+        });
+      }
+      if (headerErrors.length > 0) {
         return {
           canIssue: false,
           valid: false,
           blocked: true,
-          totalRows: matrix.length - 1,
+          totalRows: Math.max(0, matrix.length - 1),
           cleanCount: 0,
           blankCount: 0,
           blankRows: 0,
+          missingTitleCount: titleIdx < 0 ? Math.max(0, matrix.length - 1) : 0,
           duplicateCount: 0,
           duplicateRows: 0,
           formulaInjectionCount: 0,
-          errors: [{ rowNumber: 1, reason: "عمود الاسم (name / الاسم) مفقود في الترويسة" }],
+          detectedColumns,
+          errors: headerErrors,
           cleanRows: [],
         };
       }
-      nameIdx = foundName;
-      const foundTitle = firstRow.findIndex(h => ["title", "certtitle", "العنوان", "الشهادة"].includes(h));
-      const foundDate = firstRow.findIndex(h => ["date", "issueddate", "التاريخ"].includes(h));
-      const foundRole = firstRow.findIndex(h => ["role", "الصفة", "الدور"].includes(h));
-      if (foundTitle >= 0) titleIdx = foundTitle;
-      if (foundDate >= 0) dateIdx = foundDate;
-      if (foundRole >= 0) roleIdx = foundRole;
+    } else {
+      detectedColumns = {
+        hasHeader: false,
+        headers: [],
+        nameColumn: 0,
+        titleColumn: 1,
+        dateColumn: 2,
+        roleColumn: 3,
+      };
     }
 
     const dataRows = matrix.slice(startIdx);
@@ -806,10 +1798,10 @@ export function preflightCertificateBatch(input: {
       throw new DiagPayloadTooLargeError();
     }
     rawRows = dataRows.map(cells => ({
-      name: cells[nameIdx] ?? "",
-      title: cells[titleIdx] ?? "",
-      date: cells[dateIdx] ?? "",
-      role: cells[roleIdx] ?? "",
+      name: nameIdx >= 0 ? (cells[nameIdx] ?? "") : "",
+      title: titleIdx >= 0 ? (cells[titleIdx] ?? "") : "",
+      date: dateIdx >= 0 ? (cells[dateIdx] ?? "") : "",
+      role: roleIdx >= 0 ? (cells[roleIdx] ?? "") : "",
     }));
   } else if (Array.isArray(input.rows)) {
     if (input.rows.length > MAX_DIAG_ROWS) {
@@ -819,6 +1811,7 @@ export function preflightCertificateBatch(input: {
   }
 
   let blankCount = 0;
+  let missingTitleCount = 0;
   let duplicateCount = 0;
   let formulaInjectionCount = 0;
   const seenNames = new Set<string>();
@@ -858,6 +1851,22 @@ export function preflightCertificateBatch(input: {
       continue;
     }
 
+    if (!rawTitle) {
+      missingTitleCount += 1;
+      errors.push({ rowNumber: rowNum, reason: "عنوان الشهادة فارغ — يلزم تحديد عنوان الشهادة قبل الإصدار" });
+      continue;
+    }
+
+    const normalizedTitleForDateCheck = normalizeArabicNumerals(rawTitle);
+    if (BARE_DATE_ONLY_REGEX.test(normalizedTitleForDateCheck)) {
+      missingTitleCount += 1;
+      errors.push({
+        rowNumber: rowNum,
+        reason: `قيمة عنوان الشهادة (${rawTitle}) تبدو كتاريخ وليست عنوان شهادة صالحًا — تحقق من ترتيب الأعمدة`,
+      });
+      continue;
+    }
+
     const dedupeKey = normalizeArabicNumerals(rawName).replace(/\s+/g, " ").toLowerCase();
     if (seenNames.has(dedupeKey)) {
       duplicateCount += 1;
@@ -868,7 +1877,7 @@ export function preflightCertificateBatch(input: {
 
     cleanRows.push({
       name: rawName,
-      title: rawTitle || "شهادة شكر وتقدير",
+      title: rawTitle,
       date: rawDate || new Date().toISOString().slice(0, 10),
       ...(rawRole ? { role: rawRole } : {}),
     });
@@ -878,6 +1887,7 @@ export function preflightCertificateBatch(input: {
   const canIssue =
     totalRows > 0 &&
     blankCount === 0 &&
+    missingTitleCount === 0 &&
     duplicateCount === 0 &&
     formulaInjectionCount === 0 &&
     errors.length === 0;
@@ -890,9 +1900,11 @@ export function preflightCertificateBatch(input: {
     cleanCount: cleanRows.length,
     blankCount,
     blankRows: blankCount,
+    missingTitleCount,
     duplicateCount,
     duplicateRows: duplicateCount,
     formulaInjectionCount,
+    detectedColumns,
     errors,
     cleanRows,
   };
@@ -914,9 +1926,19 @@ export function coerceDiagPairSnapshot(value: unknown): ModuleRecordFrozenSnapsh
 
   const pairedCount = typeof raw.pairedCount === "number" ? raw.pairedCount : 0;
   const excludedCount = typeof raw.excludedCount === "number" ? raw.excludedCount : 0;
-  const preMean = typeof raw.preMean === "number" ? raw.preMean : 0;
-  const postMean = typeof raw.postMean === "number" ? raw.postMean : 0;
-  const delta = typeof raw.delta === "number" ? raw.delta : round2(postMean - preMean);
+  const preMean = typeof raw.preMean === "number" ? raw.preMean : null;
+  const postMean = typeof raw.postMean === "number" ? raw.postMean : null;
+  const delta =
+    typeof raw.delta === "number"
+      ? raw.delta
+      : preMean !== null && postMean !== null && pairedCount > 0
+        ? round2(postMean - preMean)
+        : null;
+
+  const summaryLine =
+    pairedCount === 0 || preMean === null || postMean === null || delta === null
+      ? "تعذرت المقارنة (لا توجد حالات مقترنة) · المتوسط القبلي: غير متاح · المتوسط البعدي: غير متاح · الفرق: غير متاح"
+      : `المتوسط القبلي: ${preMean} · المتوسط البعدي: ${postMean} · الفرق: ${delta >= 0 ? `+${delta}` : delta}`;
 
   const sections = Array.isArray(raw.sections)
     ? (raw.sections as ModuleRecordFrozenSnapshot["sections"])
@@ -925,7 +1947,7 @@ export function coerceDiagPairSnapshot(value: unknown): ModuleRecordFrozenSnapsh
           title: "نتائج القياس المقترن (DIAG-PAIR)",
           paragraphs: [
             `عدد المقترنين: ${pairedCount} · المستبعدون: ${excludedCount}`,
-            `المتوسط القبلي: ${preMean} · المتوسط البعدي: ${postMean} · الفرق: ${delta >= 0 ? `+${delta}` : delta}`,
+            summaryLine,
           ],
         },
       ];

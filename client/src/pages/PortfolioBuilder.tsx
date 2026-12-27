@@ -12,12 +12,14 @@ import { Link, useLocation } from "wouter";
 import {
   ArrowLeft, User, GraduationCap, Award, Briefcase,
   Target, Plus, Trash2, Save, Eye,
-  Sparkles, FolderOpen, ChevronLeft, Loader2,
+  Sparkles, FolderOpen, ChevronDown, ChevronLeft, Loader2,
   FileDown, Printer, Maximize2, Minimize2, Building2, Star, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert, Link2, FileText, Cloud, HardDrive, ExternalLink, UploadCloud,
   QrCode, LockKeyhole, Globe, ShieldCheck, ListOrdered, Copy, Check, KeyRound
 } from "lucide-react";
 import QRCode from "qrcode";
+import AppSidebar from "@/components/AppSidebar";
 import PortfolioReferencePanel from "@/components/PortfolioReferencePanel";
+import { UpgradeOrderCustomerPanel } from "@/components/UpgradeOrderCustomerPanel";
 import type { PortfolioEntry } from "@shared/portfolio-projection";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -215,7 +217,184 @@ function saveLinkedWorkId(workId: number | null) {
 
 type PortfolioAccessMode = "public_summary" | "pin_protected";
 
-function CriterionQrBadge({ url, label, borderColor }: { url: string; label: string; borderColor: string }) {
+export interface PortfolioSharePreflightEntry {
+  id: string;
+  sectionTitle?: string;
+  kind: "work" | "asset";
+  refId: number;
+  note?: string;
+  title?: string;
+  expired?: boolean;
+  inaccessible?: boolean;
+  missingSource?: boolean;
+}
+
+export interface PortfolioSharePreflightResult {
+  readyToShare: boolean;
+  blockingIssues: string[];
+  warnings: string[];
+  unavailableItemIds: string[];
+  duplicateItemIds: string[];
+  remediationChoices: Array<"repair" | "omit_unavailable" | "save_draft_only">;
+}
+
+export interface IndependentCriterionShareGrant {
+  grantId?: number;
+  criterionId: string;
+  token: string;
+  url: string;
+  recipientLabel: string;
+  revoked?: boolean;
+}
+
+/**
+ * Resolves the canonical public origin for QR/share URLs (X007 + F09).
+ * Never emits localhost / 127.0.0.1 / .local in production/canonical QR URLs;
+ * uses configured `VITE_APP_PUBLIC_ORIGIN` or canonical `https://sers.edu.sa`.
+ */
+export function resolveCanonicalShareOrigin(
+  configuredOrigin?: string | null,
+  fallbackWindowOrigin?: string | null,
+): string {
+  const candidates = [
+    configuredOrigin,
+    typeof import.meta !== "undefined"
+      ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_APP_PUBLIC_ORIGIN
+      : undefined,
+    fallbackWindowOrigin,
+  ];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== "string") continue;
+    try {
+      const parsed = new URL(candidate.trim());
+      const host = parsed.hostname.toLowerCase();
+      if (
+        parsed.protocol === "https:" &&
+        host !== "localhost" &&
+        host !== "127.0.0.1" &&
+        host !== "[::1]" &&
+        !host.endsWith(".local")
+      ) {
+        return parsed.origin;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return "https://sers.edu.sa";
+}
+
+/**
+ * Resolves a verified public `/output/<token>` URL for QR badges (A21 + F09 + X007).
+ * - Supports authorized supervisor read-only query `?mode=supervisor` on `/output/<token>`.
+ * - NEVER emits `/portfolio` editor URLs, plain HTTP, credentials, arbitrary query params,
+ *   `#fragment` hacks, or `localhost`/`127.0.0.1`/`.local` URLs.
+ */
+export function resolvePortfolioQrUrl(generatedShareUrl: string | null | undefined): string | null {
+  if (!generatedShareUrl || typeof generatedShareUrl !== "string") return null;
+  const trimmed = generatedShareUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("/portfolio")) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password || parsed.hash) return null;
+    if (parsed.search && parsed.search !== "?mode=supervisor") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".local")) {
+      return null;
+    }
+    if (!/^\/output\/[A-Za-z0-9_-]{16,128}$/.test(parsed.pathname)) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves an INDEPENDENT revocable grant URL for a specific criterion/scope (F09 + V13).
+ * Never derives criterion URLs by appending `#criterion-...` to one shared token!
+ */
+export function resolveIndependentCriterionQrUrl(
+  criterionId: string,
+  grantsByCriterion: Readonly<Record<string, IndependentCriterionShareGrant | undefined>>,
+): string | null {
+  const grant = grantsByCriterion[criterionId];
+  if (!grant || grant.revoked) return null;
+  return resolvePortfolioQrUrl(grant.url);
+}
+
+/**
+ * Preflight recipient verification before creating an immutable portfolio share grant (A21).
+ * Enforces explicit recipient + explicit item selection (zero silent `slice(0, 3)`).
+ */
+export function evaluatePortfolioSharePreflight(input: {
+  recipientLabel: string;
+  entries: PortfolioSharePreflightEntry[];
+  selectedItemIds: string[];
+  hasFrozenVersion: boolean;
+  destinationRightsConfirmed: boolean;
+}): PortfolioSharePreflightResult {
+  const blockingIssues: string[] = [];
+  const warnings: string[] = [];
+  const unavailableItemIds: string[] = [];
+  const duplicateItemIds: string[] = [];
+
+  if (!input.recipientLabel.trim()) {
+    blockingIssues.push("حدّد اسم أو صفة المستلم صراحةً قبل إنشاء رابط المشاركة.");
+  }
+  if (!input.hasFrozenVersion) {
+    blockingIssues.push("ثبّت نسخة معتمدة/مجمدة من ملف الإنجاز في السحابة قبل المشاركة.");
+  }
+  if (input.selectedItemIds.length === 0) {
+    blockingIssues.push("اختر بندًا واحدًا على الأقل صراحةً للمشاركة (لا يختار النظام بنودًا تلقائيًا).");
+  }
+  if (!input.destinationRightsConfirmed) {
+    blockingIssues.push("أكّد صلاحية المستلم والغرض من المشاركة قبل توليد الرابط.");
+  }
+
+  const entryById = new Map(input.entries.map(e => [e.id, e]));
+  const seenRefs = new Set<string>();
+
+  for (const id of input.selectedItemIds) {
+    const entry = entryById.get(id);
+    if (!entry) {
+      unavailableItemIds.push(id);
+      blockingIssues.push(`البند المحدد (${id}) لم يعد موجودًا في المسودة الحالية.`);
+      continue;
+    }
+    if (entry.missingSource) {
+      unavailableItemIds.push(id);
+      blockingIssues.push(`المصدر الأصلي مفقود للبند (${entry.title || entry.sectionTitle || id}).`);
+    }
+    if (entry.expired || entry.inaccessible) {
+      unavailableItemIds.push(id);
+      blockingIssues.push(`المرفق منتهي الصلاحية أو غير قابل للوصول للبند (${entry.title || entry.sectionTitle || id}).`);
+    }
+    if (!entry.sectionTitle?.trim()) {
+      warnings.push(`البند (${id}) يفتقر إلى عنوان معيار واضح.`);
+    }
+    const refKey = `${entry.kind}:${entry.refId}`;
+    if (seenRefs.has(refKey)) {
+      duplicateItemIds.push(id);
+      warnings.push(`يوجد تمثيل مكرر للمرجع نفسه (${entry.title || entry.sectionTitle || refKey}).`);
+    }
+    seenRefs.add(refKey);
+  }
+
+  return {
+    readyToShare: blockingIssues.length === 0,
+    blockingIssues,
+    warnings,
+    unavailableItemIds,
+    duplicateItemIds,
+    remediationChoices: ["repair", "omit_unavailable", "save_draft_only"],
+  };
+}
+
+function CriterionQrBadge({ url, label, borderColor }: { url: string | null; label: string; borderColor: string }) {
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
 
   useEffect(() => {
@@ -254,7 +433,7 @@ function CriterionQrBadge({ url, label, borderColor }: { url: string; label: str
         minWidth: "66px",
         flexShrink: 0,
       }}
-      title={url}
+      title={url ?? "أنشئ رابط مشاركة معتمدًا لتفعيل رمز QR"}
     >
       {qrDataUrl ? (
         <img
@@ -263,13 +442,33 @@ function CriterionQrBadge({ url, label, borderColor }: { url: string; label: str
           style={{ width: "54px", height: "54px", display: "block", borderRadius: "4px" }}
         />
       ) : (
-        <div style={{ width: "54px", height: "54px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "9px", color: "#64748b" }}>
-          QR
+        <div style={{ width: "54px", height: "54px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "8px", color: "#64748b", textAlign: "center", padding: "2px" }}>
+          بدون رابط معتمد
         </div>
       )}
       <span style={{ fontSize: "8px", fontWeight: 700, color: "#334155", marginTop: "2px", textAlign: "center", lineHeight: 1.2 }}>
         {label}
       </span>
+      {url && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          dir="ltr"
+          data-testid="criterion-qr-link"
+          style={{
+            fontSize: "7px",
+            color: "#0f766e",
+            textDecoration: "underline",
+            marginTop: "2px",
+            maxWidth: "110px",
+            overflowWrap: "anywhere",
+            textAlign: "center",
+          }}
+        >
+          {url}
+        </a>
+      )}
     </div>
   );
 }
@@ -283,35 +482,29 @@ function PortfolioPreview({
   theme,
   fontFamily,
   shareReferenceBaseUrl,
+  criterionShareGrants = {},
   accessMode,
   supervisorReadOnly,
 }: {
   data: PortfolioData;
   theme: ThemeConfig;
   fontFamily: string;
-  shareReferenceBaseUrl: string;
+  shareReferenceBaseUrl: string | null;
+  criterionShareGrants?: Record<string, IndependentCriterionShareGrant>;
   accessMode: PortfolioAccessMode;
   supervisorReadOnly: boolean;
 }) {
   const p = data.personalInfo;
   const nonEmptyGoals = data.goals.filter((g) => g.trim());
-  const firstValidEvidenceUrl = useMemo(() => {
-    for (const ev of data.evidences) {
-      const safe = safeExternalHttpUrl(ev.url);
-      if (safe) return safe;
-    }
-    return null;
-  }, [data.evidences]);
 
   const criterionQrUrl = useCallback(
-    (criterionId: string) => {
-      if (criterionId === "evidences" && firstValidEvidenceUrl && !shareReferenceBaseUrl.includes("/output/")) {
-        return firstValidEvidenceUrl;
-      }
-      const cleanBase = shareReferenceBaseUrl.split("#")[0];
-      return `${cleanBase}#criterion-${criterionId}`;
+    (criterionId: string): string | null => {
+      // Strictly use independent per-criterion revocable grant token (F09 + V13); never `#criterion` fragment on one shared grant!
+      const independent = resolveIndependentCriterionQrUrl(criterionId, criterionShareGrants);
+      if (independent) return independent;
+      return null;
     },
-    [firstValidEvidenceUrl, shareReferenceBaseUrl],
+    [criterionShareGrants],
   );
 
   const tocItems = useMemo(() => {
@@ -687,8 +880,9 @@ function PortfolioPreview({
 // ═══════════════════════════════════════════════════════════════
 
 export default function PortfolioBuilder() {
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
   const [activeTab, setActiveTab] = useState<TabId>("personal");
+  const [readinessExpanded, setReadinessExpanded] = useState(false);
   const [data, setData] = useState<PortfolioData>(loadPortfolio);
   const [selectedTheme, setSelectedTheme] = useState<ThemeConfig>(THEMES[0]);
   const [selectedFont, setSelectedFont] = useState("Cairo");
@@ -703,10 +897,16 @@ export default function PortfolioBuilder() {
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [shareAccessMode, setShareAccessMode] = useState<PortfolioAccessMode>("public_summary");
   const [sharePin, setSharePin] = useState("");
+  const [shareRecipientLabel, setShareRecipientLabel] = useState("");
+  const [selectedShareEntryIds, setSelectedShareEntryIds] = useState<string[]>([]);
+  const [destinationRightsConfirmed, setDestinationRightsConfirmed] = useState(false);
   const [supervisorReadOnly, setSupervisorReadOnly] = useState(false);
   const [generatedShareUrl, setGeneratedShareUrl] = useState("");
   const [generatedShareMode, setGeneratedShareMode] = useState<PortfolioAccessMode | null>(null);
   const [shareUrlCopied, setShareUrlCopied] = useState(false);
+  const [criterionShareGrants, setCriterionShareGrants] = useState<Record<string, IndependentCriterionShareGrant>>({});
+  const [issuingCriterionId, setIssuingCriterionId] = useState<string | null>(null);
+  const [showUpgradePanel, setShowUpgradePanel] = useState(false);
   const readiness = useMemo(() => calculatePortfolioReadiness(data), [data]);
 
   const { containerRef: previewContainerRef, pageRef: previewPageRef, previewScale, wrapperWidth, wrapperHeight, zoomLevel, zoomIn, zoomOut, resetZoom } = usePreviewScale();
@@ -726,6 +926,7 @@ export default function PortfolioBuilder() {
   const createAssetRefMutation = trpc.domain.asset.createReference.useMutation();
   const savePortfolioDraftMutation = trpc.domain.portfolioDraft.save.useMutation();
   const createDualShareMutation = trpc.shareGrant.createPortfolioShare.useMutation();
+  const revokeShareGrantMutation = trpc.shareGrant.revoke.useMutation();
 
   const portfolioWorks = useMemo(
     () =>
@@ -1062,33 +1263,70 @@ export default function PortfolioBuilder() {
 
   const handlePrint = useCallback(() => { try { printElement("portfolio-preview-content"); } catch { toast.error("حدث خطأ"); } }, []);
 
-  const shareReferenceBaseUrl = useMemo(() => {
-    if (generatedShareUrl) return generatedShareUrl;
-    if (typeof window !== "undefined") {
-      const suffix = supervisorReadOnly ? "?mode=supervisor" : "";
-      return `${window.location.origin}/portfolio${suffix}`;
-    }
-    return "/portfolio";
-  }, [generatedShareUrl, supervisorReadOnly]);
+  const shareReferenceBaseUrl = useMemo<string | null>(
+    () => resolvePortfolioQrUrl(generatedShareUrl),
+    [generatedShareUrl],
+  );
+
+  const cloudEntries = useMemo<PortfolioSharePreflightEntry[]>(
+    () =>
+      (activeDraftQuery.data?.draft.entries ?? []).map(entry => ({
+        id: entry.id,
+        sectionTitle: entry.sectionTitle,
+        kind: entry.kind,
+        refId: entry.refId,
+        note: entry.note,
+      })),
+    [activeDraftQuery.data?.draft.entries],
+  );
+
+  const sharePreflight = useMemo(
+    () =>
+      evaluatePortfolioSharePreflight({
+        recipientLabel: shareRecipientLabel,
+        entries: cloudEntries,
+        selectedItemIds: selectedShareEntryIds,
+        hasFrozenVersion: Boolean(activeCloudWork && (activeWorkDetailQuery.data?.currentVersionNumber ?? 0) >= 1),
+        destinationRightsConfirmed,
+      }),
+    [
+      activeCloudWork,
+      activeWorkDetailQuery.data?.currentVersionNumber,
+      cloudEntries,
+      destinationRightsConfirmed,
+      selectedShareEntryIds,
+      shareRecipientLabel,
+    ],
+  );
+
+  const toggleShareEntrySelection = useCallback((entryId: string) => {
+    setSelectedShareEntryIds(prev =>
+      prev.includes(entryId) ? prev.filter(id => id !== entryId) : [...prev, entryId],
+    );
+  }, []);
+
+  const handleOmitUnavailableShareItems = useCallback(() => {
+    if (sharePreflight.unavailableItemIds.length === 0) return;
+    const blocked = new Set(sharePreflight.unavailableItemIds);
+    setSelectedShareEntryIds(prev => prev.filter(id => !blocked.has(id)));
+    toast.info("تم استثناء البنود غير المتاحة من نطاق المشاركة.");
+  }, [sharePreflight.unavailableItemIds]);
 
   const handleCreateDualShare = useCallback(async () => {
     if (!activeCloudWork) {
       toast.info("قم أولًا بمزامنة ملف الإنجاز مع السحابة من تبويب المزامنة لتوليد رابط مشاركة موثق.");
       return;
     }
-    const entries = activeDraftQuery.data?.draft.entries ?? [];
-    if (entries.length === 0) {
-      toast.info("أضف شاهدًا أو مرجعًا واحدًا على الأقل في الملف السحابي ثم ثبّت نسخة لتفعيل المشاركة.");
+    if (!sharePreflight.readyToShare) {
+      toast.error(sharePreflight.blockingIssues[0] ?? "أكمل فحص ما قبل المشاركة قبل توليد الرابط.");
       return;
     }
     if (shareAccessMode === "pin_protected" && sharePin.trim().length < 6) {
       toast.error("أدخل رمز PIN أو كلمة مرور من 6 أحرف/أرقام فأكثر لحماية الملف الكامل.");
       return;
     }
-    const selectedItemIds =
-      shareAccessMode === "public_summary"
-        ? entries.slice(0, Math.min(3, entries.length)).map((entry) => entry.id)
-        : entries.map((entry) => entry.id);
+    // Strictly use explicit user-selected items — NEVER slice(0, 3) silently (A21).
+    const selectedItemIds = [...selectedShareEntryIds];
     try {
       const result = await createDualShareMutation.mutateAsync({
         workItemId: activeCloudWork.id,
@@ -1100,7 +1338,10 @@ export default function PortfolioBuilder() {
         toast.error("تعذر إنشاء رابط المشاركة");
         return;
       }
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const origin = resolveCanonicalShareOrigin(
+        undefined,
+        typeof window !== "undefined" ? window.location.origin : null,
+      );
       const modeQuery = supervisorReadOnly ? "?mode=supervisor" : "";
       setGeneratedShareUrl(`${origin}/output/${result.token}${modeQuery}`);
       setGeneratedShareMode(shareAccessMode);
@@ -1108,13 +1349,23 @@ export default function PortfolioBuilder() {
       setShareUrlCopied(false);
       toast.success(
         shareAccessMode === "pin_protected"
-          ? "تم توليد رابط القسم المحمي برمز PIN (متوافق مع التشفير السحابي)"
-          : "تم توليد رابط القسم العام (ملخص مفتوح)",
+          ? `تم توليد رابط القسم المحمي برمز PIN لـ (${shareRecipientLabel.trim()}) — ${selectedItemIds.length} بند منتقى`
+          : `تم توليد رابط المشاركة المخصص لـ (${shareRecipientLabel.trim()}) — ${selectedItemIds.length} بند منتقى`,
       );
     } catch {
       toast.error("تعذر توليد رابط المشاركة. تأكد من تثبيت نسخة رسمية في تبويب المزامنة السحابية.");
     }
-  }, [activeCloudWork, activeDraftQuery.data?.draft.entries, createDualShareMutation, shareAccessMode, sharePin, supervisorReadOnly]);
+  }, [
+    activeCloudWork,
+    createDualShareMutation,
+    selectedShareEntryIds,
+    shareAccessMode,
+    sharePin,
+    sharePreflight.blockingIssues,
+    sharePreflight.readyToShare,
+    shareRecipientLabel,
+    supervisorReadOnly,
+  ]);
 
   const handleCopyDualShareUrl = useCallback(async () => {
     if (!generatedShareUrl) return;
@@ -1127,6 +1378,101 @@ export default function PortfolioBuilder() {
     }
   }, [generatedShareUrl]);
 
+  // F09 / V13: Issue an INDEPENDENT revocable DB ShareGrant per criterion/section (never #fragment on one shared grant!)
+  const handleIssueCriterionGrant = useCallback(
+    async (criterionId: string, criterionTitle: string) => {
+      if (!activeCloudWork) {
+        toast.info("قم أولًا بمزامنة ملف الإنجاز مع السحابة لإصدار رمز QR مستقل لكل معيار.");
+        return;
+      }
+      if (!shareRecipientLabel.trim()) {
+        toast.error("حدّد المستلم والغرض من المشاركة قبل إصدار رمز QR مستقل للمعيار.");
+        return;
+      }
+      if (shareAccessMode === "pin_protected" && sharePin.trim().length < 6) {
+        toast.error("أدخل رمز PIN من 6 أحرف أو أرقام فأكثر قبل إصدار الرابط المحمي.");
+        return;
+      }
+      const scopedItemIds =
+        selectedShareEntryIds.length > 0
+          ? [...selectedShareEntryIds]
+          : cloudEntries.map(entry => entry.id);
+      if (scopedItemIds.length === 0) {
+        toast.error("لا توجد بنود سحابية منتقاة لربطها بهذا المعيار.");
+        return;
+      }
+      setIssuingCriterionId(criterionId);
+      try {
+        const result = await createDualShareMutation.mutateAsync({
+          workItemId: activeCloudWork.id,
+          purpose: "portfolio_item_read",
+          selectedItemIds: scopedItemIds,
+          password: shareAccessMode === "pin_protected" ? sharePin.trim() : undefined,
+          sanitizedTitle: `${criterionTitle} (${criterionId})`,
+          sanitizedSummary: `مشاركة مستقلة لمعيار ${criterionTitle} — المستلم: ${shareRecipientLabel.trim()}`,
+        });
+        const issuedToken = result?.token;
+        if (!issuedToken) {
+          toast.error("تعذر إنشاء منحة مشاركة مستقلة لهذا المعيار");
+          return;
+        }
+        const origin = resolveCanonicalShareOrigin(
+          undefined,
+          typeof window !== "undefined" ? window.location.origin : null,
+        );
+        const modeQuery = supervisorReadOnly ? "?mode=supervisor" : "";
+        const grantUrl = `${origin}/output/${issuedToken}${modeQuery}`;
+        setCriterionShareGrants(prev => ({
+          ...prev,
+          [criterionId]: {
+            grantId: typeof result.id === "number" ? result.id : undefined,
+            criterionId,
+            token: issuedToken,
+            url: grantUrl,
+            recipientLabel: shareRecipientLabel.trim(),
+            revoked: false,
+          },
+        }));
+        toast.success(`تم إصدار رمز QR مستقل لمعيار «${criterionTitle}»`);
+      } catch {
+        toast.error("تعذر إصدار رابط مستقل للمعيار — تأكد من تثبيت نسخة رسمية في السحابة.");
+      } finally {
+        setIssuingCriterionId(null);
+      }
+    },
+    [
+      activeCloudWork,
+      cloudEntries,
+      createDualShareMutation,
+      selectedShareEntryIds,
+      shareAccessMode,
+      sharePin,
+      shareRecipientLabel,
+      supervisorReadOnly,
+    ],
+  );
+
+  // V13: Revoking ONE criterion grant denies ONLY that grant while keeping all other criteria intact.
+  const handleRevokeCriterionGrant = useCallback(
+    async (criterionId: string, criterionTitle: string) => {
+      const existing = criterionShareGrants[criterionId];
+      if (!existing || existing.revoked) return;
+      try {
+        if (typeof existing.grantId === "number" && existing.grantId > 0) {
+          await revokeShareGrantMutation.mutateAsync({ grantId: existing.grantId });
+        }
+        setCriterionShareGrants(prev => ({
+          ...prev,
+          [criterionId]: { ...existing, revoked: true },
+        }));
+        toast.success(`تم إبطال رمز QR لمعيار «${criterionTitle}» فقط دون التأثير على باقي المعايير`);
+      } catch {
+        toast.error("تعذر إبطال منحة المعيار حاليًا");
+      }
+    },
+    [criterionShareGrants, revokeShareGrantMutation],
+  );
+
   const completionPercentage = useMemo(() => {
     let total = 0; let filled = 0;
     const fields = Object.values(data.personalInfo);
@@ -1138,45 +1484,49 @@ export default function PortfolioBuilder() {
     return Math.round((filled / total) * 100);
   }, [data]);
 
+  const topMissingReadinessCheck = useMemo(
+    () => readiness.checks.find((check) => !check.complete) ?? null,
+    [readiness.checks],
+  );
+
   return (
-    <div className="min-h-screen pb-20 lg:pb-0 bg-[#F8FAFC]" dir="rtl">
+    <div className="min-h-screen overflow-x-hidden pb-24 lg:pb-10 bg-[#F8FAFC]" dir="rtl">
+      <AppSidebar currentPath={location} />
+
+      <div className="lg:mr-72">
       {/* Header */}
-      <div className="w-full bg-gradient-to-l from-teal-700 via-teal-600 to-emerald-500">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
-          <button type="button" onClick={() => navigate("/")} className="flex items-center gap-2 text-white/70 hover:text-white mb-3 transition-colors">
-            <ChevronLeft className="w-4 h-4" /><span className="text-sm">العودة للرئيسية</span>
-          </button>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="w-14 h-14 rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center">
-                <FolderOpen className="w-7 h-7 text-white" />
+      <div className="w-full bg-gradient-to-l from-teal-800 via-teal-700 to-emerald-600">
+        <div className="max-w-6xl mx-auto px-4 pt-16 pb-4 sm:px-6 sm:pt-16 sm:pb-5 lg:py-6">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+              <div className="w-11 h-11 sm:w-14 sm:h-14 shrink-0 rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center">
+                <FolderOpen className="w-6 h-6 sm:w-7 sm:h-7 text-white" />
               </div>
-              <div>
-                <h1 className="text-2xl md:text-3xl font-black text-white" style={{ fontFamily: "'Tajawal', sans-serif" }}>ملف الإنجاز المهني</h1>
-                <p className="text-white/80 text-sm mt-1">بناء ملف إنجاز رقمي احترافي شامل</p>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl md:text-3xl font-black text-white truncate" style={{ fontFamily: "'Tajawal', sans-serif" }}>ملف الإنجاز المهني</h1>
+                <p className="text-white/85 text-xs sm:text-sm mt-0.5">بناء ملف إنجاز رقمي منظم مع فهرس ورموز QR مستقلة</p>
               </div>
             </div>
-            <div className="hidden md:flex items-center gap-3">
-              <div className="bg-white/15 backdrop-blur-sm rounded-xl px-4 py-2 text-center">
-                <div className="text-2xl font-black text-white">{completionPercentage}%</div>
-                <div className="text-[10px] text-white/70">مكتمل</div>
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="bg-white/15 backdrop-blur-sm rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 text-center">
+                <div className="text-lg sm:text-2xl font-black text-white leading-tight">{completionPercentage}%</div>
+                <div className="text-[10px] text-white/80">اكتمال</div>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
-        <LegacyUploadNotice />
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
         <div
           data-testid="portfolio-save-location-badge"
-          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs text-slate-800"
+          className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs text-slate-800"
         >
           <div className="flex items-center gap-2 font-bold text-teal-900">
-            {activeCloudWork ? <Cloud className="h-4 w-4 text-teal-700" /> : <HardDrive className="h-4 w-4 text-teal-700" />}
+            {activeCloudWork ? <Cloud className="h-4 w-4 shrink-0 text-teal-700" /> : <HardDrive className="h-4 w-4 shrink-0 text-teal-700" />}
             <span>
               {activeCloudWork
-                ? `حفظ محلي مشفر في المتصفح + مرتبط بملف الإنجاز السحابي (#${activeCloudWork.id}: ${activeCloudWork.title})`
+                ? `حفظ محلي مشفر + مرتبط بسحابة أعمالي (#${activeCloudWork.id}: ${activeCloudWork.title})`
                 : `حفظ محلي مشفر في المتصفح${lastSavedAt ? ` · ${new Date(lastSavedAt).toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}` : ""}`}
             </span>
           </div>
@@ -1184,90 +1534,139 @@ export default function PortfolioBuilder() {
             <button
               type="button"
               onClick={() => setActiveTab("cloud")}
-              className="rounded-lg border border-teal-300 bg-white px-2.5 py-1 text-[11px] font-bold text-teal-900 hover:bg-teal-100/70"
+              className="min-h-11 rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
             >
-              {activeCloudWork ? "إدارة المزامنة والنسخ السحابي" : "ربط بملف إنجاز سحابي"}
+              {activeCloudWork ? "المزامنة السحابية" : "ربط بملف سحابي"}
             </button>
             {activeCloudWork ? (
               <Link
                 href={`/work/${activeCloudWork.id}`}
-                className="inline-flex items-center gap-1 font-bold text-teal-800 underline underline-offset-4"
+                className="inline-flex min-h-11 items-center gap-1 px-1.5 font-bold text-teal-800 underline underline-offset-4"
               >
                 فتح في أعمالي <ExternalLink className="h-3.5 w-3.5" />
               </Link>
             ) : null}
           </div>
         </div>
-        {/* Theme Selector */}
-        <div className="mb-4">
-          <TemplateSelector selectedTheme={selectedTheme} onThemeChange={setSelectedTheme} selectedFont={selectedFont} onFontChange={setSelectedFont} compact />
+
+        {/* Calm Top Readiness Summary (compact on mobile, expandable to full 7-item checklist) */}
+        <section
+          data-testid="portfolio-readiness-summary"
+          className="mb-4 overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-l from-sky-50 to-white p-3.5 sm:p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-100 text-sky-700"><ScanSearch className="h-5 w-5" /></div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">جاهزية ملف الإنجاز</h2>
+                  <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-black text-sky-800">{readiness.score}%</span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {topMissingReadinessCheck
+                    ? `الخطوة التالية: ${topMissingReadinessCheck.label}`
+                    : "جميع عناصر الجاهزية الأساسية مكتملة وجاهزة للتصدير."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {topMissingReadinessCheck && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(topMissingReadinessCheck.tab)}
+                  className="inline-flex min-h-11 items-center rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                >
+                  استكمل الآن
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="portfolio-readiness-toggle"
+                aria-expanded={readinessExpanded}
+                onClick={() => setReadinessExpanded((prev) => !prev)}
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-sky-200 bg-white px-3 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+              >
+                <span>{readinessExpanded ? "إخفاء التفاصيل" : `تفاصيل الجاهزية (${readiness.checks.length})`}</span>
+                <ChevronDown className={`h-4 w-4 transition-transform ${readinessExpanded ? "rotate-180" : ""}`} />
+              </button>
+            </div>
+          </div>
+          {readinessExpanded && (
+            <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+              {readiness.checks.map((check) => (
+                <button key={check.id} type="button" onClick={() => setActiveTab(check.tab)} className={`flex min-h-11 items-start gap-1.5 rounded-lg border px-2.5 py-2 text-right transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${check.complete ? "border-emerald-100 bg-emerald-50/70" : "border-amber-100 bg-amber-50/60 hover:border-amber-300"}`}>
+                  {check.complete ? <CircleCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />}
+                  <span><span className="block text-[11px] font-semibold text-slate-700">{check.label}</span>{!check.complete && <span className="mt-0.5 block text-[10px] leading-4 text-slate-500">{check.recommendation}</span>}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Theme Selector & AI Proposal Row */}
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex-1 min-w-0">
+            <TemplateSelector selectedTheme={selectedTheme} onThemeChange={setSelectedTheme} selectedFont={selectedFont} onFontChange={setSelectedFont} compact />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button onClick={handleAIGenerate} variant="outline" disabled={aiLoading}
+              className="min-h-11 gap-1.5 border-purple-200 text-purple-700 hover:bg-purple-50">
+              {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              {aiLoading ? "جاري الاقتراح..." : "اقتراح أهداف تطوير"}
+            </Button>
+          </div>
         </div>
 
-        {/* AI Generate Button */}
-        <div className="mb-4 flex items-center gap-2">
-          <Button onClick={handleAIGenerate} variant="outline" disabled={aiLoading}
-            className="gap-1.5 border-purple-200 text-purple-600 hover:bg-purple-50">
-            {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {aiLoading ? "جاري الاقتراح..." : "اقتراح أهداف تطوير"}
-          </Button>
-          <span className="text-xs text-gray-400">مسودة أهداف مستقبلية تراجعها قبل إضافتها؛ لا تُنشئ سجل إنجازات</span>
-        </div>
-
-        {goalProposal && <section aria-labelledby="goal-proposal-heading" className="mb-4 space-y-3 rounded-xl border border-purple-200 p-4">
+        {goalProposal && <section aria-labelledby="goal-proposal-heading" className="mb-4 space-y-3 rounded-xl border border-purple-200 bg-white p-4">
           <h2 id="goal-proposal-heading" className="font-bold">مراجعة أهداف التطوير المقترحة</h2>
           <p className="text-sm text-muted-foreground">عدّل المسودة ثم اعتمد ما يناسبك. الاقتراح لا يثبت الحصول على شهادة أو تنفيذ نشاط.</p>
           <label className="block text-sm" htmlFor="goal-proposal">الأهداف المقترحة</label>
           <textarea id="goal-proposal" value={goalProposal} onChange={event => setGoalProposal(event.target.value)} maxLength={10000} className="min-h-36 w-full rounded-md border bg-background p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
           <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={applyGoalProposal}>إضافة الأهداف بعد المراجعة</Button>
-            <Button type="button" variant="outline" onClick={() => setGoalProposal("")}>رفض الاقتراح</Button>
+            <Button type="button" className="min-h-11" onClick={applyGoalProposal}>إضافة الأهداف بعد المراجعة</Button>
+            <Button type="button" className="min-h-11" variant="outline" onClick={() => setGoalProposal("")}>رفض الاقتراح</Button>
           </div>
         </section>}
 
-        <section className="mb-5 overflow-hidden rounded-xl border border-sky-100 bg-gradient-to-l from-sky-50 to-white p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3">
-              <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-sky-100 text-sky-700"><ScanSearch className="h-6 w-6" /></div>
-              <div><h2 className="text-sm font-bold text-slate-800">جاهزية ملف الإنجاز المهني</h2><p className="mt-0.5 text-[11px] leading-5 text-slate-500">فحص إرشادي لمحتوى الملف قبل المعاينة والتصدير.</p></div>
-            </div>
-            <div className="rounded-lg bg-white px-4 py-2 text-center shadow-sm ring-1 ring-sky-100"><strong className="text-2xl font-black text-sky-700">{readiness.score}%</strong><span className="mr-1 text-[10px] text-slate-500">جاهزية</span></div>
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-            {readiness.checks.map((check) => (
-              <button key={check.id} type="button" onClick={() => setActiveTab(check.tab)} className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-2 text-right transition-colors ${check.complete ? "border-emerald-100 bg-emerald-50/70" : "border-amber-100 bg-amber-50/60 hover:border-amber-300"}`}>
-                {check.complete ? <CircleCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />}
-                <span><span className="block text-[11px] font-semibold text-slate-700">{check.label}</span>{!check.complete && <span className="mt-0.5 block text-[10px] leading-4 text-slate-500">{check.recommendation}</span>}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <div className="flex flex-col lg:flex-row gap-6">
-          {/* Sidebar tabs */}
+        <div className="flex flex-col lg:flex-row gap-4 lg:gap-6">
+          {/* Tabs: horizontal scrollable pills on mobile, vertical sticky nav on desktop */}
           <div className="lg:w-56 shrink-0">
-            <div className="bg-white rounded-xl border border-gray-200 p-2 sticky top-4">
-              {TABS.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-all mb-0.5 ${isActive ? "bg-teal-50 text-teal-700" : "text-gray-600 hover:bg-gray-50"}`}>
-                    <Icon className="w-4 h-4 shrink-0" /> {tab.label}
-                  </button>
-                );
-              })}
-              <hr className="my-2 border-gray-100" />
-              <Button onClick={handleSave} variant="outline" className="w-full text-sm gap-2"><Save className="w-4 h-4" /> حفظ</Button>
+            <div className="bg-white rounded-xl border border-gray-200 p-2 lg:sticky lg:top-4">
+              <div
+                className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0"
+                style={{ scrollbarWidth: "none" }}
+                role="tablist"
+                aria-label="أقسام ملف الإنجاز"
+              >
+                {TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`min-h-11 shrink-0 whitespace-nowrap lg:w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs sm:text-sm font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${isActive ? "bg-teal-700 text-white lg:bg-teal-50 lg:text-teal-800" : "bg-slate-50 text-gray-700 hover:bg-gray-100 lg:bg-transparent"}`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" /> {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <hr className="my-2 hidden border-gray-100 lg:block" />
+              <Button onClick={handleSave} variant="outline" className="mt-2 lg:mt-0 min-h-11 w-full text-sm gap-2"><Save className="w-4 h-4" /> حفظ المسودة</Button>
             </div>
           </div>
 
           {/* Main content */}
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <>
               {/* Personal Info Tab */}
               {activeTab === "personal" && (
                 <div key="personal">
-                  <div className="bg-white rounded-xl border border-gray-200 p-6">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
                     <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                       <User className="w-5 h-5 text-teal-600" /> البيانات الشخصية
                     </h2>
@@ -1283,9 +1682,15 @@ export default function PortfolioBuilder() {
                         { key: "phone" as const, label: "رقم الهاتف", placeholder: "05xxxxxxxx" },
                       ]).map((field) => (
                         <div key={field.key}>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">{field.label}</label>
-                          <input type="text" value={data.personalInfo[field.key]} onChange={(e) => updatePersonal(field.key, e.target.value)} placeholder={field.placeholder}
-                            className="w-full px-3 py-2.5 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-400" />
+                          <label htmlFor={`portfolio-personal-${field.key}`} className="block text-xs font-bold text-gray-700 mb-1">{field.label}</label>
+                          <input
+                            id={`portfolio-personal-${field.key}`}
+                            type="text"
+                            value={data.personalInfo[field.key]}
+                            onChange={(e) => updatePersonal(field.key, e.target.value)}
+                            placeholder={field.placeholder}
+                            className="min-h-11 w-full px-3 py-2.5 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500"
+                          />
                         </div>
                       ))}
                     </div>
@@ -1296,12 +1701,12 @@ export default function PortfolioBuilder() {
               {/* Certificates Tab */}
               {activeTab === "certificates" && (
                 <div key="certificates">
-                  <div className="bg-white rounded-xl border border-gray-200 p-6">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
                     <div className="flex items-center justify-between mb-4">
                       <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                         <GraduationCap className="w-5 h-5 text-teal-600" /> الدورات والشهادات ({data.certificates.length})
                       </h2>
-                      <Button onClick={addCertificate} size="sm" className="gap-1 bg-teal-600 hover:bg-teal-700 text-white"><Plus className="w-4 h-4" /> إضافة</Button>
+                      <Button onClick={addCertificate} size="sm" className="min-h-11 gap-1 bg-teal-700 hover:bg-teal-800 text-white"><Plus className="w-4 h-4" /> إضافة</Button>
                     </div>
                     {data.certificates.length === 0 ? (
                       <div className="text-center py-12 text-gray-400">
@@ -1312,28 +1717,28 @@ export default function PortfolioBuilder() {
                       <div className="space-y-3">
                         {data.certificates.map((cert, index) => (
                           <div key={cert.id} className="border border-gray-100 rounded-lg p-4 hover:border-gray-200 transition-colors">
-                            <div className="flex items-center justify-between mb-3">
-                              <span className="text-xs font-bold text-gray-400">شهادة #{index + 1}</span>
-                              <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                              <span className="text-xs font-bold text-gray-500">شهادة #{index + 1}</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 {CERT_TYPES.map((t) => (
-                                  <button key={t.value} onClick={() => updateCertificate(cert.id, "type", t.value)}
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all ${cert.type === t.value ? "text-white" : "bg-gray-100 text-gray-500"}`}
+                                  <button type="button" key={t.value} onClick={() => updateCertificate(cert.id, "type", t.value)}
+                                    className={`min-h-9 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${cert.type === t.value ? "text-white" : "bg-gray-100 text-gray-600"}`}
                                     style={cert.type === t.value ? { backgroundColor: t.color } : {}}>
                                     {t.label}
                                   </button>
                                 ))}
-                                <button onClick={() => removeCertificate(cert.id)} className="p-1 text-red-400 hover:text-red-600 mr-2"><Trash2 className="w-3.5 h-3.5" /></button>
+                                <button type="button" aria-label={`حذف الشهادة رقم ${index + 1}`} onClick={() => removeCertificate(cert.id)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><Trash2 className="w-4 h-4" /></button>
                               </div>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                              <input type="text" value={cert.title} onChange={(e) => updateCertificate(cert.id, "title", e.target.value)} placeholder="اسم الدورة / الشهادة"
-                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <input type="text" value={cert.issuer} onChange={(e) => updateCertificate(cert.id, "issuer", e.target.value)} placeholder="الجهة المانحة"
-                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <input type="text" value={cert.date} onChange={(e) => updateCertificate(cert.id, "date", e.target.value)} placeholder="التاريخ (مثال: 1445/06)"
-                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <input type="text" value={cert.hours} onChange={(e) => updateCertificate(cert.id, "hours", e.target.value)} placeholder="عدد الساعات"
-                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <input type="text" aria-label={`اسم الدورة أو الشهادة رقم ${index + 1}`} value={cert.title} onChange={(e) => updateCertificate(cert.id, "title", e.target.value)} placeholder="اسم الدورة / الشهادة"
+                                className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <input type="text" aria-label={`الجهة المانحة للشهادة رقم ${index + 1}`} value={cert.issuer} onChange={(e) => updateCertificate(cert.id, "issuer", e.target.value)} placeholder="الجهة المانحة"
+                                className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <input type="text" aria-label={`تاريخ الشهادة رقم ${index + 1}`} value={cert.date} onChange={(e) => updateCertificate(cert.id, "date", e.target.value)} placeholder="التاريخ (مثال: 1445/06)"
+                                className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <input type="text" aria-label={`عدد ساعات الشهادة رقم ${index + 1}`} value={cert.hours} onChange={(e) => updateCertificate(cert.id, "hours", e.target.value)} placeholder="عدد الساعات"
+                                className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
                             </div>
                           </div>
                         ))}
@@ -1346,12 +1751,12 @@ export default function PortfolioBuilder() {
               {/* Achievements Tab */}
               {activeTab === "achievements" && (
                 <div key="achievements">
-                  <div className="bg-white rounded-xl border border-gray-200 p-6">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
                     <div className="flex items-center justify-between mb-4">
                       <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                         <Award className="w-5 h-5 text-teal-600" /> الإنجازات والجوائز ({data.achievements.length})
                       </h2>
-                      <Button onClick={addAchievement} size="sm" className="gap-1 bg-teal-600 hover:bg-teal-700 text-white"><Plus className="w-4 h-4" /> إضافة</Button>
+                      <Button onClick={addAchievement} size="sm" className="min-h-11 gap-1 bg-teal-700 hover:bg-teal-800 text-white"><Plus className="w-4 h-4" /> إضافة</Button>
                     </div>
                     {data.achievements.length === 0 ? (
                       <div className="text-center py-12 text-gray-400">
@@ -1362,25 +1767,25 @@ export default function PortfolioBuilder() {
                       <div className="space-y-3">
                         {data.achievements.map((ach, index) => (
                           <div key={ach.id} className="border border-gray-100 rounded-lg p-4">
-                            <div className="flex items-center justify-between mb-3">
-                              <span className="text-xs font-bold text-gray-400">إنجاز #{index + 1}</span>
-                              <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                              <span className="text-xs font-bold text-gray-500">إنجاز #{index + 1}</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 {ACHIEVEMENT_CATS.map((c) => (
-                                  <button key={c.value} onClick={() => updateAchievement(ach.id, "category", c.value)}
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all ${ach.category === c.value ? "text-white" : "bg-gray-100 text-gray-500"}`}
+                                  <button type="button" key={c.value} onClick={() => updateAchievement(ach.id, "category", c.value)}
+                                    className={`min-h-9 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${ach.category === c.value ? "text-white" : "bg-gray-100 text-gray-600"}`}
                                     style={ach.category === c.value ? { backgroundColor: c.color } : {}}>
                                     {c.label}
                                   </button>
                                 ))}
-                                <button onClick={() => removeAchievement(ach.id)} className="p-1 text-red-400 hover:text-red-600 mr-2"><Trash2 className="w-3.5 h-3.5" /></button>
+                                <button type="button" aria-label={`حذف الإنجاز رقم ${index + 1}`} onClick={() => removeAchievement(ach.id)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><Trash2 className="w-4 h-4" /></button>
                               </div>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                              <input type="text" value={ach.title} onChange={(e) => updateAchievement(ach.id, "title", e.target.value)} placeholder="عنوان الإنجاز"
-                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <input type="text" value={ach.date} onChange={(e) => updateAchievement(ach.id, "date", e.target.value)} placeholder="التاريخ"
-                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <textarea value={ach.description} onChange={(e) => updateAchievement(ach.id, "description", e.target.value)} placeholder="وصف الإنجاز" rows={2}
+                              <input type="text" aria-label={`عنوان الإنجاز رقم ${index + 1}`} value={ach.title} onChange={(e) => updateAchievement(ach.id, "title", e.target.value)} placeholder="عنوان الإنجاز"
+                                className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <input type="text" aria-label={`تاريخ الإنجاز رقم ${index + 1}`} value={ach.date} onChange={(e) => updateAchievement(ach.id, "date", e.target.value)} placeholder="التاريخ"
+                                className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <textarea aria-label={`وصف الإنجاز رقم ${index + 1}`} value={ach.description} onChange={(e) => updateAchievement(ach.id, "description", e.target.value)} placeholder="وصف الإنجاز" rows={2}
                                 className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 md:col-span-2 resize-y" />
                             </div>
                           </div>
@@ -1394,12 +1799,12 @@ export default function PortfolioBuilder() {
               {/* Activities Tab */}
               {activeTab === "activities" && (
                 <div key="activities">
-                  <div className="bg-white rounded-xl border border-gray-200 p-6">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
                     <div className="flex items-center justify-between mb-4">
                       <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                         <Target className="w-5 h-5 text-teal-600" /> الأنشطة والمبادرات ({data.activities.length})
                       </h2>
-                      <Button onClick={addActivity} size="sm" className="gap-1 bg-teal-600 hover:bg-teal-700 text-white"><Plus className="w-4 h-4" /> إضافة</Button>
+                      <Button onClick={addActivity} size="sm" className="min-h-11 gap-1 bg-teal-700 hover:bg-teal-800 text-white"><Plus className="w-4 h-4" /> إضافة</Button>
                     </div>
                     {data.activities.length === 0 ? (
                       <div className="text-center py-12 text-gray-400">
@@ -1410,24 +1815,24 @@ export default function PortfolioBuilder() {
                       <div className="space-y-3">
                         {data.activities.map((act, index) => (
                           <div key={act.id} className="border border-gray-100 rounded-lg p-4">
-                            <div className="flex items-center justify-between mb-3">
-                              <span className="text-xs font-bold text-gray-400">نشاط #{index + 1}</span>
-                              <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                              <span className="text-xs font-bold text-gray-500">نشاط #{index + 1}</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 {ACTIVITY_TYPES.map((t) => (
-                                  <button key={t.value} onClick={() => updateActivity(act.id, "type", t.value)}
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all ${act.type === t.value ? "bg-teal-100 text-teal-700" : "bg-gray-100 text-gray-500"}`}>
+                                  <button type="button" key={t.value} onClick={() => updateActivity(act.id, "type", t.value)}
+                                    className={`min-h-9 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${act.type === t.value ? "bg-teal-100 text-teal-800" : "bg-gray-100 text-gray-600"}`}>
                                     {t.label}
                                   </button>
                                 ))}
-                                <button onClick={() => removeActivity(act.id)} className="p-1 text-red-400 hover:text-red-600 mr-2"><Trash2 className="w-3.5 h-3.5" /></button>
+                                <button type="button" aria-label={`حذف النشاط رقم ${index + 1}`} onClick={() => removeActivity(act.id)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><Trash2 className="w-4 h-4" /></button>
                               </div>
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                              <input type="text" value={act.title} onChange={(e) => updateActivity(act.id, "title", e.target.value)} placeholder="عنوان النشاط"
-                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <input type="text" value={act.date} onChange={(e) => updateActivity(act.id, "date", e.target.value)} placeholder="التاريخ"
-                                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <textarea value={act.description} onChange={(e) => updateActivity(act.id, "description", e.target.value)} placeholder="وصف النشاط" rows={2}
+                              <input type="text" aria-label={`عنوان النشاط رقم ${index + 1}`} value={act.title} onChange={(e) => updateActivity(act.id, "title", e.target.value)} placeholder="عنوان النشاط"
+                                className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <input type="text" aria-label={`تاريخ النشاط رقم ${index + 1}`} value={act.date} onChange={(e) => updateActivity(act.id, "date", e.target.value)} placeholder="التاريخ"
+                                className="min-h-11 w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <textarea aria-label={`وصف النشاط رقم ${index + 1}`} value={act.description} onChange={(e) => updateActivity(act.id, "description", e.target.value)} placeholder="وصف النشاط" rows={2}
                                 className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 md:col-span-2 resize-y" />
                             </div>
                           </div>
@@ -1441,21 +1846,22 @@ export default function PortfolioBuilder() {
               {/* Evidences Tab */}
               {activeTab === "evidences" && (
                 <div key="evidences">
-                  <div className="bg-white rounded-xl border border-gray-200 p-6">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
                       <div>
                         <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                           <FolderOpen className="w-5 h-5 text-teal-600" /> الشواهد والمرفقات ({data.evidences.length})
                         </h2>
-                        <p className="mt-1 text-xs text-gray-500">ارفع ملفاً أو أضف رابطاً موثقاً؛ تحفظ الملفات في التخزين السحابي ويُحفظ رابطها مع ملف الإنجاز.</p>
+                        <p className="mt-1 text-xs text-gray-500">ارفع ملفاً عبر مكتبة الشواهد أو أضف رابطاً موثقاً يظهر داخل ملف الإنجاز.</p>
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        <span role="status" aria-disabled="true" className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-500">
+                        <span role="status" aria-disabled="true" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-500">
                           رفع شاهد متوقف
                         </span>
-                        <Button onClick={addEvidence} size="sm" variant="outline" className="gap-1"><Link2 className="h-4 w-4" />إضافة رابط</Button>
+                        <Button onClick={addEvidence} size="sm" variant="outline" className="min-h-11 gap-1"><Link2 className="h-4 w-4" />إضافة رابط</Button>
                       </div>
                     </div>
+                    <LegacyUploadNotice />
                     <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-6 text-amber-800">{LEGACY_UPLOAD_MESSAGE} يمكنك إضافة رابط يدوي، أو استخدام مكتبة الشواهد للرفع والفحص.</div>
                     {data.evidences.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-teal-200 bg-teal-50/40 py-12 text-center text-gray-400">
@@ -1469,20 +1875,20 @@ export default function PortfolioBuilder() {
                           return (
                           <div key={evidence.id} className="rounded-xl border border-gray-100 p-4 transition-colors hover:border-teal-200">
                             <div className="mb-3 flex items-center justify-between">
-                              <span className="text-xs font-bold text-gray-400">شاهد #{index + 1}</span>
+                              <span className="text-xs font-bold text-gray-500">شاهد #{index + 1}</span>
                               <div className="flex items-center gap-1">
                                 {safeEvidenceUrl ? (
-                                  <a href={safeEvidenceUrl} target="_blank" rel="noopener noreferrer" className="rounded-md p-1 text-teal-600 hover:bg-teal-50" title="فتح الشاهد"><Link2 className="h-4 w-4" /></a>
+                                  <a href={safeEvidenceUrl} target="_blank" rel="noopener noreferrer" aria-label={`فتح رابط الشاهد رقم ${index + 1}`} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-teal-600 hover:bg-teal-50" title="فتح الشاهد"><Link2 className="h-4 w-4" /></a>
                                 ) : evidence.url ? (
                                   <span className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-amber-700 bg-amber-50">رابط غير صالح</span>
                                 ) : null}
-                                <button type="button" onClick={() => removeEvidence(evidence.id)} className="rounded-md p-1 text-red-400 hover:bg-red-50 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
+                                <button type="button" aria-label={`حذف الشاهد رقم ${index + 1}`} onClick={() => removeEvidence(evidence.id)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-red-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><Trash2 className="h-4 w-4" /></button>
                               </div>
                             </div>
                             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                              <input type="text" value={evidence.title} onChange={(event) => updateEvidence(evidence.id, "title", event.target.value)} placeholder="عنوان الشاهد" className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <input type="url" value={evidence.url} onChange={(event) => updateEvidence(evidence.id, "url", event.target.value)} placeholder="رابط الشاهد أو الملف" dir="ltr" className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
-                              <textarea value={evidence.description} onChange={(event) => updateEvidence(evidence.id, "description", event.target.value)} placeholder="وصف موجز لما يثبت هذا الشاهد" rows={2} className="w-full resize-y rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 md:col-span-2" />
+                              <input type="text" aria-label={`عنوان الشاهد رقم ${index + 1}`} value={evidence.title} onChange={(event) => updateEvidence(evidence.id, "title", event.target.value)} placeholder="عنوان الشاهد" className="min-h-11 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <input type="url" aria-label={`رابط الشاهد رقم ${index + 1}`} value={evidence.url} onChange={(event) => updateEvidence(evidence.id, "url", event.target.value)} placeholder="رابط الشاهد أو الملف" dir="ltr" className="min-h-11 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                              <textarea aria-label={`وصف الشاهد رقم ${index + 1}`} value={evidence.description} onChange={(event) => updateEvidence(evidence.id, "description", event.target.value)} placeholder="وصف موجز لما يثبت هذا الشاهد" rows={2} className="w-full resize-y rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 md:col-span-2" />
                             </div>
                             {evidence.fileName && <p className="mt-2 text-[11px] text-gray-500">الملف المرفوع: {evidence.fileName}</p>}
                           </div>
@@ -1497,28 +1903,28 @@ export default function PortfolioBuilder() {
               {/* Goals Tab */}
               {activeTab === "goals" && (
                 <div key="goals">
-                  <div className="bg-white rounded-xl border border-gray-200 p-6">
+                  <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
                     <div className="flex items-center justify-between mb-4">
                       <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                         <Sparkles className="w-5 h-5 text-teal-600" /> الأهداف المهنية ({data.goals.filter(g => g.trim()).length})
                       </h2>
-                      <Button onClick={addGoal} size="sm" className="gap-1 bg-teal-600 hover:bg-teal-700 text-white"><Plus className="w-4 h-4" /> إضافة هدف</Button>
+                      <Button onClick={addGoal} size="sm" className="min-h-11 gap-1 bg-teal-700 hover:bg-teal-800 text-white"><Plus className="w-4 h-4" /> إضافة هدف</Button>
                     </div>
                     <div className="space-y-3">
                       {data.goals.map((goal, index) => (
-                        <div key={index} className="flex items-center gap-3">
-                          <span className="text-xs font-bold text-teal-400 shrink-0 w-6 h-6 rounded-full bg-teal-50 flex items-center justify-center">{index + 1}</span>
-                          <input type="text" value={goal} onChange={(e) => updateGoal(index, e.target.value)} placeholder="اكتب هدفاً مهنياً..."
-                            className="flex-1 px-3 py-2.5 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
+                        <div key={index} className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-teal-700 shrink-0 w-7 h-7 rounded-full bg-teal-50 flex items-center justify-center">{index + 1}</span>
+                          <input type="text" aria-label={`الهدف المهني رقم ${index + 1}`} value={goal} onChange={(e) => updateGoal(index, e.target.value)} placeholder="اكتب هدفاً مهنياً..."
+                            className="min-h-11 flex-1 px-3 py-2.5 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
                           {data.goals.length > 1 && (
-                            <button onClick={() => removeGoal(index)} className="p-1 text-red-400 hover:text-red-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                            <button type="button" aria-label={`حذف الهدف رقم ${index + 1}`} onClick={() => removeGoal(index)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><Trash2 className="w-4 h-4" /></button>
                           )}
                         </div>
                       ))}
                     </div>
                     <div className="mt-4">
-                      <label className="block text-xs font-medium text-gray-600 mb-1">ملاحظات إضافية</label>
-                      <textarea value={data.notes} onChange={(e) => updateData((prev) => ({ ...prev, notes: e.target.value }))} placeholder="أي ملاحظات أو معلومات إضافية..."
+                      <label htmlFor="portfolio-additional-notes" className="block text-xs font-bold text-gray-700 mb-1">ملاحظات إضافية</label>
+                      <textarea id="portfolio-additional-notes" value={data.notes} onChange={(e) => updateData((prev) => ({ ...prev, notes: e.target.value }))} placeholder="أي ملاحظات أو معلومات إضافية..."
                         rows={4} className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 resize-y" />
                     </div>
                   </div>
@@ -1731,6 +2137,115 @@ export default function PortfolioBuilder() {
                         </div>
                       )}
 
+                      {/* فحص ما قبل المشاركة وتحديد المستلم والبنود صراحةً (A21) */}
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+                        <div>
+                          <label htmlFor="portfolio-share-recipient" className="block text-xs font-bold text-slate-800 mb-1">
+                            المستلم والغرض من المشاركة (إلزامي)
+                          </label>
+                          <input
+                            id="portfolio-share-recipient"
+                            type="text"
+                            value={shareRecipientLabel}
+                            onChange={(e) => setShareRecipientLabel(e.target.value)}
+                            placeholder="مثال: قائدة المدرسة — مراجعة المعيار الثالث / مشرف دعم التميز"
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="text-xs font-bold text-slate-800">
+                              اختيار البنود المصرح بمشاركتها ({selectedShareEntryIds.length} / {cloudEntries.length})
+                            </span>
+                            {cloudEntries.length > 0 && (
+                              <div className="flex items-center gap-2 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedShareEntryIds(cloudEntries.map(e => e.id))}
+                                  className="text-teal-700 underline"
+                                >
+                                  تحديد الكل
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedShareEntryIds([])}
+                                  className="text-slate-500 underline"
+                                >
+                                  إلغاء التحديد
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                          {cloudEntries.length === 0 ? (
+                            <p className="text-[11px] text-slate-500">
+                              لا توجد بنود مرتبطة بالسحابة بعد. انتقل إلى تبويب «المزامنة والنسخ السحابي» لإضافة الشواهد وتثبيت نسخة.
+                            </p>
+                          ) : (
+                            <div className="max-h-36 overflow-y-auto space-y-1.5 rounded-lg border border-slate-200 bg-white p-2">
+                              {cloudEntries.map(entry => (
+                                <label key={entry.id} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedShareEntryIds.includes(entry.id)}
+                                    onChange={() => toggleShareEntrySelection(entry.id)}
+                                    className="rounded border-slate-300 text-teal-600"
+                                  />
+                                  <span className="truncate font-medium">{entry.sectionTitle || entry.id}</span>
+                                  <span className="text-[10px] text-slate-400">({entry.kind === "work" ? "تقرير" : "شاهد"} #{entry.refId})</span>
+                                </label>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <label className="flex items-start gap-2 text-[11px] text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={destinationRightsConfirmed}
+                            onChange={(e) => setDestinationRightsConfirmed(e.target.checked)}
+                            className="mt-0.5 rounded border-slate-300 text-teal-600"
+                          />
+                          <span>أؤكد أن البنود المختارة فقط هي المصرح بها لهذا المستلم ولا تتضمن بيانات خاصة بغير المعنيين.</span>
+                        </label>
+
+                        {!sharePreflight.readyToShare && (
+                          <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950 space-y-1.5">
+                            <p className="font-bold">فحص جاهزية المشاركة قبل الإصدار:</p>
+                            <ul className="list-disc pr-4 space-y-0.5">
+                              {sharePreflight.blockingIssues.map((issue, idx) => (
+                                <li key={idx}>{issue}</li>
+                              ))}
+                            </ul>
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("cloud")}
+                                className="rounded border border-amber-300 bg-white px-2 py-1 text-[10px] font-bold text-amber-900"
+                              >
+                                إصلاح البنود في السحابة
+                              </button>
+                              {sharePreflight.unavailableItemIds.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleOmitUnavailableShareItems}
+                                  className="rounded border border-amber-300 bg-white px-2 py-1 text-[10px] font-bold text-amber-900"
+                                >
+                                  استثناء البنود غير المتاحة
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => toast.info("تم الإبقاء على الملف كمسودة خاصة دون مشاركة.")}
+                                className="rounded border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700"
+                              >
+                                الإبقاء كمسودة فقط
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           {activeCloudWork ? (
@@ -1739,6 +2254,7 @@ export default function PortfolioBuilder() {
                               size="sm"
                               disabled={
                                 createDualShareMutation.isPending ||
+                                !sharePreflight.readyToShare ||
                                 (shareAccessMode === "pin_protected" && sharePin.trim().length < 6)
                               }
                               onClick={() => void handleCreateDualShare()}
@@ -1805,6 +2321,92 @@ export default function PortfolioBuilder() {
                           </Button>
                         </div>
                       )}
+
+                      {/* F09 / V13: Independent per-criterion revocable QR grants */}
+                      {activeCloudWork && (
+                        <div
+                          data-testid="criterion-independent-grants-panel"
+                          className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-800">
+                              رموز QR مستقلة وقابلة للإبطال الفردي لكل قسم / معيار
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              إبطال رابط قسم واحد لا يعطّل روابط بقية الأقسام
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {(
+                              [
+                                { id: "personal", title: "الهوية المهنية" },
+                                { id: "certificates", title: "الدورات والشهادات" },
+                                { id: "achievements", title: "الإنجازات والجوائز" },
+                                { id: "activities", title: "الأنشطة والمبادرات" },
+                                { id: "evidences", title: "الشواهد والمرفقات" },
+                                { id: "goals", title: "الأهداف المهنية" },
+                              ] as const
+                            ).map(sec => {
+                              const grant = criterionShareGrants[sec.id];
+                              const activeGrant = grant && !grant.revoked;
+                              return (
+                                <div
+                                  key={sec.id}
+                                  data-testid={`criterion-grant-card-${sec.id}`}
+                                  className="rounded-lg border border-slate-200 bg-white p-2.5 flex flex-col justify-between gap-2"
+                                >
+                                  <div>
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-xs font-bold text-slate-900">{sec.title}</span>
+                                      <span
+                                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                          activeGrant
+                                            ? "bg-emerald-50 text-emerald-700"
+                                            : grant?.revoked
+                                              ? "bg-rose-50 text-rose-700"
+                                              : "bg-slate-100 text-slate-500"
+                                        }`}
+                                      >
+                                        {activeGrant ? "نشط" : grant?.revoked ? "مُبطل" : "غير مُصدر"}
+                                      </span>
+                                    </div>
+                                    {activeGrant && (
+                                      <a
+                                        href={grant.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        dir="ltr"
+                                        className="mt-1 block truncate font-mono text-[10px] text-teal-700 underline"
+                                      >
+                                        {grant.url}
+                                      </a>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={issuingCriterionId === sec.id}
+                                      onClick={() => void handleIssueCriterionGrant(sec.id, sec.title)}
+                                      className="flex-1 rounded-md bg-teal-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                                    >
+                                      {issuingCriterionId === sec.id ? "جاري الإصدار..." : activeGrant ? "إعادة إصدار" : "إصدار QR مستقل"}
+                                    </button>
+                                    {activeGrant && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleRevokeCriterionGrant(sec.id, sec.title)}
+                                        className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                                      >
+                                        إبطال
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </section>
                   )}
 
@@ -1822,37 +2424,38 @@ export default function PortfolioBuilder() {
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <Button size="sm" onClick={handlePrint} className="gap-1.5 text-xs h-8 sm:h-9 bg-slate-900 hover:bg-slate-800 text-white">
+                        <Button size="sm" onClick={handlePrint} className="min-h-11 gap-1.5 text-xs bg-slate-900 hover:bg-slate-800 text-white">
                           <Printer className="w-3.5 h-3.5" />
-                          <span>طباعة / تصدير ملف الإنجاز التفاعلي (A4 + فهرس + QR)</span>
+                          <span className="sm:hidden">طباعة A4 + QR</span>
+                          <span className="hidden sm:inline">طباعة / تصدير ملف الإنجاز التفاعلي (A4 + فهرس + QR)</span>
                         </Button>
-                        <Button size="sm" onClick={handleExportPDF} disabled={exporting} className="gap-1 sm:gap-1.5 text-xs h-8 sm:h-9 bg-teal-600 hover:bg-teal-700 text-white">
+                        <Button size="sm" onClick={handleExportPDF} disabled={exporting} className="min-h-11 gap-1 sm:gap-1.5 text-xs bg-teal-700 hover:bg-teal-800 text-white">
                           {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
                           <span className="hidden sm:inline">{exporting ? 'جاري التصدير...' : 'تصدير PDF'}</span>
                           <span className="sm:hidden">PDF</span>
                         </Button>
-                        <Button variant="ghost" size="sm" aria-label="تبديل ملء الشاشة" onClick={() => setFullscreen(!fullscreen)} className="p-1.5 h-8 sm:h-9">
+                        <Button variant="ghost" size="sm" aria-label="تبديل ملء الشاشة" onClick={() => setFullscreen(!fullscreen)} className="min-h-11 min-w-11 p-2">
                           {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                         </Button>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 pb-2 sm:pb-3 overflow-x-auto" style={{ WebkitOverflowScrolling: 'touch', scrollbarWidth: 'none' }}>
                       <div className="flex items-center gap-0.5 bg-white/90 backdrop-blur-sm border border-gray-200 rounded-lg shadow-sm px-1 py-0.5 shrink-0">
-                        <button onClick={zoomOut} className="p-1.5 hover:bg-gray-100 rounded-md transition-colors active:scale-95" title="تصغير">
+                        <button type="button" aria-label="تصغير المعاينة" onClick={zoomOut} className="min-h-10 min-w-10 inline-flex items-center justify-center hover:bg-gray-100 rounded-md transition-colors active:scale-95" title="تصغير">
                           <ZoomOut className="w-3.5 h-3.5 text-gray-600" />
                         </button>
                         <div className="px-1.5 min-w-[2.5rem] text-center">
                           <span className="text-[10px] font-mono text-gray-700 font-medium">{zoomLevel}%</span>
                         </div>
-                        <button onClick={zoomIn} className="p-1.5 hover:bg-gray-100 rounded-md transition-colors active:scale-95" title="تكبير">
+                        <button type="button" aria-label="تكبير المعاينة" onClick={zoomIn} className="min-h-10 min-w-10 inline-flex items-center justify-center hover:bg-gray-100 rounded-md transition-colors active:scale-95" title="تكبير">
                           <ZoomIn className="w-3.5 h-3.5 text-gray-600" />
                         </button>
                         <div className="w-px h-4 bg-gray-200 mx-0.5" />
-                        <button onClick={resetZoom} className="p-1.5 hover:bg-gray-100 rounded-md transition-colors active:scale-95" title="إعادة الحجم الأصلي">
+                        <button type="button" aria-label="إعادة ضبط التكبير" onClick={resetZoom} className="min-h-10 min-w-10 inline-flex items-center justify-center hover:bg-gray-100 rounded-md transition-colors active:scale-95" title="إعادة الحجم الأصلي">
                           <RotateCcw className="w-3 h-3 text-gray-500" />
                         </button>
                       </div>
-                      <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1 text-xs h-8 shrink-0">
+                      <Button variant="outline" size="sm" onClick={handlePrint} className="min-h-11 gap-1 text-xs shrink-0">
                         <Printer className="w-3.5 h-3.5" /><span className="hidden sm:inline">طباعة</span>
                       </Button>
                     </div>
@@ -1867,6 +2470,7 @@ export default function PortfolioBuilder() {
                             theme={selectedTheme}
                             fontFamily={selectedFont}
                             shareReferenceBaseUrl={shareReferenceBaseUrl}
+                            criterionShareGrants={criterionShareGrants}
                             accessMode={shareAccessMode}
                             supervisorReadOnly={supervisorReadOnly}
                           />
@@ -1875,12 +2479,49 @@ export default function PortfolioBuilder() {
                     </div>
                   </div>
                   </div>
+
+                  {/* Post-Content Optional Professional Upgrade Designs & Hybrid Electronic Order Service (A33/A34/F10/V12) */}
+                  {!fullscreen && (
+                    <div className="rounded-xl border border-teal-200/80 bg-white p-4 shadow-sm space-y-3" data-testid="portfolio-upgrade-section">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+                            خيارات الترقية الاحترافية والخدمة الإلكترونية (اختياري بعد تجهيز المحتوى)
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            عاين ملفك بأحد تصاميم الترقية الخمسة أو اطلب تجهيز PDF / موقع Google Sites هجين دون إعادة كتابة بياناتك.
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant={showUpgradePanel ? "outline" : "default"}
+                          size="sm"
+                          onClick={() => setShowUpgradePanel(prev => !prev)}
+                          aria-expanded={showUpgradePanel}
+                          data-testid="toggle-upgrade-panel-btn"
+                          className={`min-h-11 gap-1.5 text-xs ${showUpgradePanel ? "border-teal-300 text-teal-800" : "bg-teal-700 hover:bg-teal-800 text-white"}`}
+                        >
+                          <Sparkles className="w-4 h-4" />
+                          {showUpgradePanel ? "إخفاء خيارات الترقية" : "خيارات الترقية الاحترافية"}
+                        </Button>
+                      </div>
+                      {showUpgradePanel && (
+                        <UpgradeOrderCustomerPanel
+                          defaultSchoolName={data.personalInfo.school}
+                          defaultOwnerName={data.personalInfo.fullName}
+                          sourceWorkIds={linkedWorkId ? [linkedWorkId] : []}
+                          verifiedQrUrl={generatedShareUrl || ""}
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </>
           </div>
         </div>
       </main>
+      </div>
     </div>
   );
 }

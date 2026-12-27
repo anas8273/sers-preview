@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { memberships, organizations } from "../drizzle/domain-core";
 import { users } from "../drizzle/schema";
 import { workAssignments } from "../drizzle/school-modules";
+import { isAssignmentWritableNow } from "./assignment-db";
 import { getDb } from "./db";
 import { SchoolModuleAccessError } from "./school-modules-db";
 
@@ -131,7 +132,7 @@ export async function assertMinorPrivacyScope(
   }
 
   const allowedPacks = resolveAllowedPacksForModule(recordOrTarget.moduleCode);
-  const nowMs = Date.now();
+  const now = new Date();
 
   const allAssignmentsInOrg = await db
     .select()
@@ -143,9 +144,7 @@ export async function assertMinorPrivacyScope(
       ),
     );
 
-  const activeAssignments = allAssignmentsInOrg.filter(
-    a => a.status === "active" && a.startsAt.getTime() <= nowMs && a.endsAt.getTime() >= nowMs,
-  );
+  const activeAssignments = allAssignmentsInOrg.filter(a => isAssignmentWritableNow(a, now));
 
   if (activeAssignments.length > 0) {
     const matchedAssignment = activeAssignments.find(a => {

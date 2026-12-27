@@ -11,6 +11,7 @@ export interface Service {
   slug: string;
   title: string;
   description: string;
+  userDescription?: string;
   mode: ServiceMode;
   price: number;
   format?: ServiceFormat[];
@@ -334,7 +335,7 @@ export const sections: Section[] = [
       { id: "12-3", slug: "create-qr", title: "إنشاء كود QR", description: "إنشاء كود QR لأي رابط", mode: "interactive", price: 0, roles: ["all"] },
       { id: "12-4", slug: "contact-qr-card", title: "بطاقة التواصل QR", description: "إنشاء بطاقة تواصل بكود QR", mode: "interactive", price: 0, roles: ["all"] },
       { id: "12-5", slug: "pdf-signature", title: "توقيع ملفات PDF", description: "توقيع ملفات PDF أونلاين", mode: "interactive", price: 0, roles: ["all"] },
-      { id: "12-6", slug: "noor-reports-export", title: "تصدير تقارير نظام نور", description: "محجوب ضمن حدود النطاق المعتمدة (ADJ-07): لا يُسمح بالسحب الآلي أو التكامل غير المصرح به مع نظام نور أو مدرستي.", mode: "interactive", price: 0, comingSoon: true, roles: ["teacher", "admin"] },
+      { id: "12-6", slug: "noor-reports-export", title: "تصدير تقارير نظام نور", description: "محجوب ضمن حدود النطاق المعتمدة (ADJ-07): لا يُسمح بالسحب الآلي أو التكامل غير المصرح به مع نظام نور أو مدرستي.", userDescription: "غير متاح ضمن هذا الإصدار: لا يُسمح بالسحب الآلي أو التكامل غير المصرح به مع نظام نور أو مدرستي.", mode: "interactive", price: 0, comingSoon: true, roles: ["teacher", "admin"] },
       { id: "12-7", slug: "weighted-percentage-calc", title: "حاسبة النسبة الموزونة", description: "حاسبة النسبة الموزونة", mode: "interactive", price: 0, roles: ["all"] },
       { id: "12-8", slug: "retirement-calc", title: "حاسبة التقاعد", description: "حاسبة التقاعد للمعلمين", mode: "interactive", price: 0, roles: ["all"] },
       { id: "12-9", slug: "image-compress-convert", title: "ضغط وتحويل الصور", description: "ضغط وتحويل تنسيق الصور", mode: "interactive", price: 0, roles: ["all"] },

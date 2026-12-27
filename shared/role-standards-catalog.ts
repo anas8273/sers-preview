@@ -10,7 +10,21 @@ import {
   VICE_PRINCIPAL_STANDARDS,
 } from "../client/src/lib/all-jobs-standards";
 import type { Standard } from "../client/src/lib/standards-data";
-import { TEACHER_PERFORMANCE_MODEL } from "./teacher-performance-model";
+import {
+  ARCHIVED_LEGACY_PERFORMANCE_MODELS,
+  MOE_GUIDE_ED2_EDITION,
+  MOE_GUIDE_ED2_EFFECTIVE_FROM,
+  MOE_GUIDE_ED2_VERSION,
+  MOE_RTL_RATING_SCALE_DIRECTION,
+  OFFICIAL_MOE_ED2_MODELS,
+  TEACHER_PERFORMANCE_MODEL,
+  type OfficialPerformanceModelKey,
+  type RatingScaleDirectionMetadata,
+} from "./teacher-performance-model";
+import {
+  resolveRoleEvaluationBinding,
+  type RoleEvaluationBinding,
+} from "./role-pack-registry";
 
 export const UNVERIFIED_ROLE_STANDARDS_NOTE_AR =
   "نموذج سيرس — غير موثق بإصدار رسمي مؤرخ (O009)" as const;
@@ -109,5 +123,87 @@ export function getRoleStandardPackStatus(jobOrRolePackId: string): {
     referenceStatus: "reference_unverified",
     sourceNoteAr: UNVERIFIED_ROLE_STANDARDS_NOTE_AR,
     version: "unverified-o009",
+  };
+}
+
+export type VersionedRoleStandardStatus = {
+  readonly validationStatus: "verified_official" | "guidance_only";
+  readonly officialScoringEnabled: boolean;
+  readonly version: string;
+  readonly sourceEdition: string;
+  readonly sourcePage: number | null;
+  readonly effectiveFrom: string | null;
+  readonly modelKey: OfficialPerformanceModelKey | null;
+  readonly specialtyOverlayId: RoleEvaluationBinding["specialtyOverlayId"];
+  readonly canonicalRolePackId: RoleEvaluationBinding["canonicalRolePackId"];
+  readonly criteriaCount: number;
+  readonly totalWeightPercent: number | null;
+  readonly ratingScaleDirection: RatingScaleDirectionMetadata | null;
+  readonly sourceNoteAr: string;
+  readonly guidanceOnlyReasonAr: string | null;
+};
+
+/**
+ * Non-destructive historical archive metadata for pre-correction legacy models (A01/A02/A37).
+ */
+export const LEGACY_ROLE_STANDARD_ARCHIVES = ARCHIVED_LEGACY_PERFORMANCE_MODELS;
+
+/**
+ * P1 / A01 / A02 / A03: Versioned role-standards lookup backed by the verified 8-model / 123-weight
+ * MoE 2nd Edition registry (`moe-ed2`). Resolves onboarding IDs, RolePackIds, aliases, and evidence job IDs
+ * via stable canonical ID lookup — never array index.
+ *
+ * Unverified roles (`lrc-librarian`, `admin-assistant`, `trainer`, `reviewer-supervisor`, or unknown IDs)
+ * ALWAYS return `validationStatus: "guidance_only"` and `officialScoringEnabled: false`.
+ */
+export function getVersionedRoleStandardStatus(
+  jobOrRolePackOrOnboardingId: string,
+): VersionedRoleStandardStatus {
+  const binding = resolveRoleEvaluationBinding(jobOrRolePackOrOnboardingId);
+  if (binding?.assignedModelKey && binding.validationStatus === "verified_official") {
+    const model = OFFICIAL_MOE_ED2_MODELS[binding.assignedModelKey];
+    const overlayNote =
+      binding.specialtyOverlayId === "special_ed"
+        ? " · معلم التربية الخاصة (مربوط بنموذج المعلم الرسمي ص 14 مع شواهد تخصصية)"
+        : binding.specialtyOverlayId === "gifted"
+          ? " · معلم/منسق الموهوبين (مربوط بنموذج المعلم الرسمي ص 14 مع شواهد تخصصية)"
+          : "";
+    return {
+      validationStatus: "verified_official",
+      officialScoringEnabled: true,
+      version: MOE_GUIDE_ED2_VERSION,
+      sourceEdition: MOE_GUIDE_ED2_EDITION,
+      sourcePage: model.sourcePage,
+      effectiveFrom: MOE_GUIDE_ED2_EFFECTIVE_FROM,
+      modelKey: model.modelKey,
+      specialtyOverlayId: binding.specialtyOverlayId,
+      canonicalRolePackId: binding.canonicalRolePackId,
+      criteriaCount: model.criteria.length,
+      totalWeightPercent: model.criteria.reduce((sum, c) => sum + c.weightPct, 0),
+      ratingScaleDirection: MOE_RTL_RATING_SCALE_DIRECTION,
+      sourceNoteAr: `${MOE_GUIDE_ED2_EDITION} — ص ${model.sourcePage}${overlayNote}`,
+      guidanceOnlyReasonAr: null,
+    };
+  }
+
+  return {
+    validationStatus: "guidance_only",
+    officialScoringEnabled: false,
+    version: "guidance-v1",
+    sourceEdition: "إطار تنظيمي استرشادي داخلي (SERS)",
+    sourcePage: null,
+    effectiveFrom: null,
+    modelKey: null,
+    specialtyOverlayId: binding?.specialtyOverlayId ?? null,
+    canonicalRolePackId: binding?.canonicalRolePackId ?? null,
+    criteriaCount: 0,
+    totalWeightPercent: null,
+    ratingScaleDirection: null,
+    sourceNoteAr:
+      binding?.guidanceOnlyReasonAr ??
+      "هذا الدور غير مدرج ضمن نماذج الأوزان الثابتة الثمانية؛ يُستخدم للتنظيم الاسترشادي فقط دون درجة رسمية.",
+    guidanceOnlyReasonAr:
+      binding?.guidanceOnlyReasonAr ??
+      "لا يوجد نموذج أوزان وزاري موثق لهذا الدور؛ الدرجة الرسمية معطّلة.",
   };
 }

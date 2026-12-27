@@ -347,3 +347,536 @@ export const TEAM_PACK_REGISTRY: Readonly<Record<TeamPackId, TeamPackDefinition>
 export const TEAM_PACK_LIST: readonly TeamPackDefinition[] = TEAM_PACK_IDS.map(
   id => TEAM_PACK_REGISTRY[id],
 );
+
+// ── A03: Unified Canonical Role Identity Registry (14 onboarding roles ↔ 16+3 role packs ↔ 12 evidence jobs ↔ 8 MoE models) ──
+
+export type OnboardingRoleId =
+  | "teacher"
+  | "principal"
+  | "vice_principal"
+  | "counselor"
+  | "activity_leader"
+  | "health_counselor"
+  | "lab_tech"
+  | "lrc_specialist"
+  | "kindergarten"
+  | "sped_teacher"
+  | "gifted_coord"
+  | "trainer"
+  | "admin_staff"
+  | "supervisor";
+
+export type EvidenceJobId =
+  | "teacher"
+  | "principal"
+  | "vice_principal"
+  | "counselor"
+  | "health_counselor"
+  | "activity_leader"
+  | "lab_technician"
+  | "supervisor"
+  | "kindergarten"
+  | "librarian"
+  | "special_ed"
+  | "admin_assistant";
+
+export type OfficialEvaluationModelKey =
+  | "teacher"
+  | "activity_leader"
+  | "health_counselor"
+  | "kindergarten"
+  | "lab_technician"
+  | "counselor"
+  | "vice_principal"
+  | "principal";
+
+export type EducatorGrammarRoleKey = "teacher" | "principal" | "vice_principal" | "counselor";
+
+export type RoleEvaluationBinding = {
+  readonly canonicalRolePackId: RolePackId | null;
+  readonly onboardingRoleId: OnboardingRoleId | null;
+  readonly evidenceJobId: EvidenceJobId | null;
+  readonly educatorRoleKey: EducatorGrammarRoleKey;
+  readonly titleAr: string;
+  readonly assignedModelKey: OfficialEvaluationModelKey | null;
+  readonly specialtyOverlayId: "special_ed" | "gifted" | "trainer" | null;
+  readonly validationStatus: "verified_official" | "guidance_only";
+  readonly officialScoringEnabled: boolean;
+  readonly guidanceOnlyReasonAr: string | null;
+};
+
+export type OnboardingRoleCatalogEntry = {
+  readonly id: OnboardingRoleId;
+  readonly label: string;
+  readonly canonicalRolePackId: RolePackId | null;
+  readonly evidenceJobId: EvidenceJobId | null;
+  readonly educatorRoleKey: EducatorGrammarRoleKey;
+  readonly assignedModelKey: OfficialEvaluationModelKey | null;
+  readonly validationStatus: "verified_official" | "guidance_only";
+  readonly officialScoringEnabled: boolean;
+  readonly badgeAr: string;
+};
+
+export const ONBOARDING_ROLE_CATALOG: readonly OnboardingRoleCatalogEntry[] = [
+  {
+    id: "teacher",
+    label: "معلم / معلمة",
+    canonicalRolePackId: "teacher-general",
+    evidenceJobId: "teacher",
+    educatorRoleKey: "teacher",
+    assignedModelKey: "teacher",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج رسمي (ص 14)",
+  },
+  {
+    id: "principal",
+    label: "مدير / مديرة مدرسة",
+    canonicalRolePackId: "principal",
+    evidenceJobId: "principal",
+    educatorRoleKey: "principal",
+    assignedModelKey: "principal",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج رسمي (ص 50)",
+  },
+  {
+    id: "vice_principal",
+    label: "وكيل / وكيلة مدرسة",
+    canonicalRolePackId: "deputy-academic",
+    evidenceJobId: "vice_principal",
+    educatorRoleKey: "vice_principal",
+    assignedModelKey: "vice_principal",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج رسمي (ص 49)",
+  },
+  {
+    id: "counselor",
+    label: "موجّه / موجّهة طلابية",
+    canonicalRolePackId: "counselor-student",
+    evidenceJobId: "counselor",
+    educatorRoleKey: "counselor",
+    assignedModelKey: "counselor",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج رسمي (ص 42)",
+  },
+  {
+    id: "activity_leader",
+    label: "رائد / رائدة نشاط",
+    canonicalRolePackId: "activity-leader",
+    evidenceJobId: "activity_leader",
+    educatorRoleKey: "teacher",
+    assignedModelKey: "activity_leader",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج رسمي (ص 26)",
+  },
+  {
+    id: "health_counselor",
+    label: "موجّه / موجّهة صحية",
+    canonicalRolePackId: "counselor-health",
+    evidenceJobId: "health_counselor",
+    educatorRoleKey: "teacher",
+    assignedModelKey: "health_counselor",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج رسمي (ص 29)",
+  },
+  {
+    id: "lab_tech",
+    label: "محضّر / محضّرة مختبر",
+    canonicalRolePackId: "lab-technician",
+    evidenceJobId: "lab_technician",
+    educatorRoleKey: "teacher",
+    assignedModelKey: "lab_technician",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج رسمي (ص 38)",
+  },
+  {
+    id: "lrc_specialist",
+    label: "أمين / أمينة مصادر التعلم",
+    canonicalRolePackId: "lrc-librarian",
+    evidenceJobId: "librarian",
+    educatorRoleKey: "teacher",
+    assignedModelKey: null,
+    validationStatus: "guidance_only",
+    officialScoringEnabled: false,
+    badgeAr: "تنظيم استرشادي",
+  },
+  {
+    id: "kindergarten",
+    label: "معلمة رياض أطفال",
+    canonicalRolePackId: "kindergarten-teacher",
+    evidenceJobId: "kindergarten",
+    educatorRoleKey: "teacher",
+    assignedModelKey: "kindergarten",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج رسمي (ص 32)",
+  },
+  {
+    id: "sped_teacher",
+    label: "معلم / معلمة تربية خاصة",
+    canonicalRolePackId: "special-ed-teacher",
+    evidenceJobId: "special_ed",
+    educatorRoleKey: "teacher",
+    assignedModelKey: "teacher",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج المعلم الرسمي (ص 14) + شواهد تخصصية",
+  },
+  {
+    id: "gifted_coord",
+    label: "منسق / منسقة الموهوبين",
+    canonicalRolePackId: "gifted-coordinator",
+    evidenceJobId: "teacher",
+    educatorRoleKey: "teacher",
+    assignedModelKey: "teacher",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    badgeAr: "نموذج المعلم الرسمي (ص 14) + شواهد الموهبة",
+  },
+  {
+    id: "trainer",
+    label: "مدرب / مدربة تطوير مهني",
+    canonicalRolePackId: null,
+    evidenceJobId: null,
+    educatorRoleKey: "teacher",
+    assignedModelKey: null,
+    validationStatus: "guidance_only",
+    officialScoringEnabled: false,
+    badgeAr: "تنظيم استرشادي",
+  },
+  {
+    id: "admin_staff",
+    label: "كادر إداري / مساند",
+    canonicalRolePackId: "admin-assistant",
+    evidenceJobId: "admin_assistant",
+    educatorRoleKey: "teacher",
+    assignedModelKey: null,
+    validationStatus: "guidance_only",
+    officialScoringEnabled: false,
+    badgeAr: "تنظيم استرشادي",
+  },
+  {
+    id: "supervisor",
+    label: "مشرف / مشرفة دعم التميز",
+    canonicalRolePackId: "reviewer-supervisor",
+    evidenceJobId: "supervisor",
+    educatorRoleKey: "principal",
+    assignedModelKey: null,
+    validationStatus: "guidance_only",
+    officialScoringEnabled: false,
+    badgeAr: "ميثاق إشرافي استرشادي",
+  },
+] as const;
+
+export const ROLE_ID_TO_CANONICAL_PACK: Readonly<Record<string, RolePackId>> = {
+  // Canonical 16 role packs
+  "teacher-general": "teacher-general",
+  "teacher-distinguished": "teacher-distinguished",
+  "deputy-academic": "deputy-academic",
+  "deputy-student": "deputy-student",
+  "deputy-school": "deputy-school",
+  principal: "principal",
+  "reviewer-supervisor": "reviewer-supervisor",
+  "counselor-student": "counselor-student",
+  "counselor-health": "counselor-health",
+  "activity-leader": "activity-leader",
+  "gifted-coordinator": "gifted-coordinator",
+  "kindergarten-teacher": "kindergarten-teacher",
+  "special-ed-teacher": "special-ed-teacher",
+  "admin-assistant": "admin-assistant",
+  "lab-technician": "lab-technician",
+  "lrc-librarian": "lrc-librarian",
+  // Legacy role pack aliases (3)
+  "reviewer-internal": "reviewer-supervisor",
+  "teacher-remedial": "teacher-general",
+  "deputy-school-affairs": "deputy-school",
+  // Onboarding IDs (13 mapped to packs; `trainer` is explicitly guidance_only with null pack)
+  teacher: "teacher-general",
+  vice_principal: "deputy-academic",
+  counselor: "counselor-student",
+  activity_leader: "activity-leader",
+  health_counselor: "counselor-health",
+  lab_tech: "lab-technician",
+  lrc_specialist: "lrc-librarian",
+  kindergarten: "kindergarten-teacher",
+  sped_teacher: "special-ed-teacher",
+  gifted_coord: "gifted-coordinator",
+  admin_staff: "admin-assistant",
+  supervisor: "reviewer-supervisor",
+  // Evidence / all-jobs-standards IDs
+  lab_technician: "lab-technician",
+  librarian: "lrc-librarian",
+  special_ed: "special-ed-teacher",
+  admin_assistant: "admin-assistant",
+} as const;
+
+const CANONICAL_PACK_BINDINGS: Readonly<Record<RolePackId, RoleEvaluationBinding>> = {
+  "teacher-general": {
+    canonicalRolePackId: "teacher-general",
+    onboardingRoleId: "teacher",
+    evidenceJobId: "teacher",
+    educatorRoleKey: "teacher",
+    titleAr: "معلم / معلمة",
+    assignedModelKey: "teacher",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "teacher-distinguished": {
+    canonicalRolePackId: "teacher-distinguished",
+    onboardingRoleId: "teacher",
+    evidenceJobId: "teacher",
+    educatorRoleKey: "teacher",
+    titleAr: "معلم متميز / مرشح للتميز",
+    assignedModelKey: "teacher",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "deputy-academic": {
+    canonicalRolePackId: "deputy-academic",
+    onboardingRoleId: "vice_principal",
+    evidenceJobId: "vice_principal",
+    educatorRoleKey: "vice_principal",
+    titleAr: "وكيل الشؤون التعليمية",
+    assignedModelKey: "vice_principal",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "deputy-student": {
+    canonicalRolePackId: "deputy-student",
+    onboardingRoleId: "vice_principal",
+    evidenceJobId: "vice_principal",
+    educatorRoleKey: "vice_principal",
+    titleAr: "وكيل شؤون الطلاب",
+    assignedModelKey: "vice_principal",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "deputy-school": {
+    canonicalRolePackId: "deputy-school",
+    onboardingRoleId: "vice_principal",
+    evidenceJobId: "vice_principal",
+    educatorRoleKey: "vice_principal",
+    titleAr: "وكيل الشؤون المدرسية",
+    assignedModelKey: "vice_principal",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  principal: {
+    canonicalRolePackId: "principal",
+    onboardingRoleId: "principal",
+    evidenceJobId: "principal",
+    educatorRoleKey: "principal",
+    titleAr: "مدير / مديرة المدرسة",
+    assignedModelKey: "principal",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "reviewer-supervisor": {
+    canonicalRolePackId: "reviewer-supervisor",
+    onboardingRoleId: "supervisor",
+    evidenceJobId: "supervisor",
+    educatorRoleKey: "principal",
+    titleAr: "مراجع داخلي / مشرف",
+    assignedModelKey: null,
+    specialtyOverlayId: null,
+    validationStatus: "guidance_only",
+    officialScoringEnabled: false,
+    guidanceOnlyReasonAr: "تُقيَّم التشكيلات الإشرافية بميثاق أهداف وجدارات مخصص (ص 62–63) ولا تُحسب بدرجة نموذج أوزان ثابتة.",
+  },
+  "counselor-student": {
+    canonicalRolePackId: "counselor-student",
+    onboardingRoleId: "counselor",
+    evidenceJobId: "counselor",
+    educatorRoleKey: "counselor",
+    titleAr: "موجه / موجهة طلابية",
+    assignedModelKey: "counselor",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "counselor-health": {
+    canonicalRolePackId: "counselor-health",
+    onboardingRoleId: "health_counselor",
+    evidenceJobId: "health_counselor",
+    educatorRoleKey: "teacher",
+    titleAr: "موجه / موجهة صحية",
+    assignedModelKey: "health_counselor",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "activity-leader": {
+    canonicalRolePackId: "activity-leader",
+    onboardingRoleId: "activity_leader",
+    evidenceJobId: "activity_leader",
+    educatorRoleKey: "teacher",
+    titleAr: "رائد / رائدة النشاط الطلابي",
+    assignedModelKey: "activity_leader",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "gifted-coordinator": {
+    canonicalRolePackId: "gifted-coordinator",
+    onboardingRoleId: "gifted_coord",
+    evidenceJobId: "teacher",
+    educatorRoleKey: "teacher",
+    titleAr: "منسق / منسقة الموهبة",
+    assignedModelKey: "teacher",
+    specialtyOverlayId: "gifted",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "kindergarten-teacher": {
+    canonicalRolePackId: "kindergarten-teacher",
+    onboardingRoleId: "kindergarten",
+    evidenceJobId: "kindergarten",
+    educatorRoleKey: "teacher",
+    titleAr: "معلمة رياض أطفال",
+    assignedModelKey: "kindergarten",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "special-ed-teacher": {
+    canonicalRolePackId: "special-ed-teacher",
+    onboardingRoleId: "sped_teacher",
+    evidenceJobId: "special_ed",
+    educatorRoleKey: "teacher",
+    titleAr: "معلم / معلمة التربية الخاصة",
+    assignedModelKey: "teacher",
+    specialtyOverlayId: "special_ed",
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "admin-assistant": {
+    canonicalRolePackId: "admin-assistant",
+    onboardingRoleId: "admin_staff",
+    evidenceJobId: "admin_assistant",
+    educatorRoleKey: "teacher",
+    titleAr: "مساعد إداري / سكرتارية",
+    assignedModelKey: null,
+    specialtyOverlayId: null,
+    validationStatus: "guidance_only",
+    officialScoringEnabled: false,
+    guidanceOnlyReasonAr: "لا يوجد نموذج أوزان تعليمي ثابت للمساعد الإداري؛ يُستخدم للتنظيم الاسترشادي فقط.",
+  },
+  "lab-technician": {
+    canonicalRolePackId: "lab-technician",
+    onboardingRoleId: "lab_tech",
+    evidenceJobId: "lab_technician",
+    educatorRoleKey: "teacher",
+    titleAr: "محضر / محضرة مختبر",
+    assignedModelKey: "lab_technician",
+    specialtyOverlayId: null,
+    validationStatus: "verified_official",
+    officialScoringEnabled: true,
+    guidanceOnlyReasonAr: null,
+  },
+  "lrc-librarian": {
+    canonicalRolePackId: "lrc-librarian",
+    onboardingRoleId: "lrc_specialist",
+    evidenceJobId: "librarian",
+    educatorRoleKey: "teacher",
+    titleAr: "أمين / أمينة مصادر التعلم",
+    assignedModelKey: null,
+    specialtyOverlayId: null,
+    validationStatus: "guidance_only",
+    officialScoringEnabled: false,
+    guidanceOnlyReasonAr: "لا يوجد نموذج أوزان وزاري مستقل لأمين مصادر التعلم ضمن الإصدار الثاني؛ يُستخدم للتنظيم الاسترشادي فقط.",
+  },
+};
+
+const TRAINER_GUIDANCE_BINDING: RoleEvaluationBinding = {
+  canonicalRolePackId: null,
+  onboardingRoleId: "trainer",
+  evidenceJobId: null,
+  educatorRoleKey: "teacher",
+  titleAr: "مدرب / مدربة تطوير مهني",
+  assignedModelKey: null,
+  specialtyOverlayId: "trainer",
+  validationStatus: "guidance_only",
+  officialScoringEnabled: false,
+  guidanceOnlyReasonAr: "لا يوجد نموذج أوزان مدرسي ثابت لمدرب التطوير المهني ضمن الإصدار الثاني؛ يُستخدم للتنظيم الاسترشادي فقط.",
+};
+
+/**
+ * Resolves any onboarding role ID, role pack ID/alias, or evidence job ID to its canonical `RolePackId`.
+ * Uses explicit stable ID lookup — NEVER array indices.
+ */
+export function resolveCanonicalRolePackId(rawId: string | null | undefined): RolePackId | null {
+  if (!rawId) return null;
+  const trimmed = rawId.trim();
+  if (!trimmed) return null;
+  if (Object.prototype.hasOwnProperty.call(ROLE_ID_TO_CANONICAL_PACK, trimmed)) {
+    return ROLE_ID_TO_CANONICAL_PACK[trimmed]!;
+  }
+  const lower = trimmed.toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(ROLE_ID_TO_CANONICAL_PACK, lower)) {
+    return ROLE_ID_TO_CANONICAL_PACK[lower]!;
+  }
+  return null;
+}
+
+/**
+ * Resolves any role identifier (onboarding ID, role pack ID/alias, evidence job ID, or onboarding Arabic label)
+ * to its unified canonical binding, official MoE model (if verified), or `guidance_only` designation.
+ */
+export function resolveRoleEvaluationBinding(
+  rawIdOrLabel: string | null | undefined,
+): RoleEvaluationBinding | null {
+  if (!rawIdOrLabel) return null;
+  const trimmed = rawIdOrLabel.trim();
+  if (!trimmed) return null;
+
+  const lower = trimmed.toLowerCase();
+  if (lower === "trainer") {
+    return TRAINER_GUIDANCE_BINDING;
+  }
+
+  const canonical = resolveCanonicalRolePackId(trimmed);
+  if (canonical) {
+    return CANONICAL_PACK_BINDINGS[canonical];
+  }
+
+  // Fallback by exact onboarding Arabic display label (never fuzzy substring or index!)
+  const byOnboardingLabel = ONBOARDING_ROLE_CATALOG.find(entry => entry.label === trimmed);
+  if (byOnboardingLabel) {
+    if (byOnboardingLabel.id === "trainer") return TRAINER_GUIDANCE_BINDING;
+    if (byOnboardingLabel.canonicalRolePackId) {
+      return CANONICAL_PACK_BINDINGS[byOnboardingLabel.canonicalRolePackId];
+    }
+  }
+
+  // Exact RolePackRegistry titleAr fallback
+  const byPackTitle = ROLE_PACK_LIST.find(pack => pack.titleAr === trimmed);
+  if (byPackTitle && byPackTitle.id in CANONICAL_PACK_BINDINGS) {
+    return CANONICAL_PACK_BINDINGS[byPackTitle.id as RolePackId];
+  }
+
+  return null;
+}

@@ -329,7 +329,8 @@ suite("M8-1 MySQL integration — saveReportIdentity, auto-fill, roleDiscovery/t
       expectedRevision: 1,
     });
     expect((verCustom.version.snapshot as any).reportDraft.reportIdentity.schoolPrincipal).toBe("أ. مدير مخصص 1447هـ");
-    expect((verCustom.version.snapshot as any).reportDraft.reportIdentity.schoolName).toBe("مدرسة السهل التجريبية");
+    // R7.2 A12/A56: explicitly saved custom reportIdentity locks the snapshot and does NOT silently overwrite blank schoolName
+    expect((verCustom.version.snapshot as any).reportDraft.reportIdentity.schoolName).toBeUndefined();
 
     // 3. ADM-CORR inherits sanitized org reportIdentity
     const admAssign = await ownerC.assignment.create({
@@ -466,7 +467,8 @@ suite("M8-1 MySQL integration — saveReportIdentity, auto-fill, roleDiscovery/t
     expect(hub.sections.every(s => s.countLabel !== "0/0")).toBe(true);
 
     const ownerDisc = await ownerC.domain.roleDiscovery.list({ organizationId: orgId });
-    expect(ownerDisc.groups.some(g => g.standardsStatus?.referenceStatus === "reference_unverified")).toBe(true);
+    // R7.3 NEW-011/R73-NEW-04: Principal pack is one of the 8 verified official MoE Ed.2 packs
+    expect(ownerDisc.groups.some(g => g.standardsStatus?.referenceStatus === "official")).toBe(true);
     const ownerItems = (await ownerC.domain.roleDiscovery.listItems({ organizationId: orgId })).items;
     expect(ownerItems.some(i => i.sourceKind === "calendar_trigger")).toBe(true);
     expect(ownerItems.every(i => i.denominatorBadge.includes("/"))).toBe(true);
@@ -510,9 +512,10 @@ suite("M8-1 MySQL integration — saveReportIdentity, auto-fill, roleDiscovery/t
     expect(reuseGrant.id).toBeGreaterThan(0);
 
     const standards = await memberC.domain.standards.list({ activeOnly: true });
-    const std04 = standards.find(
-      s => s.standardKey === "04" && s.version === "moe-ed2",
-    ) ?? standards[0]!;
+    const std04 =
+      standards.find(s => s.standardKey === "SA-TEACHER-PERF-04" && s.version === "moe-ed2") ??
+      standards.find(s => s.standardKey === "SA-TEACHER-PERF-04")!;
+    expect(std04).toBeDefined();
 
     await memberC.domain.standards.linkAsset({
       assetId: asset!.id,

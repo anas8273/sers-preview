@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { buildAssistantQuickQuestions } from "@/lib/ai-assistant-prompts";
 import { trpc } from "@/lib/trpc";
 import { aiFailureMessage } from "@/lib/ai-feedback";
+import { resolveTruthfulAiBadge } from "@/lib/ai-classification-client";
 import { AlertCircle, Lightbulb, Loader2, MessageCircle, RefreshCw, Send, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 
@@ -39,6 +40,9 @@ export function AIAssistantPanel({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [failedQuestion, setFailedQuestion] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const aiAccess = trpc.aiAccess.status.useQuery(undefined, { retry: false, staleTime: 30_000 });
+  const truthfulBadge = resolveTruthfulAiBadge(aiAccess.data);
+  const aiUnavailable = aiAccess.data !== undefined && !truthfulBadge.available;
   const suggestEvidence = trpc.ai.suggestEvidence.useMutation();
   const quickQuestions = buildAssistantQuickQuestions(context?.criterionName);
 
@@ -49,6 +53,10 @@ export function AIAssistantPanel({
   const submitQuestion = async (question: string) => {
     const trimmedQuestion = question.trim();
     if (!trimmedQuestion || isLoading) return;
+    if (aiUnavailable) {
+      setErrorMessage(truthfulBadge.labelAr);
+      return;
+    }
 
     setMessages((current) => [
       ...current,
@@ -89,10 +97,21 @@ export function AIAssistantPanel({
         <CardTitle className="flex items-center gap-2 text-base">
           <Sparkles className="h-5 w-5 text-teal-600" />
           {title}
-          <Badge variant="secondary" className="mr-auto text-[10px]">اقتراحات ذكية</Badge>
+          <Badge variant="secondary" className="mr-auto text-[10px]">
+            {truthfulBadge.available ? "اقتراحات للمراجعة" : "الوضع اليدوي متاح"}
+          </Badge>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
+        {aiUnavailable && (
+          <div role="status" data-testid="ai-assistant-unavailable-banner" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-bold">{truthfulBadge.labelAr}</p>
+              <p className="mt-0.5 opacity-90">{truthfulBadge.descriptionAr}</p>
+            </div>
+          </div>
+        )}
         <p className="text-xs text-muted-foreground">المحتوى مسودة للمراجعة، ولا يُعد إثباتًا لحضور أو نشاط أو إنجاز فعلي.</p>
         <div className="h-64 space-y-3 overflow-y-auto rounded-xl border border-teal-100 bg-background/80 p-3 dark:border-teal-900">
           {messages.length === 0 ? (

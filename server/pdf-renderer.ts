@@ -160,6 +160,7 @@ export type PdfOptions = {
 
 export type WrapWithFontsOptions = {
   embedOnlyFonts?: boolean;
+  landscape?: boolean;
 };
 
 function assertRenderInput(htmlContent: string) {
@@ -213,7 +214,7 @@ async function renderPdf(
     requireActive(signal);
     await configureSafePage(page, { embedOnlyFonts });
     await page.setViewport({ width: 794, height: 1123, deviceScaleFactor: 3 });
-    await page.setContent(wrapWithFonts(htmlContent, { embedOnlyFonts }), {
+    await page.setContent(wrapWithFonts(htmlContent, { embedOnlyFonts, landscape: options?.landscape }), {
       waitUntil: "load",
       timeout: 30_000,
     });
@@ -355,6 +356,10 @@ export function wrapWithFonts(
   options?: WrapWithFontsOptions
 ): string {
   const embedOnlyFonts = options?.embedOnlyFonts ?? true;
+  const isLandscape = options?.landscape === true;
+  const pageWidthMm = isLandscape ? "297mm" : "210mm";
+  const pageHeightMm = isLandscape ? "210mm" : "297mm";
+  const pageSizeCss = isLandscape ? "A4 landscape" : "A4";
   const externalFontLinks = embedOnlyFonts
     ? ""
     : `  <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -364,13 +369,38 @@ export function wrapWithFonts(
     embedOnlyFonts && !/@font-face\b/i.test(html)
       ? `${getEmbeddedFontFaceCss()}\n    `
       : "";
+
+  // P4.3: When given a complete standalone HTML document (e.g. buildOfficialA4PrintHtml),
+  // inject embedded local fonts into its existing <head> instead of double-nesting <!DOCTYPE html> inside <body>.
+  const trimmed = html.trimStart();
+  if (/^<!doctype\s+html\b|^<html\b/i.test(trimmed)) {
+    const injectedHead = `${externalFontLinks}<style data-sers-pdf-fonts="true">
+    ${embeddedFontCss}
+    .sheet { min-height: auto !important; }
+    .signers, footer.signers, .official-footer-group, .report-signatures, .report-share, .standalone-certificate {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    img.full-frame, .doc-photo-frame img { object-fit: contain !important; }
+    svg { shape-rendering: geometricPrecision; }
+    img[alt="QR"], img[alt="qr"] { image-rendering: pixelated; }
+  </style>`;
+    if (/<\/head>/i.test(html)) {
+      return html.replace(/<\/head>/i, `${injectedHead}\n</head>`);
+    }
+    if (/<body\b[^>]*>/i.test(html)) {
+      return html.replace(/<body\b[^>]*>/i, match => `<head>${injectedHead}</head>${match}`);
+    }
+    return `${injectedHead}\n${html}`;
+  }
+
   return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 ${externalFontLinks}  <style>
-    ${embeddedFontCss}@page { size: A4; margin: 0; }
+    ${embeddedFontCss}@page { size: ${pageSizeCss}; margin: 0; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body {
       font-family: 'Cairo', 'Tajawal', 'Arial', sans-serif;
@@ -388,11 +418,11 @@ ${externalFontLinks}  <style>
       text-rendering: optimizeLegibility;
       font-feature-settings: 'liga' 1, 'calt' 1;
     }
-    body { width: 210mm; min-height: 297mm; }
+    body { width: auto; min-height: 0; }
     .pdf-page {
-      width: 210mm;
-      height: 297mm;
-      max-height: 297mm;
+      width: ${pageWidthMm};
+      height: ${pageHeightMm};
+      max-height: ${pageHeightMm};
       page-break-after: always;
       page-break-inside: avoid;
       position: relative;
@@ -402,9 +432,9 @@ ${externalFontLinks}  <style>
     }
     .pdf-page:last-child { page-break-after: auto; }
     body > div > div {
-      width: 210mm;
-      height: 297mm;
-      max-height: 297mm;
+      width: ${pageWidthMm};
+      height: ${pageHeightMm};
+      max-height: ${pageHeightMm};
       page-break-after: always;
       page-break-inside: avoid;
       overflow: hidden;
@@ -432,6 +462,12 @@ ${externalFontLinks}  <style>
     }
     hr, .separator { border: none; height: 2px; background: currentColor; }
     .field-row, .evidence-item { page-break-inside: avoid; }
+    .sheet { min-height: auto !important; }
+    .signers, footer.signers, .official-footer-group, .report-signatures, .report-share, .standalone-certificate {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    img.full-frame, .doc-photo-frame img { object-fit: contain !important; }
     svg { shape-rendering: geometricPrecision; }
     img[alt="QR"], img[alt="qr"] { image-rendering: pixelated; }
   </style>

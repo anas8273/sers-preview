@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { isAssignmentWritableNow } from "./assignment-db";
 import {
   assets,
   memberships,
@@ -69,6 +70,31 @@ function rethrowDiagError(error: unknown): never {
   throw error;
 }
 
+/**
+ * Resolves the canonical public origin for QR verification links (X007).
+ * Rejects synthetic `.local` hostnames and falls back to the canonical SERS origin.
+ */
+export function resolvePublicOutputOrigin(): string {
+  const candidates = [process.env.APP_PUBLIC_ORIGIN, process.env.PUBLIC_APP_URL];
+  for (const raw of candidates) {
+    if (!raw || !raw.trim()) continue;
+    try {
+      const parsed = new URL(raw.trim());
+      const host = parsed.hostname.toLowerCase();
+      if (
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        host !== "sers.local" &&
+        !host.endsWith(".local")
+      ) {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed env values and fall back safely
+    }
+  }
+  return "https://sers.edu.sa";
+}
+
 async function hasAcademicRoleInTx(
   tx: DbTransaction,
   userId: number,
@@ -89,11 +115,10 @@ async function hasAcademicRoleInTx(
         eq(workAssignments.status, "active"),
       ),
     );
-  const now = Date.now();
+  const now = new Date();
   return rows.some(
     r =>
-      r.startsAt.getTime() <= now &&
-      r.endsAt.getTime() >= now &&
+      isAssignmentWritableNow({ status: "active", startsAt: r.startsAt, endsAt: r.endsAt }, now) &&
       (r.rolePackId === "deputy-academic" ||
         r.rolePackId === "principal" ||
         r.rolePackId === "reviewer-supervisor" ||
@@ -157,9 +182,10 @@ export async function recordDiagnosticPairForUser(
 
   let pairedCount = 0;
   let excludedCount = 0;
-  let preMean = 0;
-  let postMean = 0;
-  let delta = 0;
+  let preMean: number | null = null;
+  let postMean: number | null = null;
+  let delta: number | null = null;
+  let comparisonStatus: "تعذرت المقارنة" | "تحسّن" | "تراجع" | "ثبات" = "تعذرت المقارنة";
   let attainmentPercent: number | null = null;
   let excluded: Array<{ studentCode: string; reason: string }> = [];
   let analyzedRows: ReturnType<typeof analyzeDiagnosticPair>["rows"] = [];
@@ -192,6 +218,7 @@ export async function recordDiagnosticPairForUser(
     preMean = baseline.passed;
     postMean = postMeasure.passed;
     delta = postMeasure.passed - baseline.passed;
+    comparisonStatus = delta > 0 ? "تحسّن" : delta < 0 ? "تراجع" : "ثبات";
     const denom = target.passed - baseline.passed;
     attainmentPercent =
       denom !== 0
@@ -214,6 +241,7 @@ export async function recordDiagnosticPairForUser(
     preMean = analyzed.preMean;
     postMean = analyzed.postMean;
     delta = analyzed.delta;
+    comparisonStatus = analyzed.comparisonStatus;
     excluded = analyzed.excluded.map(e => ({
       studentCode: e.studentCode,
       reason: e.reason,
@@ -249,6 +277,8 @@ export async function recordDiagnosticPairForUser(
       preMean,
       postMean,
       delta,
+      comparable: pairedCount > 0 && preMean !== null && postMean !== null && delta !== null,
+      comparisonStatus,
       attainmentPercent,
       excluded,
     };
@@ -278,6 +308,12 @@ export async function recordDiagnosticPairForUser(
           code = `${code}-${idx + 1}`.slice(0, 128);
         }
         seenCodes.add(code);
+        const dbEntryStatus =
+          row.status === "excluded_exempt_pre"
+            ? "excluded_absent_pre"
+            : row.status === "excluded_exempt_post"
+              ? "excluded_absent_post"
+              : row.status;
         return {
           diagnosticPairId: pairId,
           organizationId: input.organizationId ?? null,
@@ -286,7 +322,7 @@ export async function recordDiagnosticPairForUser(
           postRaw: row.postRaw ? row.postRaw.slice(0, 64) : null,
           preScoreMilli: row.preScore !== null ? Math.round(row.preScore * 1000) : null,
           postScoreMilli: row.postScore !== null ? Math.round(row.postScore * 1000) : null,
-          status: row.status,
+          status: dbEntryStatus,
           exclusionReason: row.exclusionReason ? row.exclusionReason.slice(0, 255) : null,
         };
       });
@@ -343,7 +379,9 @@ export async function recordDiagnosticPairForUser(
           {
             title: "ملخص نتائج القياس المقترن",
             paragraphs: [
-              `المتوسط القبلي للمقترنين: ${preMean} · المتوسط البعدي للمقترنين: ${postMean} · الفرق: ${delta >= 0 ? `+${delta}` : delta}`,
+              pairedCount === 0 || preMean === null || postMean === null || delta === null
+                ? "تعذرت المقارنة (لا توجد حالات مقترنة) · المتوسط القبلي: غير متاح · المتوسط البعدي: غير متاح · الفرق: غير متاح"
+                : `المتوسط القبلي للمقترنين: ${preMean} · المتوسط البعدي للمقترنين: ${postMean} · الفرق: ${delta >= 0 ? `+${delta}` : delta}`,
               `عدد المقترنين: ${pairedCount} · المستبعدون من المتوسط: ${excludedCount}`,
             ],
           },
@@ -392,6 +430,8 @@ export async function recordDiagnosticPairForUser(
       preMean,
       postMean,
       delta,
+      comparable: pairedCount > 0 && preMean !== null && postMean !== null && delta !== null,
+      comparisonStatus,
       attainmentPercent,
       excluded,
       workItemId,
@@ -418,6 +458,15 @@ export function compareDiagnosticCohortsForUser(input: {
 // 2. DIAG-PLAN — Remedial & Enrichment Plans (Isolated from SPED-IEP)
 // ===========================================================================
 
+export type DiagPlanStatus =
+  | "eligible_identified"
+  | "planned"
+  | "sessions_logged"
+  | "closed_improved"
+  | "closed_unchanged"
+  | "closed_declined"
+  | "needs_followup";
+
 export async function createDiagnosticPlanForUser(
   userId: number,
   input: {
@@ -430,7 +479,7 @@ export async function createDiagnosticPlanForUser(
     executedSessions?: Array<{ title: string; date?: string; evidenceAssetId?: number }>;
     postMeasureRecorded?: boolean;
     closePlan?: boolean;
-    status?: "eligible_identified" | "planned" | "sessions_logged" | "closed_improved";
+    status?: DiagPlanStatus;
   },
 ) {
   let tracks: ReturnType<typeof computeDiagPlanTracks>;
@@ -443,28 +492,40 @@ export async function createDiagnosticPlanForUser(
     rethrowDiagError(error);
   }
 
-  const wantsClosure = input.closePlan === true || input.status === "closed_improved";
-  if (wantsClosure && input.postMeasureRecorded !== true) {
+  const requestedClosureStatus =
+    input.status === "closed_improved" ||
+    input.status === "closed_unchanged" ||
+    input.status === "closed_declined" ||
+    input.status === "needs_followup";
+  const wantsClosure = input.closePlan === true || requestedClosureStatus;
+
+  if (wantsClosure && input.postMeasureRecorded === false) {
     throw new SchoolModuleValidationError(
       "POST_MEASURE_REQUIRED: لا يمكن إغلاق الخطة العلاجية قبل تسجيل القياس البعدي الموثق",
+    );
+  }
+  if (wantsClosure && input.diagPairId === undefined) {
+    throw new SchoolModuleValidationError(
+      "POST_MEASURE_RECORD_REQUIRED: لا يكفي الإقرار النصي لإغلاق الخطة؛ يلزم ربط سجل قياس قبلي وبعدي موثق (diagPairId)",
     );
   }
 
   const executedSessions = input.executedSessions ?? [];
   const plannedSessions = input.plannedSessions ?? (tracks.remedialStudents.length > 0 ? 2 : 1);
-  const status = wantsClosure
-    ? "closed_improved"
-    : executedSessions.length > 0
-      ? "sessions_logged"
-      : plannedSessions > 0
-        ? "planned"
-        : "eligible_identified";
 
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
   return db.transaction(async tx => {
     await requireActiveOrgMemberInTx(tx, userId, input.organizationId);
+    let verifiedPostMeasure: {
+      diagPairId: number;
+      pairedCount: number;
+      preMean: number;
+      postMean: number;
+      delta: number;
+    } | null = null;
+
     if (input.diagPairId !== undefined) {
       const [pair] = await tx
         .select()
@@ -475,6 +536,60 @@ export async function createDiagnosticPlanForUser(
       if (pair.organizationId !== null && pair.organizationId !== input.organizationId) {
         throw new SchoolModuleAccessError("سجل القياس يتبع مدرسة أخرى");
       }
+
+      if (wantsClosure) {
+        if (pair.pairedCount <= 0) {
+          throw new SchoolModuleValidationError(
+            "POST_MEASURE_UNCOMPARABLE: سجل القياس المرتبط لا يحتوي على حالات مقترنة صالحة لإغلاق الخطة",
+          );
+        }
+        const preMax = pair.preScaleMax ?? pair.scaleMax;
+        const postMax = pair.postScaleMax ?? pair.scaleMax;
+        if (preMax !== postMax || pair.scaleMax !== input.scaleMax) {
+          throw new SchoolModuleValidationError(
+            `SCALE_MISMATCH: سلم الدرجات في القياس المرتبط (${pair.scaleMax}) لا يطابق سلم الخطة (${input.scaleMax})`,
+          );
+        }
+        const summary = (pair.summaryJson ?? {}) as Record<string, unknown>;
+        const pairPreMean = typeof summary.preMean === "number" ? summary.preMean : null;
+        const pairPostMean = typeof summary.postMean === "number" ? summary.postMean : null;
+        const pairDelta = typeof summary.delta === "number" ? summary.delta : null;
+
+        if (pairPreMean === null || pairPostMean === null || pairDelta === null) {
+          throw new SchoolModuleValidationError(
+            "POST_MEASURE_INCOMPLETE: سجل القياس المرتبط لا يحتوي على متوسطات قبلية وبعدية قابلة للمقارنة",
+          );
+        }
+        if (input.status === "closed_improved" && pairDelta <= 0) {
+          throw new SchoolModuleValidationError(
+            `OUTCOME_INCONSISTENT: لا يمكن إغلاق الخطة بحالة (تحسّن) لأن فرق القياس البعدي الفعلي هو (${pairDelta})`,
+          );
+        }
+        verifiedPostMeasure = {
+          diagPairId: pair.id,
+          pairedCount: pair.pairedCount,
+          preMean: pairPreMean,
+          postMean: pairPostMean,
+          delta: pairDelta,
+        };
+      }
+    }
+
+    let status: DiagPlanStatus;
+    if (wantsClosure && verifiedPostMeasure) {
+      if (verifiedPostMeasure.delta > 0) {
+        status = "closed_improved";
+      } else if (verifiedPostMeasure.delta === 0) {
+        status = input.status === "needs_followup" ? "needs_followup" : "closed_unchanged";
+      } else {
+        status = input.status === "needs_followup" ? "needs_followup" : "closed_declined";
+      }
+    } else if (executedSessions.length > 0) {
+      status = "sessions_logged";
+    } else if (plannedSessions > 0) {
+      status = "planned";
+    } else {
+      status = "eligible_identified";
     }
 
     const title = input.title?.trim() || "خطة علاجية وإثرائية تشخيصية";
@@ -484,7 +599,8 @@ export async function createDiagnosticPlanForUser(
       ...tracks,
       plannedSessions,
       executedSessions,
-      postMeasureRecorded: Boolean(input.postMeasureRecorded),
+      postMeasureRecorded: Boolean(verifiedPostMeasure),
+      verifiedPostMeasure,
       isolatedFromSpedIep: true,
     };
 
@@ -510,6 +626,7 @@ export async function createDiagnosticPlanForUser(
       ...tracks,
       plannedSessions,
       executedSessions: executedSessions.length,
+      verifiedPostMeasure,
       status,
     };
   });
@@ -879,9 +996,9 @@ export async function getExamSpecAnswerKeyForUser(userId: number, id: number) {
             eq(workAssignments.status, "active"),
           ),
         );
-      const now = Date.now();
-      const assigns = allActiveAssigns.filter(
-        a => a.startsAt.getTime() <= now && a.endsAt.getTime() >= now,
+      const now = new Date();
+      const assigns = allActiveAssigns.filter(a =>
+        isAssignmentWritableNow({ status: "active", startsAt: a.startsAt, endsAt: a.endsAt }, now),
       );
       if (
         assigns.length > 0 &&
@@ -1301,7 +1418,7 @@ export async function generateCertBatchForUser(
       const workItemId = Number(workInserted.insertId);
 
       const outputToken = nanoid(32);
-      const qrUrl = `https://sers.local/output/${outputToken}`;
+      const qrUrl = `${resolvePublicOutputOrigin()}/output/${outputToken}`;
 
       const snapshot: ModuleRecordFrozenSnapshot = {
         schemaVersion: 1,

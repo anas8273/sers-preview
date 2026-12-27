@@ -22,6 +22,36 @@ export class PdfImportValidationError extends Error {
   }
 }
 
+export type PdfDateCategory =
+  | "execution"
+  | "scheduled"
+  | "print"
+  | "issue"
+  | "creation"
+  | "approval"
+  | "unknown";
+
+export type ClassifiedDetectedDate = PdfProvenanceResult["detectedDates"][number] & {
+  dateKind: PdfDateCategory;
+  calendar: "gregorian" | "hijri";
+  labelAr: string;
+  isEventDateCandidate: boolean;
+};
+
+export type QuarantinedExtractionItem = {
+  kind: "invalid_date" | "impossible_ratio";
+  key?: string;
+  label?: string;
+  rawValue: string;
+  reasonAr: string;
+  provenance: ProvenanceLocation;
+};
+
+export type ExtendedPdfProvenanceResult = PdfProvenanceResult & {
+  detectedDates: ClassifiedDetectedDate[];
+  quarantinedItems: QuarantinedExtractionItem[];
+};
+
 type RawTextRun = {
   page: number;
   x: number;
@@ -33,16 +63,219 @@ function sanitizePdfSnippet(text: string): string {
   return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function classifyRatioMetric(normalizedText: string): { key: string; label: string } {
-  if (/(?:حضر|حضور|مشارك|مستفيد|طالب|طالبة|متدرب)/.test(normalizedText)) {
-    return { key: "attendance_ratio", label: "نسبة الحضور / المشاركة" };
+const ARABIC_DIACRITICS_RE = /[\u064B-\u065F\u0670\u0640]/g;
+
+function stripArabicDiacritics(text: string): string {
+  return text.replace(ARABIC_DIACRITICS_RE, "");
+}
+
+export function validateCalendarDate(
+  year: number,
+  month: number,
+  day: number,
+  calendar: "gregorian" | "hijri" = "gregorian",
+): { valid: boolean; reasonAr?: string } {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return { valid: false, reasonAr: "تاريخ غير رقمي صالح" };
   }
-  if (/(?:إنجاز|مكتمل|أنجز|نسبة\s+التنفيذ|تحقق)/.test(normalizedText)) {
+  if (month < 1 || month > 12) {
+    return { valid: false, reasonAr: `شهر غير صالح (${month}) في التاريخ` };
+  }
+  if (day < 1) {
+    return { valid: false, reasonAr: `يوم غير صالح (${day}) في التاريخ` };
+  }
+  if (calendar === "hijri") {
+    if (year < 1300 || year > 1600) {
+      return { valid: false, reasonAr: `سنة هجرية خارج النطاق المسموح (${year})` };
+    }
+    if (day > 30) {
+      return { valid: false, reasonAr: `اليوم (${day}) مستحيل في التقويم الهجري؛ أقصى أيام الشهر الهجري ٣٠ يومًا` };
+    }
+    return { valid: true };
+  }
+  if (year < 1900 || year > 2100) {
+    return { valid: false, reasonAr: `سنة ميلادية خارج النطاق المسموح (${year})` };
+  }
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  if (day > daysInMonth) {
+    return {
+      valid: false,
+      reasonAr: `تاريخ ميلادي مستحيل (${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}): الشهر ${month} في سنة ${year} يحتوي على ${daysInMonth} يومًا فقط`,
+    };
+  }
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utc.getUTCFullYear() !== year ||
+    utc.getUTCMonth() !== month - 1 ||
+    utc.getUTCDate() !== day
+  ) {
+    return { valid: false, reasonAr: "تاريخ ميلادي غير صالح تقويميًا" };
+  }
+  return { valid: true };
+}
+
+export function isValidIsoCalendarDate(isoDate: string): boolean {
+  const normalized = normalizeArabicNumerals(isoDate.trim());
+  const match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(normalized);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const calendar: "gregorian" | "hijri" = year >= 1300 && year <= 1600 ? "hijri" : "gregorian";
+  return validateCalendarDate(year, month, day, calendar).valid;
+}
+
+const DATE_CATEGORY_LABELS: Record<PdfDateCategory, string> = {
+  execution: "تاريخ التنفيذ",
+  scheduled: "التاريخ المقترح / المجدول",
+  print: "تاريخ الطباعة",
+  issue: "تاريخ الإصدار",
+  creation: "تاريخ الإنشاء",
+  approval: "تاريخ الاعتماد",
+  unknown: "تاريخ مستخرج",
+};
+
+function classifyDateContext(
+  contextBefore: string,
+  fullLine: string,
+): { dateKind: PdfDateCategory; labelAr: string; isEventDateCandidate: boolean } {
+  const local = stripArabicDiacritics(contextBefore);
+  const whole = stripArabicDiacritics(fullLine);
+
+  const matchCategory = (text: string): PdfDateCategory | null => {
+    if (
+      /(?:تاريخ\s+(?:ال)?طباعة|طبع\s+(?:بتاريخ|في)|تاريخ\s+(?:ال)?تصدير|printed\s+(?:on|at|date)|print(?:ing)?\s+date|exported\s+(?:on|at|date))/i.test(
+        text,
+      )
+    ) {
+      return "print";
+    }
+    if (
+      /(?:تاريخ\s+(?:ال)?[إا]صدار|تاريخ\s+(?:ال)?نشر|تاريخ\s+(?:ال)?تحرير|issued?\s+(?:on|date)|date\s+of\s+issue)/i.test(
+        text,
+      )
+    ) {
+      return "issue";
+    }
+    if (
+      /(?:تاريخ\s+(?:ال)?[إا]نشاء|تاريخ\s+(?:ال)?[إا]عداد|[أا]عد\s+بتاريخ|created?\s+(?:on|at|date)|creation\s+date)/i.test(
+        text,
+      )
+    ) {
+      return "creation";
+    }
+    if (
+      /(?:تاريخ\s+(?:ال)?اعتماد|تاريخ\s+(?:ال)?توقيع|تاريخ\s+(?:ال)?موافقة|approved?\s+(?:on|date)|approval\s+date|signed\s+(?:on|date))/i.test(
+        text,
+      )
+    ) {
+      return "approval";
+    }
+    if (
+      /(?:(?:ال)?تاريخ\s+(?:ال)?مقترح|تاريخ\s+(?:ال)?تنفيذ\s+(?:ال)?مقترح|تاريخ\s+(?:ال)?جدولة|(?:ال)?موعد\s+(?:ال)?مقترح|scheduled\s+(?:for|date)|planned\s+date)/i.test(
+        text,
+      )
+    ) {
+      return "scheduled";
+    }
+    if (
+      /(?:تاريخ\s+(?:ال)?(?:تنفيذ|ورشة|برنامج|مبادرة|اجتماع|جلسة|زيارة|تطبيق|فعالية|نشاط|درس|انعقاد|حدث)|نفذ(?:ت)?\s+بتاريخ|[أا]قيم(?:ت)?\s+بتاريخ|execution\s+date|event\s+date|workshop\s+date|held\s+on|conducted\s+on)/i.test(
+        text,
+      )
+    ) {
+      return "execution";
+    }
+    return null;
+  };
+
+  const detected = matchCategory(local) ?? (local.trim().length < 4 ? matchCategory(whole) : null) ?? "unknown";
+  return {
+    dateKind: detected,
+    labelAr: DATE_CATEGORY_LABELS[detected],
+    isEventDateCandidate: detected === "execution" || detected === "scheduled" || detected === "unknown",
+  };
+}
+
+function extractClauseWindow(normalizedText: string, matchStart: number, matchEnd: number): { before: string; clause: string } {
+  const beforeRaw = normalizedText.slice(0, matchStart);
+  const afterRaw = normalizedText.slice(matchEnd);
+  const sepRe = /[،,;؛|\n]/;
+  let clauseStart = 0;
+  for (let i = beforeRaw.length - 1; i >= 0; i -= 1) {
+    if (sepRe.test(beforeRaw[i]!)) {
+      clauseStart = i + 1;
+      break;
+    }
+  }
+  const afterSepIdx = afterRaw.search(sepRe);
+  const clauseEnd = afterSepIdx === -1 ? normalizedText.length : matchEnd + afterSepIdx;
+  return {
+    before: normalizedText.slice(clauseStart, matchStart),
+    clause: normalizedText.slice(clauseStart, clauseEnd),
+  };
+}
+
+function classifyRatioMetric(
+  normalizedText: string,
+  matchStart = 0,
+  matchEnd = normalizedText.length,
+): { key: string; label: string } {
+  const { before, clause } = extractClauseWindow(normalizedText, matchStart, matchEnd);
+  const localBefore = stripArabicDiacritics(before);
+  const localClause = stripArabicDiacritics(clause);
+  const whole = stripArabicDiacritics(normalizedText);
+
+  const isExplicitAttendance = (text: string) =>
+    /(?:حضر|حضور|الحاضر(?:ون|ين|ات)?|مشارك(?:ون|ين|ات)?|مستفيد(?:ون|ين|ات)?|متدرب(?:ون|ين|ات)?|\battendance\b|\battendees?\b|\bparticipants?\b|\bpresent\b)/i.test(
+      text,
+    );
+  const isCompletion = (text: string) =>
+    /(?:نسبة\s+(?:ال)?[إا]نجاز|(?:ال)?[إا]نجاز|مكتمل(?:ة|ون|ين)?|[أا]نجز(?:ت|وا)?|نسبة\s+(?:ال)?تنفيذ|تحقق\s+(?:ال)?معيار|\bcompletion\b|\bprogress\s+ratio\b)/i.test(
+      text,
+    );
+  const isAchievement = (text: string) =>
+    /(?:نسبة\s+(?:ال)?(?:نجاح|اجتياز|[إا]تقان|تحصيل)|نجاح|اجتياز|متقن(?:ون|ين|ات)?|[إا]تقان|تحصيل|درج(?:ة|ات)|\bmastery\b|\bpass\s+rate\b|\bachievement\b)/i.test(
+      text,
+    );
+  const hasStudentWord = (text: string) => /(?:طالب(?:ة|ات|ان)?|طلاب|\bstudents?\b)/i.test(text);
+
+  // Check explicit semantic prefix right before the ratio first (prevents "نسبة إنجاز الطالبات 8 من 10" from becoming attendance)
+  if (isCompletion(localBefore) && !isExplicitAttendance(localBefore)) {
     return { key: "completion_ratio", label: "نسبة الإنجاز" };
   }
-  if (/(?:نجاح|اجتياز|متقن|إتقان|درجة)/.test(normalizedText)) {
+  if (isAchievement(localBefore) && !isExplicitAttendance(localBefore)) {
     return { key: "achievement_ratio", label: "نسبة التحصيل / الاجتياز" };
   }
+  if (isExplicitAttendance(localBefore)) {
+    return { key: "attendance_ratio", label: "نسبة الحضور / المشاركة" };
+  }
+
+  // Next check the enclosing clause
+  if (isCompletion(localClause) && !isExplicitAttendance(localClause)) {
+    return { key: "completion_ratio", label: "نسبة الإنجاز" };
+  }
+  if (isAchievement(localClause) && !isExplicitAttendance(localClause)) {
+    return { key: "achievement_ratio", label: "نسبة التحصيل / الاجتياز" };
+  }
+  if (isExplicitAttendance(localClause)) {
+    return { key: "attendance_ratio", label: "نسبة الحضور / المشاركة" };
+  }
+  if (hasStudentWord(localClause)) {
+    return { key: "attendance_ratio", label: "نسبة الحضور / المشاركة" };
+  }
+
+  // Fallback to full line when clause itself was bare numbers
+  if (isCompletion(whole) && !isExplicitAttendance(whole)) {
+    return { key: "completion_ratio", label: "نسبة الإنجاز" };
+  }
+  if (isAchievement(whole) && !isExplicitAttendance(whole)) {
+    return { key: "achievement_ratio", label: "نسبة التحصيل / الاجتياز" };
+  }
+  if (isExplicitAttendance(whole) || hasStudentWord(whole)) {
+    return { key: "attendance_ratio", label: "نسبة الحضور / المشاركة" };
+  }
+
   return { key: "numeric_ratio", label: "مؤشر عددي مستخرج" };
 }
 
@@ -52,19 +285,21 @@ function isLikelyDateSlash(normalizedLine: string, matchIndex: number, matchText
   if (/^\s*\/\s*\d{2,4}/.test(after)) return true;
   if (/\d{2,4}\s*\/\s*$/.test(before)) return true;
   const parts = matchText.split("/").map(p => Number(p.trim()));
-  if (parts.some(n => n > 1900)) return true;
+  if (parts.some(n => n > 1300)) return true;
   return false;
 }
 
-function extractMetricsAndDatesFromRuns(
+export function extractMetricsAndDatesFromRuns(
   lines: Array<{ page: number; x: number; y: number; rawSnippet: string }>,
 ): {
   metrics: ExtractedMetricProposal[];
-  detectedDates: PdfProvenanceResult["detectedDates"];
+  detectedDates: ClassifiedDetectedDate[];
   conflicts: PdfProvenanceConflict[];
+  quarantinedItems: QuarantinedExtractionItem[];
 } {
   const metricsByOccurrence: ExtractedMetricProposal[] = [];
-  const detectedDates: PdfProvenanceResult["detectedDates"] = [];
+  const detectedDates: ClassifiedDetectedDate[] = [];
+  const quarantinedItems: QuarantinedExtractionItem[] = [];
   const seenDateKeys = new Set<string>();
 
   for (const line of lines) {
@@ -79,34 +314,118 @@ function extractMetricsAndDatesFromRuns(
       confidence: 0.94,
     };
 
-    // 1. ISO dates YYYY-MM-DD or YYYY/MM/DD
-    for (const match of Array.from(normalized.matchAll(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/g))) {
-      const year = match[1]!;
-      const month = match[2]!.padStart(2, "0");
-      const day = match[3]!.padStart(2, "0");
-      const isoDate = `${year}-${month}-${day}`;
-      const dedupe = `${line.page}:${isoDate}`;
+    const consumedSpans: Array<[number, number]> = [];
+
+    // 1. Gregorian & Hijri dates: YYYY-MM-DD or YYYY/MM/DD (including out-of-range month/day so impossible dates are explicitly rejected & quarantined!)
+    let prevDateEnd = 0;
+    for (const match of Array.from(normalized.matchAll(/(?<!\d)((?:19|20|13|14|15)\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g))) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      consumedSpans.push([start, end]);
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const calendar: "gregorian" | "hijri" = year >= 1300 && year <= 1600 ? "hijri" : "gregorian";
+      const validation = validateCalendarDate(year, month, day, calendar);
+      const contextBefore = normalized.slice(prevDateEnd, start);
+      prevDateEnd = end;
+      const { dateKind, labelAr, isEventDateCandidate } = classifyDateContext(contextBefore, normalized);
+
+      if (!validation.valid) {
+        quarantinedItems.push({
+          kind: "invalid_date",
+          key: `${dateKind}_date`,
+          label: labelAr,
+          rawValue: match[0],
+          reasonAr: validation.reasonAr ?? "تاريخ غير صالح تقويميًا",
+          provenance: { ...baseLocation, extractedValue: match[0] },
+        });
+        continue;
+      }
+
+      const isoDate = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const dedupe = `${line.page}:${dateKind}:${isoDate}`;
       if (!seenDateKeys.has(dedupe)) {
         seenDateKeys.add(dedupe);
         detectedDates.push({
           isoDate,
           rawText: match[0],
+          dateKind,
+          calendar,
+          labelAr,
+          isEventDateCandidate,
+          provenance: { ...baseLocation, extractedValue: isoDate },
+        });
+      }
+    }
+
+    // 1b. Day-first dates: DD/MM/YYYY or DD-MM-YYYY (when not already consumed)
+    for (const match of Array.from(normalized.matchAll(/(?<!\d)(\d{1,2})[-/](\d{1,2})[-/]((?:19|20|13|14|15)\d{2})(?!\d)/g))) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (consumedSpans.some(([s, e]) => start < e && end > s)) continue;
+      consumedSpans.push([start, end]);
+      const day = Number(match[1]);
+      const month = Number(match[2]);
+      const year = Number(match[3]);
+      const calendar: "gregorian" | "hijri" = year >= 1300 && year <= 1600 ? "hijri" : "gregorian";
+      const validation = validateCalendarDate(year, month, day, calendar);
+      const contextBefore = normalized.slice(Math.max(0, start - 60), start);
+      const { dateKind, labelAr, isEventDateCandidate } = classifyDateContext(contextBefore, normalized);
+
+      if (!validation.valid) {
+        quarantinedItems.push({
+          kind: "invalid_date",
+          key: `${dateKind}_date`,
+          label: labelAr,
+          rawValue: match[0],
+          reasonAr: validation.reasonAr ?? "تاريخ غير صالح تقويميًا",
+          provenance: { ...baseLocation, extractedValue: match[0] },
+        });
+        continue;
+      }
+
+      const isoDate = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const dedupe = `${line.page}:${dateKind}:${isoDate}`;
+      if (!seenDateKeys.has(dedupe)) {
+        seenDateKeys.add(dedupe);
+        detectedDates.push({
+          isoDate,
+          rawText: match[0],
+          dateKind,
+          calendar,
+          labelAr,
+          isEventDateCandidate,
           provenance: { ...baseLocation, extractedValue: isoDate },
         });
       }
     }
 
     // 2. Arabic "X من أصل Y" or "X من Y"
-    const consumedSpans: Array<[number, number]> = [];
     for (const match of Array.from(normalized.matchAll(/(\d+)\s+من\s+(?:أصل\s+)?(\d+)/g))) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      consumedSpans.push([start, end]);
       const numerator = Number(match[1]);
       const denominator = Number(match[2]);
-      if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) continue;
+      if (!Number.isFinite(numerator) || !Number.isFinite(denominator)) continue;
       if (numerator < 0 || denominator > 100_000) continue;
-      const start = match.index ?? 0;
-      consumedSpans.push([start, start + match[0].length]);
+      const { key, label } = classifyRatioMetric(normalized, start, end);
+      if (denominator <= 0 || numerator > denominator) {
+        quarantinedItems.push({
+          kind: "impossible_ratio",
+          key,
+          label,
+          rawValue: match[0],
+          reasonAr:
+            denominator <= 0
+              ? `نسبة غير صالحة (${numerator} من ${denominator}): المقام يجب أن يكون أكبر من صفر.`
+              : `نسبة مستحيلة (${numerator} من ${denominator}): البسط أكبر من المقام ولن تُعتمد تلقائيًا.`,
+          provenance: { ...baseLocation, extractedValue: `${numerator}/${denominator}` },
+        });
+        continue;
+      }
       const percent = Math.round((numerator / denominator) * 1000) / 10;
-      const { key, label } = classifyRatioMetric(normalized);
       const formattedValue = `${numerator}/${denominator} (${percent}%)`;
       metricsByOccurrence.push({
         key,
@@ -122,14 +441,29 @@ function extractMetricsAndDatesFromRuns(
     // 3. Slash ratios "X/Y" (skipping dates and already-consumed spans)
     for (const match of Array.from(normalized.matchAll(/(\d+)\s*\/\s*(\d+)/g))) {
       const start = match.index ?? 0;
-      if (consumedSpans.some(([s, e]) => start >= s && start < e)) continue;
+      const end = start + match[0].length;
+      if (consumedSpans.some(([s, e]) => start < e && end > s)) continue;
       if (isLikelyDateSlash(normalized, start, match[0])) continue;
       const numerator = Number(match[1]);
       const denominator = Number(match[2]);
-      if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) continue;
+      if (!Number.isFinite(numerator) || !Number.isFinite(denominator)) continue;
       if (numerator < 0 || denominator > 100_000) continue;
+      const { key, label } = classifyRatioMetric(normalized, start, end);
+      if (denominator <= 0 || numerator > denominator) {
+        quarantinedItems.push({
+          kind: "impossible_ratio",
+          key,
+          label,
+          rawValue: match[0],
+          reasonAr:
+            denominator <= 0
+              ? `نسبة غير صالحة (${numerator}/${denominator}): المقام يجب أن يكون أكبر من صفر.`
+              : `نسبة مستحيلة (${numerator}/${denominator}): البسط أكبر من المقام ولن تُعتمد تلقائيًا.`,
+          provenance: { ...baseLocation, extractedValue: `${numerator}/${denominator}` },
+        });
+        continue;
+      }
       const percent = Math.round((numerator / denominator) * 1000) / 10;
-      const { key, label } = classifyRatioMetric(normalized);
       const formattedValue = `${numerator}/${denominator} (${percent}%)`;
       metricsByOccurrence.push({
         key,
@@ -176,7 +510,7 @@ function extractMetricsAndDatesFromRuns(
     }
   }
 
-  return { metrics, detectedDates, conflicts };
+  return { metrics, detectedDates, conflicts, quarantinedItems };
 }
 
 function reconstructLinesFromRuns(runs: RawTextRun[]): Array<{ page: number; x: number; y: number; rawSnippet: string }> {
@@ -221,7 +555,7 @@ export async function extractDigitalPdfProvenance(input: {
   fileSizeBytes?: number;
   snippet?: string;
   fileName?: string;
-}): Promise<PdfProvenanceResult> {
+}): Promise<ExtendedPdfProvenanceResult> {
   if (input.fileSizeBytes !== undefined && (!Number.isFinite(input.fileSizeBytes) || input.fileSizeBytes > MAX_PDF_IMPORT_BYTES)) {
     throw new ResourceLimitError("حجم ملف PDF يتجاوز الحد المسموح (16 ميغابايت)", 413);
   }
@@ -301,6 +635,7 @@ export async function extractDigitalPdfProvenance(input: {
             metrics: [],
             detectedDates: [],
             conflicts: [],
+            quarantinedItems: [],
           };
         }
 
@@ -312,7 +647,7 @@ export async function extractDigitalPdfProvenance(input: {
           rawSnippet: line.rawSnippet,
           confidence: 0.94,
         }));
-        const { metrics, detectedDates, conflicts } = extractMetricsAndDatesFromRuns(lines);
+        const { metrics, detectedDates, conflicts, quarantinedItems } = extractMetricsAndDatesFromRuns(lines);
         const provenanceTokens: ProvenanceLocation[] = rawRuns.map(run => ({
           page: run.page,
           x: run.x,
@@ -333,6 +668,7 @@ export async function extractDigitalPdfProvenance(input: {
           metrics,
           detectedDates,
           conflicts,
+          quarantinedItems,
         };
       } finally {
         await pdfDoc.destroy().catch(() => undefined);
@@ -358,6 +694,7 @@ export async function extractDigitalPdfProvenance(input: {
       metrics: [],
       detectedDates: [],
       conflicts: [],
+      quarantinedItems: [],
     };
   }
 
@@ -374,7 +711,7 @@ export async function extractDigitalPdfProvenance(input: {
     rawSnippet: line.rawSnippet,
     confidence: 0.9,
   }));
-  const { metrics, detectedDates, conflicts } = extractMetricsAndDatesFromRuns(lines);
+  const { metrics, detectedDates, conflicts, quarantinedItems } = extractMetricsAndDatesFromRuns(lines);
 
   return {
     textRuns: lines.length,
@@ -387,5 +724,6 @@ export async function extractDigitalPdfProvenance(input: {
     metrics,
     detectedDates,
     conflicts,
+    quarantinedItems,
   };
 }

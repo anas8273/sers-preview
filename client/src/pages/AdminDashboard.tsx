@@ -44,7 +44,7 @@ const JOB_TITLES: Record<string, string> = {
   admin_assistant: "مساعد/ة إداري/ة",
 };
 
-type AdminTab = "portfolios" | "templates" | "settings";
+type AdminTab = "portfolios" | "templates" | "upgrade-orders" | "settings";
 
 // ─── مكون إدارة القوالب المدمج ────────────────────────────
 function TemplatesPanel() {
@@ -358,9 +358,9 @@ function TemplatesPanel() {
           )}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: '0.6rem', opacity: 0.6, marginBottom: '2px' }}>المملكة العربية السعودية</div>
-              <div style={{ fontSize: '0.7rem', fontWeight: 700 }}>وزارة التعليم</div>
-              <div style={{ fontSize: '0.55rem', opacity: 0.7 }}>الإدارة العامة للتعليم</div>
+              <div style={{ fontSize: '0.6rem', opacity: 0.75, marginBottom: '2px' }}>ترويسة مخصّصة (SERS)</div>
+              <div style={{ fontSize: '0.7rem', fontWeight: 700 }}>اسم المدرسة / الجهة التعليمية</div>
+              <div style={{ fontSize: '0.55rem', opacity: 0.75 }}>تُملأ بيانات الترويسة حسب تفويض المدرسة</div>
             </div>
             <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6rem', fontWeight: 700 }}>شعار</div>
           </div>
@@ -893,6 +893,352 @@ function PortfoliosPanel() {
   );
 }
 
+// ─── مكون قائمة طلبات الترقية (Upgrade Orders — A34/V12) ────
+interface AdminUpgradeQueueOrder {
+  orderId: string;
+  orderRef: string;
+  track: "pdf_design" | "hybrid_google_sites";
+  templateLabel: string;
+  schoolContext: string;
+  status: string;
+  assignedStaff: string;
+  driveBindingStatus: "unbound" | "bound_verified";
+  ownerProofApproved: boolean;
+  accessCleanedUp: boolean;
+  missingInfoNote: string;
+  history: string[];
+}
+
+const UPGRADE_STATUS_LABEL: Record<string, string> = {
+  draft_confirmed: "مؤكد مبدئيًا",
+  awaiting_drive_binding: "بانتظار ربط Google Drive",
+  drive_synced: "تمت مزامنة Drive",
+  queued_staff: "في قائمة الانتظار",
+  assigned: "مُسنَد لمختص",
+  missing_info_requested: "بانتظار استكمال نواقص",
+  sites_assembly_in_progress: "تجميع Google Sites يدويًا",
+  proof_ready_for_owner: "بروفة بانتظار اعتماد المستفيد",
+  approved_by_owner: "معتمد من المستفيد",
+  delivered: "تم التسليم",
+  access_cleaned_up: "تم التسليم وتنظيف الصلاحيات",
+};
+
+function UpgradeOrdersQueuePanel({ staffName }: { staffName: string }) {
+  const utils = trpc.useUtils();
+  const queueQuery = trpc.upgrade.adminListQueue.useQuery(undefined, { retry: false });
+  const createOrderMutation = trpc.upgrade.createOrder.useMutation({
+    onSuccess: () => {
+      void utils.upgrade.adminListQueue.invalidate();
+    },
+  });
+  const assignMutation = trpc.upgrade.adminAssign.useMutation({
+    onSuccess: () => {
+      void utils.upgrade.adminListQueue.invalidate();
+    },
+  });
+  const missingInfoMutation = trpc.upgrade.adminRequestMissingInfo.useMutation({
+    onSuccess: () => {
+      void utils.upgrade.adminListQueue.invalidate();
+    },
+  });
+  const startSitesMutation = trpc.upgrade.adminStartSitesAssembly.useMutation({
+    onSuccess: () => {
+      void utils.upgrade.adminListQueue.invalidate();
+    },
+  });
+  const submitProofMutation = trpc.upgrade.adminSubmitProof.useMutation({
+    onSuccess: () => {
+      void utils.upgrade.adminListQueue.invalidate();
+    },
+  });
+  const deliverCleanupMutation = trpc.upgrade.adminDeliverAndCleanup.useMutation({
+    onSuccess: () => {
+      void utils.upgrade.adminListQueue.invalidate();
+    },
+  });
+
+  const [newTrack, setNewTrack] = useState<"pdf_design" | "hybrid_google_sites">("hybrid_google_sites");
+  const [newTemplate, setNewTemplate] = useState("البطاقة التنظيمية المدرسية");
+  const [newSchool, setNewSchool] = useState("");
+  const [missingNoteByRef, setMissingNoteByRef] = useState<Record<string, string>>({});
+
+  const orders = useMemo<AdminUpgradeQueueOrder[]>(() => {
+    const remote = queueQuery.data ?? [];
+    return remote.map(item => ({
+      orderId: item.orderId,
+      orderRef: item.orderRef,
+      track: item.track,
+      templateLabel: item.templateLabel,
+      schoolContext: item.schoolContext,
+      status: item.status,
+      assignedStaff: item.assignedStaffId ?? "",
+      driveBindingStatus: item.driveBinding ? "bound_verified" : "unbound",
+      ownerProofApproved: Boolean(item.proof?.approvedByOwnerId),
+      accessCleanedUp: Boolean(item.accessCleanup?.cleanedUp),
+      missingInfoNote: item.missingInfoRequests?.[item.missingInfoRequests.length - 1]?.messageAr ?? "",
+      history: (item.statusHistory ?? []).map(entry => entry.noteAr || entry.status),
+    }));
+  }, [queueQuery.data]);
+
+  const addQueueOrder = async () => {
+    if (!newSchool.trim()) {
+      toast.error("أدخل سياق المدرسة قبل تسجيل الطلب");
+      return;
+    }
+    try {
+      const res = await createOrderMutation.mutateAsync({
+        schoolContext: newSchool.trim(),
+        track: newTrack,
+        designId: "upg-moe-card",
+        templateLabel: newTemplate.trim() || "البطاقة التنظيمية المدرسية",
+        sourceWorkIds: [1],
+        userConfirmed: true,
+      });
+      setNewSchool("");
+      toast.success(`أُضيف الطلب ${res.order.orderRef} إلى قائمة متابعة فريق الترقية`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تسجيل الطلب في قاعدة البيانات");
+    }
+  };
+
+  const runAdminAction = async (fn: () => Promise<unknown>, successMsg: string) => {
+    try {
+      await fn();
+      toast.success(successMsg);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تنفيذ الإجراء على الطلب");
+    }
+  };
+
+  return (
+    <div className="space-y-6" data-testid="admin-upgrade-orders-panel">
+      <div>
+        <h2 className="text-xl font-bold text-gray-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+          قائمة طلبات الترقية والخدمة الإلكترونية الهجينة
+        </h2>
+        <p className="text-sm text-gray-500 mt-1">
+          إدارة طلبات التصميم (PDF) وخدمة Google Sites الهجينة: ربط Google Drive بحساب المستفيد الأصلي، التجميع اليدوي، اعتماد البروفة حصريًا من المستفيد، وتنظيف صلاحيات الوصول بعد التسليم.
+        </p>
+      </div>
+
+      <Card className="border-0 shadow-sm">
+        <CardHeader>
+          <CardTitle className="text-sm flex items-center gap-2">
+            <Settings className="w-4 h-4 text-teal-600" />
+            ضوابط الخدمة الهجينة وحماية هوية Google Drive
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs text-slate-700">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="rounded-xl border border-teal-100 bg-teal-50/60 p-3">
+              <p className="font-bold text-teal-900">1. ربط Drive مقفل بالهوية (iss|sub)</p>
+              <p className="mt-1 leading-5">يُمنع الاستئناف على حساب Google مختلف وسط النقل، ويظل التنزيل الشخصي اليدوي متاحًا دون Drive.</p>
+            </div>
+            <div className="rounded-xl border border-amber-100 bg-amber-50/60 p-3">
+              <p className="font-bold text-amber-900">2. اعتماد البروفة حصري للمستفيد</p>
+              <p className="mt-1 leading-5">لا يمكن لفريق التنفيذ تسليم الطلب أو اعتماد البروفة نيابةً عن صاحب الملف.</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p className="font-bold text-slate-900">3. مسودة واتساب مختصرة فقط</p>
+              <p className="mt-1 leading-5">تحتوي المسودة على مرجع الطلب واسم القالب فقط ويُرسلها المستخدم بإرادته دون إرسال تلقائي.</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
+            <select
+              value={newTrack}
+              onChange={e => setNewTrack(e.target.value as "pdf_design" | "hybrid_google_sites")}
+              className="rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs"
+            >
+              <option value="hybrid_google_sites">خدمة Google Sites الهجينة</option>
+              <option value="pdf_design">طلب تصميم PDF احترافي</option>
+            </select>
+            <input
+              type="text"
+              value={newTemplate}
+              onChange={e => setNewTemplate(e.target.value)}
+              placeholder="اسم القالب..."
+              className="rounded-lg border border-gray-200 px-2.5 py-2 text-xs"
+            />
+            <input
+              type="text"
+              value={newSchool}
+              onChange={e => setNewSchool(e.target.value)}
+              placeholder="سياق المدرسة..."
+              className="rounded-lg border border-gray-200 px-2.5 py-2 text-xs"
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={createOrderMutation.isPending}
+              onClick={() => void addQueueOrder()}
+              className="bg-teal-600 hover:bg-teal-700 text-xs"
+            >
+              {createOrderMutation.isPending ? <Loader2 className="w-3.5 h-3.5 ml-1 animate-spin" /> : <Plus className="w-3.5 h-3.5 ml-1" />}
+              تسجيل طلب في القائمة
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {queueQuery.isLoading ? (
+        <Card className="border-0 shadow-sm">
+          <CardContent className="p-10 text-center text-sm text-gray-500">
+            <Loader2 className="w-5 h-5 animate-spin text-teal-600 mx-auto mb-2" />
+            جاري تحميل طلبات الترقية من قاعدة البيانات...
+          </CardContent>
+        </Card>
+      ) : orders.length === 0 ? (
+        <Card className="border-0 shadow-sm">
+          <CardContent className="p-10 text-center text-sm text-gray-500">
+            لا توجد طلبات ترقية مفتوحة في قائمة العمل الحالية.
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {orders.map(order => {
+            const waText = `مرجع الطلب: ${order.orderRef} | القالب: ${order.templateLabel}`;
+            return (
+              <Card key={order.orderId} className="border-0 shadow-sm">
+                <CardContent className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-bold text-teal-800">{order.orderRef}</span>
+                        <Badge variant="outline" className="text-[11px]">
+                          {order.track === "hybrid_google_sites" ? "Google Sites هجين" : "تصميم PDF"}
+                        </Badge>
+                        <Badge className="bg-teal-50 text-teal-800 text-[11px]">
+                          {UPGRADE_STATUS_LABEL[order.status] ?? order.status}
+                        </Badge>
+                      </div>
+                      <p className="text-sm font-bold text-gray-900 mt-1">{order.templateLabel}</p>
+                      <p className="text-xs text-gray-500">
+                        السياق: {order.schoolContext} · المختص: {order.assignedStaff || "غير مسند"} · تنظيف الوصول: {order.accessCleanedUp ? "مكتمل" : "بانتظار التسليم"}
+                      </p>
+                    </div>
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(waText)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      مسودة واتساب مختصرة (يدوية)
+                    </a>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="text-xs"
+                      disabled={assignMutation.isPending}
+                      onClick={() =>
+                        void runAdminAction(
+                          () => assignMutation.mutateAsync({ orderId: order.orderId, staffLabel: staffName }),
+                          `تم إسناد الطلب ${order.orderRef} إلى ${staffName}`,
+                        )
+                      }
+                    >
+                      إسناد لي
+                    </Button>
+                    {order.track === "hybrid_google_sites" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="text-xs"
+                        disabled={startSitesMutation.isPending}
+                        onClick={() =>
+                          void runAdminAction(
+                            () => startSitesMutation.mutateAsync({ orderId: order.orderId }),
+                            `بدأ التجميع اليدوي على Google Sites للطلب ${order.orderRef}`,
+                          )
+                        }
+                      >
+                        تجميع Google Sites يدويًا
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="text-xs"
+                      disabled={submitProofMutation.isPending}
+                      onClick={() =>
+                        void runAdminAction(
+                          () =>
+                            submitProofMutation.mutateAsync({
+                              orderId: order.orderId,
+                              previewReference: `proof://${order.orderRef}`,
+                            }),
+                          `أُرسلت البروفة لمراجعة واعتماد المستفيد حصريًا (${order.orderRef})`,
+                        )
+                      }
+                    >
+                      إرسال بروفة للمستفيد
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!order.ownerProofApproved || deliverCleanupMutation.isPending}
+                      className="bg-teal-700 hover:bg-teal-800 text-xs"
+                      onClick={() =>
+                        void runAdminAction(
+                          () => deliverCleanupMutation.mutateAsync({ orderId: order.orderId }),
+                          `تم التسليم النهائي وتنظيف صلاحيات التنفيذ للطلب ${order.orderRef}`,
+                        )
+                      }
+                    >
+                      تسليم وتنظيف الصلاحيات
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={missingNoteByRef[order.orderRef] ?? ""}
+                      onChange={e => setMissingNoteByRef(prev => ({ ...prev, [order.orderRef]: e.target.value }))}
+                      placeholder="ملاحظة استكمال نواقص للمستفيد..."
+                      className="flex-1 min-w-[200px] rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="text-xs"
+                      disabled={missingInfoMutation.isPending}
+                      onClick={() => {
+                        const note = (missingNoteByRef[order.orderRef] ?? "").trim();
+                        if (!note) return;
+                        void runAdminAction(
+                          async () => {
+                            await missingInfoMutation.mutateAsync({ orderId: order.orderId, messageAr: note });
+                            setMissingNoteByRef(prev => ({ ...prev, [order.orderRef]: "" }));
+                          },
+                          `تم إرسال طلب استكمال النواقص للطلب ${order.orderRef}`,
+                        );
+                      }}
+                    >
+                      طلب استكمال نواقص
+                    </Button>
+                  </div>
+
+                  <div className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                    <span className="font-bold text-slate-800">سجل الحالة: </span>
+                    {order.history.join(" ← ")}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── مكون الإعدادات ────────────────────────────
 function SettingsPanel() {
   return (
@@ -985,6 +1331,7 @@ export default function AdminDashboard() {
   const TABS: { id: AdminTab; label: string; icon: any; description: string }[] = [
     { id: "portfolios", label: "ملفات الإنجاز", icon: FileText, description: "مراجعة واعتماد الملفات" },
     { id: "templates", label: "القوالب", icon: Palette, description: "إدارة قوالب PDF" },
+    { id: "upgrade-orders", label: "طلبات الترقية", icon: FolderOpen, description: "قائمة Upgrade وGoogle Sites" },
     { id: "settings", label: "الإعدادات", icon: Settings, description: "إعدادات النظام" },
   ];
 
@@ -1083,6 +1430,7 @@ export default function AdminDashboard() {
         <div className="p-6">
           {activeTab === "portfolios" && <PortfoliosPanel />}
           {activeTab === "templates" && <TemplatesPanel />}
+          {activeTab === "upgrade-orders" && <UpgradeOrdersQueuePanel staffName={user.name || "مشرف الترقية"} />}
           {activeTab === "settings" && <SettingsPanel />}
         </div>
       </main>

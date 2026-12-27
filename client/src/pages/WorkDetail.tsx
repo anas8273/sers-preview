@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
   ArrowRight,
   Building2,
   CalendarDays,
@@ -128,6 +129,18 @@ export default function WorkDetail() {
       }
     },
   });
+  const [archiveReason, setArchiveReason] = useState("");
+  const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
+  const archiveWork = trpc.domain.work.archive.useMutation({
+    onSuccess: async () => {
+      setShowArchiveConfirm(false);
+      setArchiveReason("");
+      await Promise.all([
+        utils.domain.work.get.invalidate({ id: workId }),
+        utils.domain.work.list.invalidate(),
+      ]);
+    },
+  });
 
   useEffect(() => {
     setSelectedAssetId(undefined);
@@ -139,6 +152,9 @@ export default function WorkDetail() {
     updateWork.reset();
     requestReview.reset();
     copyToPersonal.reset();
+    archiveWork.reset();
+    setShowArchiveConfirm(false);
+    setArchiveReason("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workId]);
 
@@ -274,7 +290,18 @@ export default function WorkDetail() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">{statusLabel[workQuery.data.status]}</span>
+                        <span
+                          data-testid={workQuery.data.status === "archived" ? "work-archived-badge" : undefined}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            workQuery.data.status === "archived"
+                              ? "bg-slate-800 text-white"
+                              : workQuery.data.status === "approved"
+                                ? "bg-emerald-50 text-emerald-800"
+                                : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {statusLabel[workQuery.data.status]}
+                        </span>
                         <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800">نسخة {workQuery.data.currentVersionNumber}</span>
                       </div>
                       <h1 className="mt-3 text-2xl font-black text-slate-950 [overflow-wrap:anywhere]" style={{ fontFamily: "'Tajawal', sans-serif" }}>{workQuery.data.title}</h1>
@@ -326,6 +353,74 @@ export default function WorkDetail() {
                           نسخ الهيكل لمساحتي الشخصية
                         </button>
                       )}
+                    {workQuery.data.status === "approved" && !isSelfEvaluationWork && (
+                      <div className="w-full space-y-2">
+                        {!showArchiveConfirm ? (
+                          <button
+                            type="button"
+                            data-testid="work-archive-btn"
+                            onClick={() => setShowArchiveConfirm(true)}
+                            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                          >
+                            <Archive className="h-4 w-4" />
+                            أرشفة العمل المعتمد
+                          </button>
+                        ) : (
+                          <div className="rounded-xl border border-slate-300 bg-slate-50 p-3 space-y-2">
+                            <p className="text-xs font-bold text-slate-900">
+                              تأكيد أرشفة العمل المعتمد (يبقى محفوظًا للقراءة فقط مع جميع النسخ والمراجعات):
+                            </p>
+                            <input
+                              type="text"
+                              aria-label="سبب الأرشفة (اختياري)"
+                              value={archiveReason}
+                              onChange={e => setArchiveReason(e.target.value)}
+                              placeholder="ملاحظة الأرشفة (اختياري)"
+                              maxLength={500}
+                              className="min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                            />
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                data-testid="work-archive-confirm-btn"
+                                disabled={archiveWork.isPending}
+                                onClick={() =>
+                                  archiveWork.mutate({
+                                    id: workId,
+                                    reason: archiveReason.trim() || undefined,
+                                  })
+                                }
+                                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                              >
+                                {archiveWork.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Archive className="h-3.5 w-3.5" />}
+                                تأكيد الأرشفة
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowArchiveConfirm(false)}
+                                className="inline-flex min-h-11 items-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                            {archiveWork.error && (
+                              <p role="alert" className="text-xs text-red-700 [overflow-wrap:anywhere]">
+                                {archiveWork.error.message}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {workQuery.data.status === "archived" && (
+                      <div
+                        role="status"
+                        data-testid="work-archived-notice"
+                        className="w-full rounded-xl border border-slate-300 bg-slate-100 px-3.5 py-2.5 text-xs font-bold text-slate-800"
+                      >
+                        هذا العمل مؤرشف ومحفوظ للقراءة فقط؛ تبقى جميع النسخ الثابتة والمراجعات والمخرجات مصونة.
+                      </div>
+                    )}
                     {copyToPersonal.error && (
                       <p role="alert" className="w-full max-w-md text-xs text-red-700 [overflow-wrap:anywhere]">{copyToPersonal.error.message}</p>
                     )}

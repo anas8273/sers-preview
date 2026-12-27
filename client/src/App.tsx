@@ -16,6 +16,7 @@ import RoleOnboardingModal from "./components/RoleOnboardingModal";
 const Home = lazy(() => import("./pages/Home"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
 const RegisterPage = lazy(() => import("./pages/RegisterPage"));
+const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage"));
 const TeacherStudioPage = lazy(() => import("./pages/TeacherStudioPage"));
 const PublicOutput = lazy(() => import("./pages/PublicOutput"));
 const WorkHub = lazy(() => import("./pages/WorkHub"));
@@ -74,6 +75,7 @@ function Router() {
         <Route path={"/"} component={Home} />
         <Route path={"/login"} component={LoginPage} />
         <Route path={"/register"} component={RegisterPage} />
+        <Route path={"/reset-password"} component={ResetPasswordPage} />
         <Route path={"/studio"} component={TeacherStudioPage} />
         <Route path={"/forms/:slug"} component={OfficialFormsStudioPage} />
         <Route path={"/forms"} component={OfficialFormsStudioPage} />
@@ -123,6 +125,29 @@ function Router() {
   );
 }
 
+function SkipToContentLink() {
+  const handleSkip = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    const mainEl = document.querySelector<HTMLElement>("main") ?? document.getElementById("sers-main-content");
+    if (!mainEl) return;
+    event.preventDefault();
+    if (!mainEl.hasAttribute("tabindex")) {
+      mainEl.setAttribute("tabindex", "-1");
+    }
+    mainEl.focus({ preventScroll: false });
+    mainEl.scrollIntoView?.({ block: "start" });
+  };
+
+  return (
+    <a
+      href="#sers-main-content"
+      onClick={handleSkip}
+      className="sers-skip-link no-print"
+    >
+      تجاوز إلى المحتوى الرئيسي
+    </a>
+  );
+}
+
 function AppChrome() {
   const [location] = useLocation();
   useEffect(() => {
@@ -131,7 +156,7 @@ function AppChrome() {
   }, [location]);
   if (location.startsWith("/output/")) return null;
   return (
-    <div className="no-print">
+    <div className="no-print" data-sers-chrome="true">
       <CommandPalette />
       <RoleOnboardingModal />
       <SersCopilotDrawer />
@@ -147,8 +172,14 @@ function App() {
     <ErrorBoundary>
       <ThemeProvider defaultTheme="light">
         <TooltipProvider>
+          <SkipToContentLink />
           <Toaster />
-          <PrivateWorkspace><Router /><AppChrome /></PrivateWorkspace>
+          <PrivateWorkspace>
+            <div id="sers-main-content" tabIndex={-1} className="outline-none min-w-0">
+              <Router />
+            </div>
+            <AppChrome />
+          </PrivateWorkspace>
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

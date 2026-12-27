@@ -97,10 +97,7 @@ const EMPTY_TEMPLATE: TemplateData = {
 const FONT_OPTIONS = [
   { value: "Tajawal", label: "تجوال" },
   { value: "Cairo", label: "القاهرة" },
-  { value: "Almarai", label: "المراعي" },
-  { value: "IBM Plex Sans Arabic", label: "IBM Plex Arabic" },
-  { value: "Noto Sans Arabic", label: "Noto Sans Arabic" },
-  { value: "Amiri", label: "أميري" },
+  { value: "Noto Kufi Arabic", label: "نوتو كوفي" },
 ];
 
 const HEADER_STYLES = [
@@ -123,6 +120,7 @@ export default function TemplateManager() {
   const { user, isAuthenticated } = useAuth();
   const [editingTemplate, setEditingTemplate] = useState<TemplateData | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
   const templatesQuery = trpc.templates.listAll.useQuery(undefined, {
     enabled: isAuthenticated && user?.role === "admin",
@@ -201,9 +199,9 @@ export default function TemplateManager() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!confirm("هل أنت متأكد من حذف هذا القالب؟")) return;
     try {
       await deleteMutation.mutateAsync({ id });
+      setPendingDeleteId(null);
       toast.success("تم حذف القالب");
       utils.templates.listAll.invalidate();
       utils.templates.list.invalidate();
@@ -452,11 +450,41 @@ export default function TemplateManager() {
                           onClick={() => handleToggleActive(template)}>
                           {template.isActive ? <ToggleRight className="w-4 h-4 text-green-500" /> : <ToggleLeft className="w-4 h-4 text-gray-400" />}
                         </Button>
-                        <Button variant="outline" size="sm" className="h-8 px-2 text-red-500 hover:text-red-700 hover:bg-red-50" aria-label="حذف القالب"
-                          onClick={() => handleDelete(template.id)}
-                          disabled={deleteMutation.isPending}>
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
+                        {pendingDeleteId === template.id ? (
+                          <div className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-1.5 py-0.5">
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="sm"
+                              className="min-h-9 px-2 text-xs"
+                              onClick={() => void handleDelete(template.id)}
+                              disabled={deleteMutation.isPending}
+                            >
+                              تأكيد الحذف
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="min-h-9 px-2 text-xs"
+                              onClick={() => setPendingDeleteId(null)}
+                            >
+                              إلغاء
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="min-h-11 min-w-11 px-2 text-red-600 hover:text-red-700 hover:bg-red-50"
+                            aria-label="حذف القالب"
+                            onClick={() => setPendingDeleteId(template.id)}
+                            disabled={deleteMutation.isPending}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        )}
                       </div>
                     </CardContent>
                   </Card>

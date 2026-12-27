@@ -64,6 +64,7 @@ export default function AppSidebar({ currentPath }: AppSidebarProps) {
   const [toolsExpanded, setToolsExpanded] = useState(true);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
   const wasOpenRef = useRef(false);
   const path = currentPath ?? location;
   const go = (target: string) => {
@@ -79,8 +80,27 @@ export default function AppSidebar({ currentPath }: AppSidebarProps) {
 
   useEffect(() => {
     if (!sidebarOpen) return;
+    const focusableSelector = 'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSidebarOpen(false);
+      if (event.key === "Escape") {
+        setSidebarOpen(false);
+        return;
+      }
+      if (event.key === "Tab" && sidebarRef.current) {
+        const focusables = Array.from(sidebarRef.current.querySelectorAll<HTMLElement>(focusableSelector)).filter(
+          el => el.offsetParent !== null,
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -145,7 +165,7 @@ export default function AppSidebar({ currentPath }: AppSidebarProps) {
             type="button"
             aria-expanded={toolsExpanded}
             onClick={() => setToolsExpanded(v => !v)}
-            className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:text-teal-800"
+            className="w-full min-h-11 flex items-center justify-between px-3 py-2 text-xs font-bold text-slate-700 hover:text-teal-800 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
           >
             <span className="inline-flex items-center gap-1.5">
               <Wrench className="w-3.5 h-3.5 text-teal-700" />
@@ -165,7 +185,7 @@ export default function AppSidebar({ currentPath }: AppSidebarProps) {
                     type="button"
                     onClick={() => go(item.path)}
                     aria-current={active ? "page" : undefined}
-                    className={`w-full flex items-center gap-2.5 text-right px-3 py-2 rounded-lg text-xs transition-colors ${
+                    className={`w-full min-h-11 flex items-center gap-2.5 text-right px-3 py-2 rounded-lg text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
                       active ? "bg-teal-50 font-bold text-teal-900" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                     }`}
                   >
@@ -207,6 +227,7 @@ export default function AppSidebar({ currentPath }: AppSidebarProps) {
       )}
       <aside
         id="sers-sidebar"
+        ref={sidebarRef}
         aria-label="قائمة SERS"
         className={`no-print fixed top-0 right-0 h-full w-72 bg-white border-l border-slate-200 z-[75] transition-transform duration-300 overflow-hidden ${
           sidebarOpen ? "translate-x-0" : "translate-x-full lg:translate-x-0"

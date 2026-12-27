@@ -11,8 +11,10 @@ describe("GradeAnalysis automatic grading", () => {
     expect(source).toContain('e.target.value === "" ? null : Number(e.target.value)');
   });
 
-  it("clamps grades to the configured maximum and exposes students needing support", () => {
-    expect(source).toContain("Math.min(Math.max(Number(value) || 0, 0), maxScore)");
+  it("rejects out-of-range grades without silent clamping (A15) and exposes students needing support", () => {
+    expect(source).not.toContain("Math.min(Math.max(Number(value) || 0, 0), maxScore)");
+    expect(source).toContain("analyzeValidatedGradeSet");
+    expect(source).toContain("خارج النطاق المسموح");
     expect(source).toContain("normalizeMaxScore(subjectInfo.maxScore)");
     expect(source).toContain("needsSupport: fail");
     expect(source).toContain("بحاجة دعم");

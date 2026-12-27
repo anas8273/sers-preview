@@ -657,6 +657,14 @@ export async function decideReviewForUser(userId: number, reviewId: number, deci
     const [review] = await tx.select().from(reviews).where(and(eq(reviews.id, reviewId), eq(reviews.reviewerUserId, userId))).limit(1).for("update");
     if (!review) return undefined;
     row.review = review;
+    // A13 / J4 / BR01 defense-in-depth: reviewer must NEVER approve/decide their own version or request.
+    if (
+      userId === review.requestedByUserId ||
+      userId === row.version.createdByUserId ||
+      (row.work.ownerType === "personal" && userId === row.work.ownerUserId)
+    ) {
+      return undefined;
+    }
     if (review.status !== "pending") throw new ReviewConflictError("Review is already decided");
 
     const updatedReview = await tx

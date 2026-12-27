@@ -17,20 +17,21 @@ vi.mock('puppeteer', () => ({
   },
 }));
 
-vi.mock('docx', () => ({
-  Document: vi.fn().mockImplementation(function () { return {}; }),
-  Packer: {
-    toBuffer: vi.fn().mockResolvedValue(Buffer.from('fake-docx-content')),
-  },
-  Paragraph: vi.fn().mockImplementation(function () { return {}; }),
-  ImageRun: vi.fn().mockImplementation(function () { return {}; }),
-  AlignmentType: { CENTER: 'center' },
-  PageOrientation: { PORTRAIT: 'portrait' },
-  SectionType: { NEXT_PAGE: 'nextPage' },
-  Header: vi.fn(),
-  Footer: vi.fn(),
-  TextRun: vi.fn(),
-}));
+vi.mock('docx', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('docx')>();
+  return {
+    ...actual,
+    Document: vi.fn().mockImplementation(function () { return {}; }),
+    Packer: {
+      toBuffer: vi.fn().mockResolvedValue(Buffer.from('fake-docx-content')),
+    },
+    Paragraph: vi.fn().mockImplementation(function () { return {}; }),
+    ImageRun: vi.fn().mockImplementation(function () { return {}; }),
+    Header: vi.fn(),
+    Footer: vi.fn(),
+    TextRun: vi.fn(),
+  };
+});
 
 describe('DOCX Export', () => {
   it('should have renderHtmlToDocx function', async () => {

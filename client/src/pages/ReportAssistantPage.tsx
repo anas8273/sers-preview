@@ -8,6 +8,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Link2,
   Loader2,
   Presentation,
   ShieldAlert,
@@ -73,6 +74,7 @@ export default function ReportAssistantPage() {
   const [audience, setAudience] = useState("");
   const [impactNote, setImpactNote] = useState<string>(UNMEASURED_IMPACT_LABEL);
   const [schoolName, setSchoolName] = useState("");
+  const [schoolAutoFillSource, setSchoolAutoFillSource] = useState<string | null>(null);
   const [targetWorkId, setTargetWorkId] = useState<number | undefined>(initialWorkId);
   const [workTitle, setWorkTitle] = useState("");
   const [referenceText, setReferenceText] = useState("");
@@ -93,6 +95,9 @@ export default function ReportAssistantPage() {
   const [editableResults, setEditableResults] = useState("");
   const [selectedAssetIds, setSelectedAssetIds] = useState<number[]>([]);
   const [appliedWorkId, setAppliedWorkId] = useState<number | undefined>();
+  const [selectedCriterionCode, setSelectedCriterionCode] = useState("std-8");
+  const [linkedCriteria, setLinkedCriteria] = useState<Array<{ code: string; title: string; assetId: number }>>([]);
+  const linkedCriterionDone = linkedCriteria.some(c => c.code === selectedCriterionCode);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [filledDocxResult, setFilledDocxResult] = useState<{
@@ -120,6 +125,7 @@ export default function ReportAssistantPage() {
     const resolved = resolveAutoFillIdentity({ org: primaryOrg ?? null, current: undefined });
     if (resolved.schoolName && !hasForbiddenMinistryClaim(resolved.schoolName)) {
       setSchoolName(resolved.schoolName);
+      setSchoolAutoFillSource("ملف المدرسة الموثّق في حسابك");
     }
   }, [orgsQuery.data, orgsQuery.isLoading, schoolName]);
 
@@ -140,7 +146,7 @@ export default function ReportAssistantPage() {
       if (typeof res.fields.impact === "string") setImpactNote(res.fields.impact);
       setStatusMessage(
         res.manualFallback
-          ? "تم تجهيز المسودة عبر المسار اليدوي المنظم (O007) — راجع الحقول ثم أكّد التطبيق."
+          ? "تم تجهيز المسودة عبر المسار اليدوي المنظم — راجع الحقول ثم أكّد التطبيق."
           : "تم تجهيز مسودة التقرير بنجاح — راجعها قبل الاعتماد والحفظ.",
       );
       setErrorMessage(null);
@@ -199,6 +205,71 @@ export default function ReportAssistantPage() {
     },
     onError: err => setErrorMessage(err.message),
   });
+
+  const createEvidenceRefMutation = trpc.domain.asset.createReference.useMutation();
+  const linkEvidenceToWorkMutation = trpc.domain.asset.linkToWork.useMutation();
+  const unlinkEvidenceFromWorkMutation = trpc.domain.asset.unlinkFromWork.useMutation();
+
+  const handleLinkStandaloneReportToEvidence = async () => {
+    if (!appliedWorkId) return;
+    setErrorMessage(null);
+    const criterionLabels: Record<string, string> = {
+      "std-1": "أداء الواجبات الوظيفية",
+      "std-2": "التفاعل مع المجتمع المهني",
+      "std-3": "التفاعل مع أولياء الأمور",
+      "std-4": "التنويع في استراتيجيات التدريس",
+      "std-5": "تحسين نتائج المتعلمين",
+      "std-6": "إعداد وتنفيذ خطة التعلم",
+      "std-7": "توظيف تقنيات ووسائل التعلم المناسبة",
+      "std-8": "تهيئة البيئة التعليمية",
+      "std-9": "الإدارة الصفية",
+      "std-10": "تحليل نتائج المتعلمين وتشخيص مستوياتهم",
+      "std-11": "تنوع أساليب التقويم",
+    };
+    const criterionTitle = criterionLabels[selectedCriterionCode] ?? "شاهد أداء وظيفي";
+    if (linkedCriteria.some(c => c.code === selectedCriterionCode)) {
+      setStatusMessage(`التقرير مرتبط مسبقًا بمعيار «${criterionTitle}».`);
+      return;
+    }
+    try {
+      const refAsset = await createEvidenceRefMutation.mutateAsync({
+        title: `${workTitle.trim() || "تقرير مستقل"} — مرتبط بمعيار: ${criterionTitle}`,
+        kind: "text",
+        text: [editableSummary, editableResults].filter(Boolean).join("\n\n") || (workTitle.trim() || "توثيق تقرير مستقل"),
+        ownerType: "personal",
+        artifactOrigin: "platform_work",
+        executionDate: executionDate.trim() || undefined,
+      });
+      if (!refAsset?.id) {
+        throw new Error("تعذر إنشاء مرجع الشاهد قبل الربط");
+      }
+      await linkEvidenceToWorkMutation.mutateAsync({
+        workItemId: appliedWorkId,
+        assetId: refAsset.id,
+        role: "supporting_material",
+        caption: `ربط التقرير المستقل بمعيار الأداء الوظيفي: ${criterionTitle}`,
+      });
+      setLinkedCriteria(prev => [...prev, { code: selectedCriterionCode, title: criterionTitle, assetId: refAsset.id }]);
+      setStatusMessage(`تم ربط التقرير (#${appliedWorkId}) كشاهد أداء وظيفي تحت معيار «${criterionTitle}» بنجاح مع بقاء التقرير الأصلي مستقلًا.`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "تعذر ربط التقرير بشاهد الأداء الوظيفي.");
+    }
+  };
+
+  const handleUnlinkCriterionWithoutDeletingSource = async (code: string, assetId: number, title: string) => {
+    if (!appliedWorkId) return;
+    setErrorMessage(null);
+    try {
+      await unlinkEvidenceFromWorkMutation.mutateAsync({
+        workItemId: appliedWorkId,
+        assetId,
+      });
+      setLinkedCriteria(prev => prev.filter(c => c.code !== code));
+      setStatusMessage(`تم فك الارتباط بمعيار «${title}» مع الإبقاء على التقرير المصدر (#${appliedWorkId}) سليمًا دون حذف.`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "تعذر فك ارتباط المعيار حاليًا.");
+    }
+  };
 
   const exportXlsxMutation = trpc.domain.export.xlsx.useMutation({
     onSuccess: res => {
@@ -260,9 +331,10 @@ export default function ReportAssistantPage() {
       return;
     }
 
+    const effectivePrompt = promptText.trim() || workTitle.trim();
     prepareDraftMutation.mutate({
       intent,
-      promptText,
+      promptText: effectivePrompt,
       templateId: templateId || undefined,
       executionDate: executionDate || undefined,
       audience: audience || undefined,
@@ -379,7 +451,7 @@ export default function ReportAssistantPage() {
             <aside role="status" className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs leading-6 text-amber-950">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
               <div>
-                <p className="font-bold">المسار اليدوي المنظم مفعّل (O007)</p>
+                <p className="font-bold">المسار اليدوي المنظم مفعّل</p>
                 <p>
                   المساعد التلقائي غير مفعّل أو استنفد الحصة حاليًا؛ يمكنك المتابعة عبر المسار اليدوي المنظم بنفس الحقول واستخراج المصادر من PDF وحفظ العمل بالكامل.
                 </p>
@@ -739,6 +811,38 @@ export default function ReportAssistantPage() {
                     القالب المختار: <strong>{proposal.templateLabel}</strong> ({proposal.documentKind === "workshop_plan" ? "خطة عمل" : "تقرير تنفيذ"}) · {proposal.rationaleAr}
                   </p>
                 )}
+                {schoolAutoFillSource && schoolName.trim() && (
+                  <p className="mt-1 text-[11px] font-medium text-teal-700" data-testid="school-source-attribution">
+                    المدرسة المعبّأة: {schoolName} · المصدر: {schoolAutoFillSource}
+                  </p>
+                )}
+                {proposal?.needsClarification && proposal.clarificationOptions && proposal.clarificationOptions.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950" data-testid="clarification-options-box">
+                    <p className="font-bold">{proposal.clarificationQuestionAr}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {proposal.clarificationOptions.map(opt => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setTemplateId(opt.id);
+                            prepareDraftMutation.mutate({
+                              intent,
+                              promptText: promptText.trim() || workTitle.trim(),
+                              templateId: opt.id,
+                              executionDate: executionDate || undefined,
+                              audience: audience || undefined,
+                              impactNote: impactNote || UNMEASURED_IMPACT_LABEL,
+                            });
+                          }}
+                          className="min-h-10 rounded-lg border border-amber-400 bg-white px-3 py-1.5 font-bold text-amber-950 hover:bg-amber-100"
+                        >
+                          {opt.labelAr}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               {proposal && (
                 <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
@@ -816,6 +920,22 @@ export default function ReportAssistantPage() {
                 />
               </label>
             </div>
+
+            {proposal?.documentCreationDate && (
+              <div
+                data-testid="assistant-date-separation-bar"
+                className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700"
+              >
+                <span>
+                  <strong>تاريخ إنشاء الوثيقة:</strong> {proposal.documentCreationDate}
+                </span>
+                <span>•</span>
+                <span>
+                  <strong>تاريخ تنفيذ النشاط:</strong>{" "}
+                  {executionDate.trim() ? executionDate.trim() : "غير محدد بعد (يُدخل يدويًا دون افتراض)"}
+                </span>
+              </div>
+            )}
 
             {identityHasForbiddenClaim && (
               <p role="alert" className="mt-3 text-xs font-bold text-red-700">
@@ -913,13 +1033,81 @@ export default function ReportAssistantPage() {
               </button>
 
               {appliedWorkId && (
-                <button
-                  type="button"
-                  onClick={() => setLocation(`/work/${appliedWorkId}/report`)}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
-                >
-                  فتح محرر التقرير (#{appliedWorkId})
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setLocation(`/work/${appliedWorkId}/report`)}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800"
+                  >
+                    فتح محرر التقرير (#{appliedWorkId})
+                  </button>
+                  <div
+                    data-testid="assistant-link-to-evidence-panel"
+                    className="flex flex-wrap items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2"
+                  >
+                    <select
+                      aria-label="اختيار معيار الأداء الوظيفي للربط"
+                      value={selectedCriterionCode}
+                      onChange={e => setSelectedCriterionCode(e.target.value)}
+                      className="min-h-11 rounded-lg border border-teal-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                    >
+                      <option value="std-1">معيار 1: أداء الواجبات الوظيفية</option>
+                      <option value="std-2">معيار 2: التفاعل مع المجتمع المهني</option>
+                      <option value="std-3">معيار 3: التفاعل مع أولياء الأمور</option>
+                      <option value="std-4">معيار 4: التنويع في استراتيجيات التدريس</option>
+                      <option value="std-5">معيار 5: تحسين نتائج المتعلمين</option>
+                      <option value="std-6">معيار 6: إعداد وتنفيذ خطة التعلم</option>
+                      <option value="std-7">معيار 7: توظيف تقنيات ووسائل التعلم</option>
+                      <option value="std-8">معيار 8: تهيئة البيئة التعليمية</option>
+                      <option value="std-9">معيار 9: الإدارة الصفية</option>
+                      <option value="std-10">معيار 10: تحليل نتائج المتعلمين</option>
+                      <option value="std-11">معيار 11: تنوع أساليب التقويم</option>
+                    </select>
+                    <button
+                      type="button"
+                      data-testid="assistant-link-to-evidence-btn"
+                      disabled={createEvidenceRefMutation.isPending || linkEvidenceToWorkMutation.isPending}
+                      onClick={() => void handleLinkStandaloneReportToEvidence()}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      {(createEvidenceRefMutation.isPending || linkEvidenceToWorkMutation.isPending) ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Link2 className="h-3.5 w-3.5" />
+                      )}
+                      {linkedCriterionDone ? "تم الربط بشاهد الأداء ✓" : "ربط بشاهد أداء وظيفي"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLocation(`/performance-evidence?workId=${appliedWorkId}`)}
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-teal-300 bg-white px-3 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100"
+                    >
+                      فتح في شواهد الأداء
+                    </button>
+                    {linkedCriteria.length > 0 && (
+                      <div data-testid="linked-criteria-list" className="flex w-full flex-wrap gap-1.5 pt-1">
+                        {linkedCriteria.map(item => (
+                          <span
+                            key={item.code}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900"
+                          >
+                            <span>{item.title}</span>
+                            <button
+                              type="button"
+                              data-testid={`unlink-criterion-${item.code}`}
+                              disabled={unlinkEvidenceFromWorkMutation.isPending}
+                              onClick={() => void handleUnlinkCriterionWithoutDeletingSource(item.code, item.assetId, item.title)}
+                              className="rounded px-1 text-rose-700 hover:bg-rose-50"
+                              title="فك الارتباط دون حذف التقرير الأصلي"
+                            >
+                              فك الارتباط
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
 
               <button

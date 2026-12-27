@@ -7,6 +7,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { protectedProcedure, router } from "./_core/trpc";
 import {
+  archiveWorkItemForUser,
   AssetDeleteConflictError,
   AssetVerificationError,
   copyWorkToPersonalForUser,
@@ -15,6 +16,7 @@ import {
   createWorkVersionForUser,
   deleteAssetForUser,
   DomainValidationError,
+  DuplicateAssetError,
   getAssetUsageForUser,
   getWorkItemForUser,
   linkAssetToWorkForUser,
@@ -25,6 +27,8 @@ import {
   unlinkAssetFromWorkForUser,
   updateWorkItemForUser,
   verifyWorkAssetLinkForUser,
+  WorkArchiveAccessError,
+  WorkArchiveConflictError,
   WorkCopyValidationError,
   WorkVersionConflictError,
 } from "./domain-db";
@@ -50,6 +54,8 @@ import {
   getSchoolHubStateForUser,
   saveSchoolHubStateForUser,
   SchoolHubAccessError,
+  SchoolHubConflictError,
+  SchoolHubScopeRequiredError,
   schoolHubStateSchema,
   SchoolHubUnavailableError,
 } from "./school-hub-db";
@@ -210,6 +216,25 @@ export const domainRouter = router({
         }
       }),
 
+    archive: protectedProcedure
+      .input(z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().max(500).optional(),
+      }).strict())
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const archived = await archiveWorkItemForUser(ctx.user.id, input.id, {
+            reason: input.reason,
+          });
+          if (!archived) throw notFound("العمل غير موجود");
+          return archived;
+        } catch (error) {
+          if (error instanceof WorkArchiveAccessError) throw forbidden(error.message);
+          if (error instanceof WorkArchiveConflictError) throw conflict(error.message);
+          throw error;
+        }
+      }),
+
     verifyAssetLink: protectedProcedure
       .input(z.object({
         workItemId: z.number().int().positive(),
@@ -255,10 +280,20 @@ export const domainRouter = router({
   schoolModules: schoolModulesRouter,
   performanceEvidence: router({
     get: protectedProcedure
-      .input(z.object({ organizationId: z.number().int().positive().optional() }).optional())
+      .input(
+        z
+          .object({
+            organizationId: z.number().int().positive().nullable().optional(),
+            academicYearId: z.number().int().positive().nullable().optional(),
+            academicTermId: z.number().int().positive().nullable().optional(),
+            assignmentId: z.number().int().positive().nullable().optional(),
+            rolePackId: z.string().trim().min(1).max(64).nullable().optional(),
+          })
+          .optional(),
+      )
       .query(async ({ ctx, input }) => {
         try {
-          return await getPerformanceEvidenceForUser(ctx.user.id, input?.organizationId);
+          return await getPerformanceEvidenceForUser(ctx.user.id, input);
         } catch (error) {
           if (error instanceof SchoolModuleAccessError) throw forbidden(error.message);
           throw error;
@@ -267,7 +302,13 @@ export const domainRouter = router({
     save: protectedProcedure
       .input(
         z.object({
-          organizationId: z.number().int().positive().optional(),
+          organizationId: z.number().int().positive().nullable().optional(),
+          academicYearId: z.number().int().positive().nullable().optional(),
+          academicTermId: z.number().int().positive().nullable().optional(),
+          assignmentId: z.number().int().positive().nullable().optional(),
+          rolePackId: z.string().trim().min(1).max(64).nullable().optional(),
+          modelVersion: z.string().trim().min(1).max(64).nullable().optional(),
+          allowHistoricalMigration: z.boolean().optional(),
           ratings: z.record(
             z.string().min(1).max(64),
             z.object({ score: z.number() }),
@@ -278,6 +319,9 @@ export const domainRouter = router({
                 standardKey: z.string().trim().min(1).max(64),
                 assetId: z.number().int().positive(),
                 caption: z.string().trim().max(1000).optional(),
+                role: z
+                  .enum(["execution_proof", "supporting_material", "impact_measurement"])
+                  .optional(),
               }),
             )
             .max(100)
@@ -528,6 +572,13 @@ export const domainRouter = router({
         text: z.string().trim().max(10000).optional(),
         ownerType: z.enum(["personal", "organization"]).default("personal"),
         organizationId: z.number().int().positive().optional(),
+        duplicatePolicy: z.enum(["prompt", "reuse", "create_separate", "allow"]).optional(),
+        separateReason: z.string().trim().max(500).optional(),
+        idempotencyKey: z.string().trim().min(4).max(160).optional(),
+        materialRole: z.enum(["execution_proof", "supporting_material", "impact_measurement"]).optional(),
+        countsAsExecutionProof: z.boolean().optional(),
+        executionDate: z.string().trim().max(32).optional(),
+        artifactOrigin: z.enum(["owned_upload", "platform_work", "redacted_derivative", "external_link", "self_note"]).optional(),
       }).superRefine((value, ctx) => {
         if (value.kind === "link" && !value.externalUrl) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["externalUrl"], message: "أدخل رابط الشاهد" });
         if (value.kind === "text" && !value.text) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["text"], message: "أدخل نص الشاهد" });
@@ -535,15 +586,40 @@ export const domainRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         try {
+          const metadata: Record<string, unknown> = {};
+          if (input.kind === "text" && input.text !== undefined) metadata.text = input.text;
+          if (input.materialRole) metadata.materialRole = input.materialRole;
+          if (input.countsAsExecutionProof !== undefined) {
+            metadata.countsAsExecutionProof = input.countsAsExecutionProof;
+          }
+          if (input.executionDate) metadata.executionDate = input.executionDate;
+          if (input.artifactOrigin) metadata.artifactOrigin = input.artifactOrigin;
+
           return await createAssetForUser(ctx.user.id, {
             title: input.title,
             kind: input.kind,
             ownerType: input.ownerType,
             organizationId: input.organizationId,
             externalUrl: input.externalUrl,
-            metadata: input.kind === "text" ? { text: input.text } : undefined,
+            duplicatePolicy: input.duplicatePolicy,
+            separateReason: input.separateReason,
+            idempotencyKey: input.idempotencyKey,
+            metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
           });
         } catch (error) {
+          if (error instanceof DomainValidationError) throw badRequest(error.message);
+          if (error instanceof DuplicateAssetError) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: error.message,
+              cause: {
+                code: "DUPLICATE_ASSET",
+                existingAssetId: error.existingAssetId,
+                existingAssetTitle: error.existingTitle,
+                matchReason: error.matchReason,
+              },
+            });
+          }
           if (error instanceof Error && error.message.includes("access denied")) throw forbidden("لا تملك صلاحية إضافة شاهد لهذه المدرسة");
           throw error;
         }
@@ -607,7 +683,16 @@ export const domainRouter = router({
       }),
 
     delete: protectedProcedure
-      .input(z.object({ id: z.number().int().positive(), unlinkActive: z.boolean().optional() }))
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          unlinkActive: z.boolean().optional(),
+          expectedActiveLinkIds: z.array(z.number().int().positive()).max(500).optional(),
+          expectedActiveWorkIds: z.array(z.number().int().positive()).max(500).optional(),
+          expectedSelfEvalBlockIds: z.array(z.number().int().positive()).max(500).optional(),
+          expectedImpactCount: z.number().int().nonnegative().optional(),
+        }),
+      )
       .mutation(async ({ ctx, input }) => {
         try {
           const result = await deleteAssetForUser(ctx.user.id, input);
@@ -901,6 +986,7 @@ export const domainRouter = router({
           return await getSchoolHubStateForUser(ctx.user.id, input?.organizationId);
         } catch (error) {
           if (error instanceof SchoolHubAccessError) throw forbidden(error.message);
+          if (error instanceof SchoolHubScopeRequiredError) throw badRequest(error.message);
           if (error instanceof SchoolHubUnavailableError) {
             throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: error.message });
           }
@@ -912,14 +998,22 @@ export const domainRouter = router({
       .input(
         z.object({
           organizationId: z.number().int().positive().optional(),
+          expectedVersion: z.number().int().min(0).optional(),
           state: schoolHubStateSchema,
         }),
       )
       .mutation(async ({ ctx, input }) => {
         try {
-          return await saveSchoolHubStateForUser(ctx.user.id, input.state, input.organizationId);
+          return await saveSchoolHubStateForUser(
+            ctx.user.id,
+            input.state,
+            input.organizationId,
+            input.expectedVersion,
+          );
         } catch (error) {
           if (error instanceof SchoolHubAccessError) throw forbidden(error.message);
+          if (error instanceof SchoolHubConflictError) throw conflict(error.message);
+          if (error instanceof SchoolHubScopeRequiredError) throw badRequest(error.message);
           if (error instanceof SchoolHubUnavailableError) {
             throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: error.message });
           }

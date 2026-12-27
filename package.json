@@ -78,7 +78,7 @@
     "jspdf": "^4.2.1",
     "jszip": "3.10.1",
     "lucide-react": "^0.453.0",
-    "mysql2": "^3.23.1",
+    "mysql2": "^3.25.0",
     "nanoid": "^5.1.16",
     "next-themes": "^0.4.6",
     "pdfjs-dist": "^5.4.149",
@@ -141,7 +141,12 @@
       "fast-xml-parser": ">=5.5.6",
       "path-to-regexp@<1.0.0": "^0.1.13",
       "image-size": ">=2.0.3",
-      "body-parser@<2.0.0": "^1.20.9"
+      "body-parser@<2.0.0": "^1.20.9",
+      "hast-util-from-html": ">=2.1.0",
+      "parse5": ">=8.1.1",
+      "qs": ">=6.16.2",
+      "uuid@<11.1.1": "^11.1.1",
+      "katex": ">=0.18.2 <0.20.0"
     }
   }
 }

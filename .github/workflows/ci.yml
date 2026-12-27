@@ -65,6 +65,8 @@ jobs:
           if-no-files-found: ignore
       - name: TypeScript
         run: pnpm check
+      - name: Official Saudi standards diff gate
+        run: pnpm check:standards-diff
       - name: Drizzle schema generation
         env:
           DATABASE_URL: mysql://ci:ci@127.0.0.1:3306/sers
@@ -83,8 +85,7 @@ jobs:
           pnpm exec vitest run \
             --exclude server/performance-evidence.test.ts \
             --exclude server/templates-themes.test.ts \
-            --exclude server/copy-templates-barcode.test.ts \
-            --exclude server/image-proxy.test.ts
+            --exclude server/copy-templates-barcode.test.ts
       - name: Production build
         run: pnpm build
       - name: Public output browser integration (HTTP fixtures)
@@ -106,11 +107,10 @@ jobs:
         run: |
           cat <<'EOF'
           Integration tests intentionally excluded from the hermetic CI job:
-          - server/performance-evidence.test.ts (requires DATABASE_URL)
-          - server/templates-themes.test.ts (requires DATABASE_URL)
-          - server/copy-templates-barcode.test.ts (depends on template DB state)
-          - server/image-proxy.test.ts (requires a running app server on localhost:3000)
-          These tests remain in the repository and must run in the staging/integration gate.
+          - server/performance-evidence.test.ts (requires disposable MySQL DATABASE_URL + SERS_INTEGRATION=1; runs in integration.yml)
+          - server/templates-themes.test.ts (requires DATABASE_URL; runs in integration.yml)
+          - server/copy-templates-barcode.test.ts (depends on canonical template DB seed; runs in integration.yml)
+          Note: server/image-proxy.test.ts is hermetic (static security contract verification) and runs in the hermetic CI job above.
           EOF
 
   repository-safety:

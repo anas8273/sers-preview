@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import {
   ArrowRight,
@@ -142,7 +142,7 @@ export default function LeadershipOpsPage() {
   // Meeting minutes state
   const [meetingTitle, setMeetingTitle] = useState("اجتماع لجنة التميز والجودة");
   const [invitedCount, setInvitedCount] = useState(5);
-  const [attendeesInput, setAttendeesInput] = useState("أ. عبدالله الشهري، أ. خالد الدوسري، أ. أحمد العتيبي");
+  const [attendeesInput, setAttendeesInput] = useState("");
   const [decisionText, setDecisionText] = useState("متابعة تنفيذ برامج الخطة التشغيلية");
   const [lastMeetingId, setLastMeetingId] = useState<number | null>(null);
   const [meetingMessage, setMeetingMessage] = useState<string | null>(null);
@@ -164,13 +164,18 @@ export default function LeadershipOpsPage() {
   const [waitExecTitle, setWaitExecTitle] = useState("نشاط قرائي موجّه");
   const [waitMessage, setWaitMessage] = useState<string | null>(null);
 
-  // P1-5: المناوبة والإشراف اليومي + بطاقة التأخر/الاستئذان + منشئ رسائل أولياء الأمور (ADJ-03/ADJ-04)
+  // A29 / X006: Read ?assignmentId= notification deep link
+  const requestedAssignmentId = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    const raw = new URLSearchParams(window.location.search).get("assignmentId");
+    if (!raw || !/^[1-9]\d*$/.test(raw.trim())) return null;
+    return Number(raw.trim());
+  }, []);
+
+  // P8.1: Supervision roster starts clean (no hardcoded fake demo teachers) and hydrates from real school data
   const [rosterEntries, setRosterEntries] = useState<
     Array<{ id: string; day: string; shift: string; zone: string; supervisor: string; notes: string }>
-  >([
-    { id: "DUTY-1", day: "الأحد", shift: "الاصطفاف والفسحة", zone: "الساحة الرئيسية والبوابة الشرقية", supervisor: "أ. عبدالله الشهري", notes: "متابعة الانضباط الصباحي" },
-    { id: "DUTY-2", day: "الاثنين", shift: "المناوبة والانصراف", zone: "البوابة الرئيسية والممرات", supervisor: "أ. خالد الدوسري", notes: "تنظيم انصراف الطلاب" },
-  ]);
+  >([]);
   const [rosterDay, setRosterDay] = useState("الثلاثاء");
   const [rosterShift, setRosterShift] = useState("الفسحة الأولى");
   const [rosterZone, setRosterZone] = useState("الفناء الداخلي");
@@ -194,21 +199,82 @@ export default function LeadershipOpsPage() {
 
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
-  const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+  // X005 / A14: Require explicit school selection when user belongs to multiple schools (never blindly auto-select orgs[0])
+  const needsSchoolSelection = orgs.length > 1 && selectedOrgId === undefined;
+  const activeOrgId = selectedOrgId ?? (orgs.length === 1 ? orgs[0]?.id : undefined);
   const activeOrgName = orgs.find(o => o.id === activeOrgId)?.name ?? "المدرسة";
+
+  // A29 / X006: Load user's assignments when ?assignmentId= deep link is present
+  const myAssignmentsQuery = trpc.assignment.listMine.useQuery(undefined, {
+    enabled: Boolean(requestedAssignmentId),
+    retry: false,
+  });
+  const orgAssignmentsQuery = trpc.assignment.listByOrg.useQuery(
+    { organizationId: activeOrgId ?? 0 },
+    { enabled: Boolean(activeOrgId), retry: false },
+  );
+  const focusedAssignment = useMemo(() => {
+    if (!requestedAssignmentId) return null;
+    const mine = myAssignmentsQuery.data ?? [];
+    const byOrg = orgAssignmentsQuery.data ?? [];
+    return (
+      mine.find(a => a.id === requestedAssignmentId) ??
+      byOrg.find(a => a.id === requestedAssignmentId) ??
+      null
+    );
+  }, [requestedAssignmentId, myAssignmentsQuery.data, orgAssignmentsQuery.data]);
+
+  useEffect(() => {
+    if (focusedAssignment && selectedOrgId === undefined) {
+      setSelectedOrgId(focusedAssignment.organizationId);
+    }
+  }, [focusedAssignment, selectedOrgId]);
+
+  // Persist user-entered supervision roster scoped by activeOrgId (real school persistence, zero demo defaults)
+  useEffect(() => {
+    if (!activeOrgId || typeof window === "undefined") {
+      setRosterEntries([]);
+      return;
+    }
+    try {
+      const saved = window.localStorage.getItem(`sers_supervision_roster_org_${activeOrgId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setRosterEntries(parsed);
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setRosterEntries([]);
+  }, [activeOrgId]);
+
+  useEffect(() => {
+    if (!activeOrgId || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        `sers_supervision_roster_org_${activeOrgId}`,
+        JSON.stringify(rosterEntries),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [activeOrgId, rosterEntries]);
 
   const builtParentMessage = useMemo(() => {
     const school = activeOrgName || "إدارة المدرسة";
     if (msgTemplate === "tardy") {
-      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، نفيدكم بتأخر ${msgStudentRef} عن الاصطفاف الصباحي اليوم. نأمل تعاونكم في الحضور المبكر حفاظاً على التحصيل الدراسي.\nمع تحيات ${school} — وزارة التعليم.`;
+      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، نفيدكم بتأخر ${msgStudentRef} عن الاصطفاف الصباحي اليوم. نأمل تعاونكم في الحضور المبكر حفاظاً على التحصيل الدراسي.\nمع تحيات ${school}.`;
     }
     if (msgTemplate === "absence") {
-      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، نحيطكم علماً بتغيّب ${msgStudentRef} عن الدراسة اليوم. نرجو تزويد المدرسة بالعذر الرسمي عبر القنوات المعتمدة.\nمع تحيات ${school} — وزارة التعليم.`;
+      return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، نحيطكم علماً بتغيّب ${msgStudentRef} عن الدراسة اليوم. نرجو تزويد المدرسة بالعذر الرسمي عبر القنوات المدرسية المعتمدة.\nمع تحيات ${school}.`;
     }
     if (msgTemplate === "meeting") {
       return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، يسر ${school} دعوتكم لحضور لقاء أولياء الأمور (${msgExtraDetail || "وفق الموعد المعلن"}) لتعزيز الشراكة الأسرية ومتابعة تقدم ${msgStudentRef}.\nمع خالص التقدير.`;
     }
-    return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، تتقدم ${school} بخالص الشكر والتقدير لـ ${msgStudentRef} ${msgExtraDetail ? `(${msgExtraDetail})` : ""}. نفخر بتميزه ونتمنى له دوام التوفيق.\nإدارة المدرسة — وزارة التعليم.`;
+    return `السلام عليكم ورحمة الله وبركاته،\nولي الأمر الفاضل، تتقدم ${school} بخالص الشكر والتقدير لـ ${msgStudentRef} ${msgExtraDetail ? `(${msgExtraDetail})` : ""}. نفخر بتميزه ونتمنى له دوام التوفيق.\nمع تحيات ${school}.`;
   }, [msgTemplate, msgStudentRef, msgExtraDetail, activeOrgName]);
 
   const orgMembersQuery = trpc.account.members.useQuery(
@@ -506,6 +572,7 @@ export default function LeadershipOpsPage() {
                   onChange={e => setSelectedOrgId(Number(e.target.value) || undefined)}
                   className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold"
                 >
+                  {orgs.length > 1 && <option value="">اختر المدرسة أولًا...</option>}
                   {orgs.map(o => (
                     <option key={o.id} value={o.id}>
                       {o.name}
@@ -515,6 +582,50 @@ export default function LeadershipOpsPage() {
               </label>
             )}
           </div>
+
+          {requestedAssignmentId !== null && (
+            <section
+              role="region"
+              aria-label="التكليف المرتبط بالإشعار"
+              data-focused-assignment-id={requestedAssignmentId}
+              className={`mb-5 rounded-2xl border p-4 text-xs leading-6 ${
+                focusedAssignment
+                  ? "border-teal-300 bg-teal-50 text-teal-950"
+                  : myAssignmentsQuery.isLoading || orgAssignmentsQuery.isLoading
+                    ? "border-slate-200 bg-white text-slate-700"
+                    : "border-amber-300 bg-amber-50 text-amber-950"
+              }`}
+            >
+              {focusedAssignment ? (
+                <div className="space-y-1">
+                  <p className="font-bold">
+                    التكليف المحدد (#{focusedAssignment.id}): {focusedAssignment.title || focusedAssignment.rolePackId}
+                  </p>
+                  <p>
+                    الحالة: <strong>{focusedAssignment.status === "active" ? "سارٍ" : focusedAssignment.status === "revoked" ? "ملغى" : focusedAssignment.status}</strong>
+                    {" · "}الفترة: {String(focusedAssignment.startsAt).slice(0, 10)} إلى {String(focusedAssignment.endsAt).slice(0, 10)}
+                  </p>
+                </div>
+              ) : myAssignmentsQuery.isLoading || orgAssignmentsQuery.isLoading ? (
+                <p>جارٍ تحميل تفاصيل التكليف #{requestedAssignmentId}...</p>
+              ) : (
+                <p role="alert" className="font-bold">
+                  تعذر العثور على التكليف المطلوب (#{requestedAssignmentId})؛ ربما أُلغي أو أُعيد إسناده أو لا تملك صلاحية عرضه.
+                </p>
+              )}
+            </section>
+          )}
+
+          {needsSchoolSelection && (
+            <section
+              role="status"
+              aria-label="يلزم اختيار المدرسة"
+              className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs leading-6 text-amber-950"
+            >
+              <p className="font-bold">لديك عضوية نشطة في أكثر من مدرسة — يرجى اختيار المدرسة صراحةً أولًا</p>
+              <p className="mt-1">لا يتم اختيار أول مدرسة تلقائيًا لمنع تداخل الخطط والتكاليف بين المدارس.</p>
+            </section>
+          )}
 
           <nav role="tablist" className="mb-6 flex flex-wrap gap-2" aria-label="أقسام العمليات المدرسية">
             {tabItems.map(tab => {
@@ -1336,13 +1447,13 @@ export default function LeadershipOpsPage() {
                 </button>
               </section>
 
-              {/* 3. Formal MoE Parent Message Builder (ADJ-03 / ADJ-04 compliant) */}
+              {/* 3. School Parent Message Builder (no phone storage, neutral school wording) */}
               <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-base font-black text-slate-900">منشئ رسائل أولياء الأمور الرسمية (وزارة التعليم)</h2>
+                    <h2 className="text-base font-black text-slate-900">منشئ رسائل أولياء الأمور المدرسية</h2>
                     <p className="text-xs text-slate-500">
-                      متوافق مع ADJ-03 و ADJ-04: يصيغ رسالة رسمية جاهزة للنسخ أو الإرسال عبر واتساب دون تخزين أي أرقام جوالات أو حسابات لأولياء الأمور.
+                      يصيغ رسالة مدرسية جاهزة للنسخ أو الإرسال اليدوي عبر واتساب دون تخزين أي أرقام جوالات أو حسابات لأولياء الأمور.
                     </p>
                   </div>
                   <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
@@ -1351,8 +1462,8 @@ export default function LeadershipOpsPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <label className="text-xs font-bold text-slate-700">
-                    نوع الرسالة الرسمية
-                    <select value={msgTemplate} onChange={e => setMsgTemplate(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                    نوع الرسالة المدرسية
+                    <select value={msgTemplate} onChange={e => setMsgTemplate(e.target.value as any)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
                       <option value="excellence">شكر وتهنئة بالتميز</option>
                       <option value="tardy">إشعار تأخر صباحي</option>
                       <option value="absence">إشعار غياب يومي</option>
@@ -1361,14 +1472,14 @@ export default function LeadershipOpsPage() {
                   </label>
                   <label className="text-xs font-bold text-slate-700">
                     صفة الطالب في الرسالة
-                    <input value={msgStudentRef} onChange={e => setMsgStudentRef(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                    <input value={msgStudentRef} onChange={e => setMsgStudentRef(e.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
                   </label>
                   <label className="text-xs font-bold text-slate-700">
                     تفصيل مختصر (اختياري)
-                    <input value={msgExtraDetail} onChange={e => setMsgExtraDetail(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+                    <input value={msgExtraDetail} onChange={e => setMsgExtraDetail(e.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
                   </label>
                 </div>
-                <textarea readOnly rows={4} value={builtParentMessage} className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-800" />
+                <textarea readOnly aria-label="نص رسالة ولي الأمر الجاهزة للنسخ" rows={4} value={builtParentMessage} className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-800" />
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -1377,15 +1488,15 @@ export default function LeadershipOpsPage() {
                       setMsgCopied(true);
                       setTimeout(() => setMsgCopied(false), 2000);
                     }}
-                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                    className="min-h-11 rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                   >
-                    {msgCopied ? "تم نسخ نص الرسالة ✓" : "نسخ نص الرسالة الرسمية"}
+                    {msgCopied ? "تم نسخ نص الرسالة ✓" : "نسخ نص الرسالة المدرسية"}
                   </button>
                   <a
                     href={`https://wa.me/?text=${encodeURIComponent(builtParentMessage)}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center rounded-lg border border-emerald-700 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                    className="inline-flex min-h-11 items-center rounded-lg border border-emerald-700 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                   >
                     فتح في واتساب (wa.me) دون حفظ الرقم
                   </a>

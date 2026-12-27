@@ -74,9 +74,11 @@ export default function FreeGradeAnalyzerWidget({ onSaveCta }: { onSaveCta: () =
     win.opener = null;
     const esc = (v: string) =>
       v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    const tierRows = summary.masteryTiers
-      .map(t => `<tr><td>${esc(t.label)}</td><td>${t.count}</td><td>${t.percent}%</td></tr>`)
-      .join("");
+    const tierSection = summary.smallGroupRedacted
+      ? `<div class="notice">${esc(summary.smallGroupNoticeAr || "تم إخفاء توزيع التقديرات التفصيلي لحماية خصوصية المجموعة الصغيرة (أقل من 5 طلاب).")}</div>`
+      : `<table><thead><tr><th>فئة الإتقان</th><th>العدد</th><th>النسبة</th></tr></thead><tbody>${summary.displayMasteryTiers
+          .map(t => `<tr><td>${esc(t.label)}</td><td>${t.count}</td><td>${t.percent}%</td></tr>`)
+          .join("")}</tbody></table>`;
     win.document.open();
     win.document.write(`<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>تقرير تحليل الدرجات — SERS</title>
@@ -88,6 +90,7 @@ h1 { margin: 0 0 6px; font-size: 20px; color: #0f766e; }
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
 .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; text-align: center; }
 .kpi strong { display: block; font-size: 18px; color: #0f766e; }
+.notice { border: 1px solid #fde68a; background: #fffbeb; color: #92400e; border-radius: 8px; padding: 12px; font-size: 13px; margin-top: 10px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
 th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: right; }
 th { background: #f8fafc; }
@@ -97,10 +100,10 @@ th { background: #f8fafc; }
 <div class="kpis">
   <div class="kpi"><span>عدد المختبرين</span><strong>${summary.count}</strong></div>
   <div class="kpi"><span>المتوسط الحسابي</span><strong>${summary.mean}</strong></div>
-  <div class="kpi"><span>الوسيط</span><strong>${summary.median}</strong></div>
+  <div class="kpi"><span>الوسيط</span><strong>${summary.smallGroupRedacted ? "محجوب (< 5)" : summary.median}</strong></div>
   <div class="kpi"><span>نسبة الإتقان (≥60%)</span><strong>${summary.passRate}%</strong></div>
 </div>
-<table><thead><tr><th>فئة الإتقان</th><th>العدد</th><th>النسبة</th></tr></thead><tbody>${tierRows}</tbody></table>
+${tierSection}
 <script>window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 180); });</script>
 </body></html>`);
     win.document.close();
@@ -152,7 +155,7 @@ th { background: #f8fafc; }
           <span className="truncate">
             {fileName ? `تم تحميل: ${fileName}` : "ارفع ملف كشف درجات Excel (.xlsx) أو CSV (لا يُرفع للخادم)"}
           </span>
-          <input type="file" accept=".xlsx,.csv,.txt" onChange={handleFileUpload} className="hidden" />
+          <input type="file" accept=".xlsx,.csv,.txt" onChange={handleFileUpload} className="sr-only" />
         </label>
         <div>
           <label className="mb-1 block text-[11px] font-bold text-slate-600">الدرجة العظمى (اختياري — تُكتشف تلقائياً)</label>
@@ -206,7 +209,9 @@ th { background: #f8fafc; }
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-center">
               <div className="text-[11px] text-slate-500">الوسيط</div>
-              <div className="text-xl font-black text-slate-900">{summary.median}</div>
+              <div className="text-xl font-black text-slate-900">
+                {summary.smallGroupRedacted ? "محجوب (< 5)" : summary.median}
+              </div>
             </div>
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-center">
               <div className="text-[11px] text-emerald-800">نسبة الإتقان (≥60%)</div>
@@ -214,37 +219,47 @@ th { background: #f8fafc; }
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-3">
-              <h3 className="mb-2 text-xs font-bold text-slate-800">توزيع الدرجات حسب النسبة المئوية</h3>
-              <div className="h-44 w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={summary.distributionBuckets}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="range" tick={{ fontSize: 10 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
-                    <Tooltip />
-                    <Bar dataKey="count" name="عدد الطلاب" fill="#0f766e" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+          {summary.smallGroupRedacted ? (
+            <div
+              role="note"
+              data-testid="free-analyzer-small-group-notice"
+              className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-950"
+            >
+              {summary.smallGroupNoticeAr}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 bg-white p-3">
+                <h3 className="mb-2 text-xs font-bold text-slate-800">توزيع الدرجات حسب النسبة المئوية</h3>
+                <div className="h-44 w-full" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={summary.displayDistributionBuckets}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="range" tick={{ fontSize: 10 }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
+                      <Tooltip />
+                      <Bar dataKey="count" name="عدد الطلاب" fill="#0f766e" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
+                <h3 className="text-xs font-bold text-slate-800">مستويات الإتقان (عمود: {summary.detectedScoreColumn})</h3>
+                {summary.displayMasteryTiers.map(tier => (
+                  <div key={tier.key} className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs border border-slate-100">
+                    <span className="font-semibold text-slate-700">{tier.label}</span>
+                    <span className="font-black text-teal-800">{tier.count} ({tier.percent}%)</span>
+                  </div>
+                ))}
+                {summary.excludedCount > 0 && (
+                  <p className="text-[11px] text-slate-500">
+                    تم استبعاد {summary.excludedCount} سجل (غياب أو خلية فارغة) تلقائياً دون التأثير على المتوسط.
+                  </p>
+                )}
               </div>
             </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
-              <h3 className="text-xs font-bold text-slate-800">مستويات الإتقان (عمود: {summary.detectedScoreColumn})</h3>
-              {summary.masteryTiers.map(tier => (
-                <div key={tier.key} className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs border border-slate-100">
-                  <span className="font-semibold text-slate-700">{tier.label}</span>
-                  <span className="font-black text-teal-800">{tier.count} ({tier.percent}%)</span>
-                </div>
-              ))}
-              {summary.excludedCount > 0 && (
-                <p className="text-[11px] text-slate-500">
-                  تم استبعاد {summary.excludedCount} سجل (غياب أو خلية فارغة) تلقائياً دون التأثير على المتوسط.
-                </p>
-              )}
-            </div>
-          </div>
+          )}
 
           <VoiceGradeReader
             rows={summary.records.map((r, idx) => ({

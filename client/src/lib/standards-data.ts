@@ -21,6 +21,10 @@ export interface Item {
 
 export interface Standard {
   id: string;
+  /** Canonical MoE Ed.2 criterion ID (e.g. moe-ed2-p14-c1) — immutable across UI reorder/delete */
+  canonicalCriterionId?: string;
+  /** Canonical standard key (e.g. SA-TEACHER-PERF-01) */
+  canonicalKey?: string;
   number?: number;
   title: string;
   weight: number;

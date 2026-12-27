@@ -241,3 +241,56 @@ export const userThemes = mysqlTable("user_themes", {
 
 export type UserTheme = typeof userThemes.$inferSelect;
 export type InsertUserTheme = typeof userThemes.$inferInsert;
+
+// ─── Notification Runtime States (Durable Preferences, Snoozes, Reminders, Cancellations) ───
+export const notificationRuntimeStates = mysqlTable(
+  "notification_runtime_states",
+  {
+    stateKey: varchar("stateKey", { length: 191 }).primaryKey(),
+    category: mysqlEnum("category", [
+      "preference",
+      "snooze",
+      "reminder",
+      "cancelled_target",
+    ]).notNull(),
+    userId: int("userId"),
+    payloadJson: json("payloadJson").$type<Record<string, unknown>>().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  table => [
+    index("notif_runtime_cat_user_idx").on(table.category, table.userId),
+  ],
+);
+
+export type NotificationRuntimeState = typeof notificationRuntimeStates.$inferSelect;
+export type InsertNotificationRuntimeState = typeof notificationRuntimeStates.$inferInsert;
+
+// ─── Password Reset Tokens (A28: SHA-256 hashed, TTL-expiring, atomic single-use) ───
+export const passwordResetTokens = mysqlTable(
+  "password_reset_tokens",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: int("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: varchar("tokenHash", { length: 64 }).notNull().unique(),
+    expiresAt: timestamp("expiresAt").notNull(),
+    usedAt: timestamp("usedAt"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  table => [
+    index("password_reset_tokens_user_idx").on(table.userId),
+    index("password_reset_tokens_expires_idx").on(table.expiresAt),
+  ],
+);
+
+export type PasswordResetToken = typeof passwordResetTokens.$inferSelect;
+export type InsertPasswordResetToken = typeof passwordResetTokens.$inferInsert;
+
+export {
+  upgradeOrders,
+  UPGRADE_ORDERS_CREATE_TABLE_SQL,
+  type UpgradeOrderRow,
+  type InsertUpgradeOrderRow,
+} from "./upgrade-orders";
+

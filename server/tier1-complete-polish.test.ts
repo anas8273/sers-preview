@@ -72,7 +72,23 @@ describe("SmartEvidence model versions and coverage (R14)", () => {
   it("distinguishes a portable evidence item, an empty editor and a device-only pointer independently of ratings", () => {
     expect(criterionEvidenceCoverage([])).toEqual({ status: "missing", count: 0 });
     expect(criterionEvidenceCoverage([{ type: "text", text: " " }, { type: "file", fileData: "idb://fixture" }])).toEqual({ status: "partial", count: 0 });
-    expect(criterionEvidenceCoverage([{ type: "text", formData: { result: "ملاحظة صفية" } }, { type: "link", link: "https://example.org/proof" }])).toEqual({ status: "complete", count: 2 });
+    expect(
+      criterionEvidenceCoverage([
+        {
+          type: "file",
+          fileName: "classroom-obs.pdf",
+          uploadedUrl: "/api/storage/classroom-obs.pdf",
+          storageKey: "uploads/u1/classroom-obs.pdf",
+          formData: { result: "ملاحظة صفية موثقة لتطبيق استراتيجية التعلم" },
+        },
+        {
+          type: "link",
+          link: "https://schools.moe.gov.sa/proof/2026",
+          text: "توثيق مجتمع التعلم المهني في المدرسة",
+          verificationStatus: "verified",
+        },
+      ]),
+    ).toEqual({ status: "complete", count: 2 });
   });
 
   it("counts linked file and supporting evidence and returns the covered weight rather than a rating", () => {

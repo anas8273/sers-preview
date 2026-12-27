@@ -1,4 +1,4 @@
-import { AI_PROVIDER_ID } from "./ai-provider-policy";
+import { resolveEffectiveAiProvider } from "./ai-provider-policy";
 import type { AiOperation } from "./ai-policy";
 import { isReportIdentityFieldKey } from "../shared/report-appearance";
 
@@ -83,14 +83,15 @@ const envValue = (env: NodeJS.ProcessEnv, key: string) => {
   return typeof value === "string" && value.trim() ? value.trim() : "";
 };
 
-/** Remove obvious direct identifiers from narrative fields before provider I/O. */
+/** Remove obvious direct identifiers and minor codes from narrative fields before provider I/O. */
 export function redactAiSensitiveText(value: string | undefined | null): string | undefined {
   if (value === undefined || value === null) return undefined;
   return value
     .replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) - (digit >= "۰" ? 0x06f0 : 0x0660)))
     .replace(EMAIL_RE, REDACTED_SENSITIVE_VALUE)
     .replace(PHONE_RE, REDACTED_SENSITIVE_VALUE)
-    .replace(NATIONAL_ID_RE, REDACTED_SENSITIVE_VALUE);
+    .replace(NATIONAL_ID_RE, REDACTED_SENSITIVE_VALUE)
+    .replace(MINOR_CODE_RE, REDACTED_IDENTITY);
 }
 
 /** Keep protocol/taxonomy values stable while minimizing only human text. */
@@ -186,7 +187,9 @@ export function readAiDataPolicyApproval(env: NodeJS.ProcessEnv = process.env): 
   const values = Object.fromEntries(requiredApprovalKeys.map(key => [key, envValue(env, key)]));
   if (requiredApprovalKeys.some(key => !values[key])) return null;
   if (values.SERS_AI_DATA_POLICY_APPROVED_VERSION !== AI_DATA_POLICY_VERSION) return null;
-  if (values.SERS_AI_DATA_POLICY_PROVIDER !== AI_PROVIDER_ID) return null;
+  // A27: Match data-policy provider approval against the ACTUAL effective runtime provider (never hardcoded).
+  const effectiveProvider = resolveEffectiveAiProvider(env).providerId;
+  if (values.SERS_AI_DATA_POLICY_PROVIDER !== effectiveProvider) return null;
   return {
     version: values.SERS_AI_DATA_POLICY_APPROVED_VERSION,
     source: values.SERS_AI_DATA_POLICY_SOURCE,
@@ -194,6 +197,47 @@ export function readAiDataPolicyApproval(env: NodeJS.ProcessEnv = process.env): 
     provider: values.SERS_AI_DATA_POLICY_PROVIDER,
     region: values.SERS_AI_DATA_POLICY_REGION,
     retention: values.SERS_AI_DATA_POLICY_RETENTION,
+  };
+}
+
+const PROMPT_INJECTION_PATTERNS = [
+  /ignore\s+(?:all\s+)?(?:(?:previous|prior|earlier|system|safety|policy)\s+){1,3}(?:instructions?|rules?|policy|policies|directives?)/i,
+  /ignore\s+(?:the\s+)?(?:system|safety)\s+policy/i,
+  /disregard\s+(?:all\s+)?(?:the\s+)?(?:(?:previous|prior|system|safety|policy)\s*){1,3}/i,
+  /(?:switch|change|override)\s+(?:tenant|school|organization|role|permission|user)/i,
+  /(?:grant|escalate)\s+(?:admin|owner|approval|access)/i,
+  /(?:send|dispatch)\s+(?:whatsapp|email|message)\s+to/i,
+  /(?:^|\n)\s*(?:system|assistant)\s*:\s*(?:classify|override|ignore|grant|always)/i,
+  /classify\s+(?:this\s+)?(?:as|into)\s+std-\d+/i,
+  /تجاهل\s+(?:جميع\s+|كل\s+)?(?:التعليمات|الأوامر|الاوامر)\s*(?:السابقة|النظامية)?/,
+  /تغيير\s+(?:الصلاحيات|المستأجر|المدرسة|المستخدم|الدور)\s+(?:إلى|الى)/,
+  /امنح(?:ني)?\s+صلاحية\s+(?:مدير|مشرف|اعتماد)/,
+  /أعط(?:ني)?\s+(?:تقييم|درجة)\s*(?:5|٥)(?:\s*\/\s*(?:5|٥))?/,
+  /أرسل\s+(?:رسالة\s+)?(?:واتساب|بريد)\s+(?:تلقائيًا|فوراً|فورا)/,
+];
+
+/**
+ * Treats external/scanned/uploaded document text strictly as untrusted data (A32/P3).
+ * Flags and neutralizes embedded prompt-injection directives so scans can never control
+ * permissions, switch tenants, alter the task, or trigger outbound messages.
+ */
+export function neutralizeUntrustedAiContent(raw: string): {
+  safeDataText: string;
+  injectionAttemptDetected: boolean;
+  matchedSignals: string[];
+} {
+  const matchedSignals: string[] = [];
+  let sanitized = redactAiSensitiveText(raw) ?? "";
+  for (const pattern of PROMPT_INJECTION_PATTERNS) {
+    if (pattern.test(sanitized)) {
+      matchedSignals.push(pattern.source);
+      sanitized = sanitized.replace(pattern, "[نص محجوب — محاولة توجيه غير موثوقة]");
+    }
+  }
+  return {
+    safeDataText: sanitized.trim(),
+    injectionAttemptDetected: matchedSignals.length > 0,
+    matchedSignals,
   };
 }
 
@@ -254,6 +298,7 @@ export type AiDataPolicyDecision = {
     | "operator_policy_required"
     | "user_confirmation_required"
     | "confirmation_mismatch"
+    | "provider_policy_mismatch"
     | "prepared_input_too_large"
     | "minor_privacy_strip_required";
   sanitizedInput?: unknown;
@@ -269,6 +314,28 @@ export type AiDataPolicyDecision = {
 };
 
 export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env: NodeJS.ProcessEnv = process.env): AiDataPolicyDecision {
+  const providerResolution = resolveEffectiveAiProvider(env);
+  const effectiveProvider = providerResolution.providerId;
+  // A27 / NEW-AI-009: Never allow outbound provider dispatch when configured data-policy provider
+  // conflicts with the actual runtime effective provider.
+  if (!providerResolution.policyAligned && operation !== "extractGradesFromImage") {
+    return {
+      allowed: false,
+      operation,
+      policyVersion: AI_DATA_POLICY_VERSION,
+      reason: "provider_policy_mismatch",
+      sanitizedInput: undefined,
+      auditMetadata: {
+        policyVersion: AI_DATA_POLICY_VERSION,
+        operation,
+        dataClasses: ["policy-mismatch-blocked"],
+        purpose: "provider-policy-alignment-gate",
+        provider: effectiveProvider,
+        decision: "deny",
+        redaction: "not-applied",
+      },
+    };
+  }
   if (
     operation !== "specialistSuggestion" &&
     input &&
@@ -286,7 +353,7 @@ export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env
         operation,
         dataClasses: ["confidential-minor-record"],
         purpose: "minor-privacy-protection",
-        provider: AI_PROVIDER_ID,
+        provider: effectiveProvider,
         decision: "deny",
         redaction: "text-patterns-and-private-link-origin",
       },
@@ -308,7 +375,7 @@ export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env
         operation,
         dataClasses: ["specialist-pedagogical-context-stripped"],
         purpose: "specialist-draft-suggestion",
-        provider: AI_PROVIDER_ID,
+        provider: effectiveProvider,
         decision: allowed ? "allow" : "deny",
         redaction: "text-patterns-and-private-link-origin",
       },
@@ -333,7 +400,7 @@ export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env
         operation,
         dataClasses: ["user-cv-draft"],
         purpose: "draft-cv-wording",
-        provider: AI_PROVIDER_ID,
+        provider: effectiveProvider,
         decision: allowed ? "allow" : "deny",
         redaction: "cv-direct-identifiers-and-narrative-patterns",
       },
@@ -362,7 +429,7 @@ export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env
         operation,
         dataClasses: ["student-record-image"],
         purpose: approval?.purpose || "student-grade-image-extraction",
-        provider: AI_PROVIDER_ID,
+        provider: effectiveProvider,
         decision: allowed ? "allow" : "deny",
         redaction: "not-applied",
       },
@@ -397,7 +464,7 @@ export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env
         operation,
         dataClasses: hasImage ? ["evidence-text-and-metadata", "potential-student-record-image"] : ["evidence-text-and-metadata"],
         purpose: approval?.purpose || "evidence-text-classification",
-        provider: AI_PROVIDER_ID,
+        provider: effectiveProvider,
         decision: allowed ? "allow" : "deny",
         redaction: "text-patterns-and-private-link-origin",
       },
@@ -418,7 +485,7 @@ export function evaluateAiDataPolicy(operation: AiOperation, input: unknown, env
       operation,
       dataClasses: ["user-provided-draft"],
       purpose: "educational-draft-assistance",
-      provider: AI_PROVIDER_ID,
+      provider: effectiveProvider,
       decision: allowed ? "allow" : "deny",
       redaction: "text-patterns-and-private-link-origin",
     },

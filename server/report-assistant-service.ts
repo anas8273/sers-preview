@@ -14,6 +14,7 @@ import {
   type ReportAssistantIntent,
 } from "../shared/report-assistant";
 import {
+  ALL_REPORT_TEMPLATE_DEFINITIONS,
   REPORT_SCHEMA_VERSION,
   REPORT_TEMPLATE_DEFINITIONS,
   type ReportFieldValue,
@@ -25,8 +26,12 @@ import { invokeLLM } from "./_core/llm";
 import { createWorkItemForUser, linkAssetToWorkForUser } from "./domain-db";
 import {
   extractDigitalPdfProvenance,
+  isValidIsoCalendarDate,
   MAX_PDF_IMPORT_BYTES,
   PdfImportValidationError,
+  type ClassifiedDetectedDate,
+  type ExtendedPdfProvenanceResult,
+  type QuarantinedExtractionItem,
 } from "./pdf-import-reader";
 import { sanitizeStudentPiiText } from "./share-grant-db";
 import {
@@ -161,7 +166,8 @@ function sanitizeProvenanceLocation(loc: ProvenanceLocation): ProvenanceLocation
   };
 }
 
-export function stripProvenancePii(provenance: PdfProvenanceResult): PdfProvenanceResult {
+export function stripProvenancePii<T extends PdfProvenanceResult>(provenance: T): T {
+  const maybeQuarantined = (provenance as unknown as { quarantinedItems?: QuarantinedExtractionItem[] }).quarantinedItems;
   return {
     ...provenance,
     snippets: provenance.snippets.map(sanitizeProvenanceLocation),
@@ -185,6 +191,15 @@ export function stripProvenancePii(provenance: PdfProvenanceResult): PdfProvenan
         provenance: sanitizeProvenanceLocation(val.provenance),
       })),
     })),
+    ...(maybeQuarantined
+      ? {
+          quarantinedItems: maybeQuarantined.map(item => ({
+            ...item,
+            rawValue: stripReportAssistantPii(item.rawValue).sanitized,
+            provenance: sanitizeProvenanceLocation(item.provenance),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -283,101 +298,386 @@ export function stripReportAssistantPii(raw: string): {
   };
 }
 
-function selectTemplateAndKind(promptText: string, explicitTemplateId?: string): {
+export const CLARIFY_TEMPLATE_ID = "clarify" as const;
+export const CLARIFY_QUESTION_AR = "ما المطلوب؟ خطة، أم بطاقة نشاط، أم تقرير عن التنفيذ؟" as const;
+
+export type TemplateRoutingSelection = {
   documentKind: "execution_report" | "workshop_plan";
+  timeIntent: "prospective" | "retrospective" | "ambiguous";
   templateId: string;
   templateLabel: string;
   rationaleAr: string;
-} {
-  const normalized = normalizeArabicNumerals(promptText).trim();
-  const isPlanIntent =
-    /(?:نخطط|نعتزم|خطة\s+(?:لـ|ل)?ورشة|خطة\s+مقترحة|الأسبوع\s+القادم|الشهر\s+القادم|سيتم\s+تنفيذ|قبل\s+التنفيذ)/.test(
-      normalized,
-    ) && !/(?:نفّذنا|نفذنا|أقيمت|تم\s+تنفيذ|حضر\s+\d+)/.test(normalized);
+  needsClarification?: boolean;
+  clarificationQuestionAr?: string;
+  clarificationOptions?: Array<{
+    id: string;
+    labelAr: string;
+    documentKind: "execution_report" | "workshop_plan";
+  }>;
+};
 
-  if (isPlanIntent || explicitTemplateId === "workshop-plan") {
-    const def = REPORT_TEMPLATE_DEFINITIONS["workshop-plan"]!;
+export function selectTemplateAndKind(
+  promptText: string,
+  explicitTemplateId?: string,
+): TemplateRoutingSelection {
+  // 0. Always respect an explicit user template selection without silent override.
+  if (explicitTemplateId && ALL_REPORT_TEMPLATE_DEFINITIONS[explicitTemplateId]) {
+    const def = ALL_REPORT_TEMPLATE_DEFINITIONS[explicitTemplateId]!;
+    const isPlan = def.id === "workshop-plan" || def.id === "action-plan";
     return {
-      documentKind: "workshop_plan",
-      templateId: def.id,
-      templateLabel: def.label,
-      rationaleAr: "تم اختيار «خطة ورشة» لأن المدخل يصف تخطيطًا مستقبليًا ولم يُسجّل تنفيذ فعلي بعد.",
-    };
-  }
-
-  if (explicitTemplateId && REPORT_TEMPLATE_DEFINITIONS[explicitTemplateId]) {
-    const def = REPORT_TEMPLATE_DEFINITIONS[explicitTemplateId]!;
-    return {
-      documentKind: "execution_report",
+      documentKind: isPlan ? "workshop_plan" : "execution_report",
+      timeIntent: isPlan ? "prospective" : "retrospective",
       templateId: def.id,
       templateLabel: def.label,
       rationaleAr: `تم اعتماد قالب «${def.label}» بناءً على اختيارك المباشر.`,
+      needsClarification: false,
     };
   }
 
-  if (/ورشة|تدريب|تطبيقية|قراءة/.test(normalized)) {
-    const def = REPORT_TEMPLATE_DEFINITIONS["workshop-report"]!;
+  const normalized = normalizeArabicNumerals(promptText).trim();
+  const compact = normalized.replace(/[\u064B-\u065F\u0670\u0640]/g, "");
+
+  // 1. Separate time-intent detection with Arabic-safe word boundaries so "سيتم تنفيذ" NEVER matches "تم تنفيذ".
+  const hasExplicitReportPrefix = /(?:^|[^\u0621-\u064A])(?:تقرير|محضر|ملخص)(?=$|[^\u0621-\u064A])/.test(compact);
+  const hasStrongProspectiveSignal =
+    /(?:^|[^\u0621-\u064A])(?:نخطط|نعتزم|سننفذ|سيتم\s+تنفيذ|ستتم|سوف\s+(?:يتم|ننفذ|تنفذ)|ستقام|سيقام|خطة\s+مقترحة|خطة\s+(?:ل|لـ)?(?:ورشة|عمل|نشاط|تدريب|برنامج)|مقترح(?:ة)?(?:\s+(?:ورشة|برنامج|نشاط|خطة))?|الأسبوع\s+القادم|الشهر\s+القادم|الفصل\s+القادم|قبل\s+التنفيذ)(?=$|[^\u0621-\u064A])/.test(
+      compact,
+    );
+  const hasStandalonePlanWord =
+    !hasExplicitReportPrefix &&
+    /(?:^|[^\u0621-\u064A])خطة(?=$|[^\u0621-\u064A])/.test(compact);
+  const hasExecutionSignal =
+    /(?:^|[^\u0621-\u064A])(?:نفذنا|نفذت|أقيمت|أقيم|اقيمت|اقيم|تم\s+تنفيذ|تم\s+تطبيق|تم\s+تفعيل|تم\s+عقد|تمت\s+إقامة|حضر\s+\d+|بحضور\s+\d+|تم\s+إنجاز)(?=$|[^\u0621-\u064A])/.test(
+      compact,
+    );
+
+  const isPlanIntent = (hasStrongProspectiveSignal || hasStandalonePlanWord) && !hasExecutionSignal;
+
+  if (isPlanIntent) {
+    const isWorkshopSpecific = /(?:ورشة|ورش\s+عمل|تدريب(?:ية|ي)?)/i.test(compact);
+    const def = isWorkshopSpecific
+      ? ALL_REPORT_TEMPLATE_DEFINITIONS["workshop-plan"]!
+      : ALL_REPORT_TEMPLATE_DEFINITIONS["action-plan"]!;
     return {
-      documentKind: "execution_report",
+      documentKind: "workshop_plan",
+      timeIntent: "prospective",
       templateId: def.id,
       templateLabel: def.label,
-      rationaleAr: "تم اختيار «تقرير تنفيذ ورشة» لأن الوصف يشير إلى تنفيذ ورشة تدريبية أو تعليمية.",
+      rationaleAr: isWorkshopSpecific
+        ? "تم اختيار «خطة ورشة» لأن المدخل يصف تخطيطًا مستقبليًا لورشة ولم يُسجّل تنفيذ فعلي بعد."
+        : "تم اختيار «خطة عمل / برنامج» لأن المدخل يصف تخطيطًا مستقبليًا يشمل الاحتياج والإجراء والمسؤول والموعد ومؤشر المتابعة دون افتراض تنفيذ فعلي.",
+      needsClarification: false,
     };
   }
-  if (/اجتماع|محضر|لجنة/.test(normalized)) {
-    const def = REPORT_TEMPLATE_DEFINITIONS["meeting-report"]!;
+
+  // 2. Route specialized document structures first (most specific to least specific; no greedy keyword hijacks).
+  if (/(?:تقرير\s+(?:قياس\s+)?[أا]ثر|قياس\s+[أا]ثر\s+(?:برنامج|تدخل|مبادرة|خطة))/i.test(compact)) {
+    const def = ALL_REPORT_TEMPLATE_DEFINITIONS["impact-report"]!;
     return {
       documentKind: "execution_report",
+      timeIntent: "retrospective",
       templateId: def.id,
       templateLabel: def.label,
-      rationaleAr: "تم اختيار «محضر/تقرير اجتماع» لملاءمته لبنود الحضور والقرارات.",
+      rationaleAr: "تم اختيار «تقرير قياس أثر» لإبراز أساس المقارنة القبلي/البعدي وحدودها وأداة القياس دون تحويل الهدف إلى نتيجة.",
+      needsClarification: false,
     };
   }
-  if (/زيارة|صفية|ميدانية|إشرافية/.test(normalized)) {
+
+  if (/(?:بطاقة\s+(?:تنفيذ\s+)?(?:نشاط|فعالية|برنامج))/i.test(compact)) {
+    const def = ALL_REPORT_TEMPLATE_DEFINITIONS["activity-card"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: "retrospective",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «بطاقة نشاط موجزة» لتمييزها بنيويًا عن التقرير السردي المطوّل.",
+      needsClarification: false,
+    };
+  }
+  if (/(?:مجتمع(?:ات)?\s+(?:ال)?تعلم\s+(?:ال)?مهني(?:ة)?|\bPLC\b)/i.test(compact)) {
+    const def = REPORT_TEMPLATE_DEFINITIONS["plc-minutes"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: "retrospective",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «محضر مجتمع تعلم مهني PLC» للحفاظ على بنية المهارة المستهدفة وبيانات الطلاب والتدخلات المتفق عليها.",
+      needsClarification: false,
+    };
+  }
+
+  if (/(?:بحث\s+الدرس|الدرس\s+البحثي|lesson\s+study)/i.test(compact)) {
+    const def = REPORT_TEMPLATE_DEFINITIONS["lesson-study"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: "retrospective",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «تقرير بحث الدرس» لاحتوائه على تصميم الدرس ونتائج الملاحظة الصفية وتعديلات الدورة القادمة.",
+      needsClarification: false,
+    };
+  }
+
+  if (/(?:بحث\s+[إا]جرائي|action\s+research)/i.test(compact)) {
+    const def = REPORT_TEMPLATE_DEFINITIONS["action-research"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: "retrospective",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «ملخص بحث إجرائي» لتمثيل المشكلة التربوية وأسئلة البحث والتدخل وأدوات القياس.",
+      needsClarification: false,
+    };
+  }
+
+  if (/(?:[إا]ستراتيجي(?:ة|ات))/i.test(compact)) {
+    const def = REPORT_TEMPLATE_DEFINITIONS["strategy-report"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: "retrospective",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «تقرير تطبيق استراتيجية تدريس» لملاءمته لتوثيق اسم الاستراتيجية والدرس وتفاعل الطلاب ومؤشرات الأثر.",
+      needsClarification: false,
+    };
+  }
+
+  if (/(?:تقرير\s+تعليمي|تقرير\s+تربوي|تقرير\s+[إا]نجاز\s+(?:[أا]سبوعي|فصلي|شهري))/i.test(compact)) {
+    const def = REPORT_TEMPLATE_DEFINITIONS["educational-report"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: "retrospective",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «تقرير تعليمي شامل» لملاءمته لتفصيل المجال التعليمي والمنجزات والتحديات.",
+      needsClarification: false,
+    };
+  }
+
+  if (/(?:زيار(?:ة|ات)|ملاحظة\s+صفية|تقويم\s+درس)/i.test(compact)) {
     const def = REPORT_TEMPLATE_DEFINITIONS["visit-report"]!;
     return {
       documentKind: "execution_report",
+      timeIntent: "retrospective",
       templateId: def.id,
       templateLabel: def.label,
       rationaleAr: "تم اختيار «تقرير زيارة» لاحتوائه على حقول الصف والملاحظات والإيجابيات.",
+      needsClarification: false,
     };
   }
-  if (/مبادرة/.test(normalized)) {
+
+  if (/(?:اجتماع|محضر|لجنة|مجلس\s+مدرس)/i.test(compact)) {
+    const def = REPORT_TEMPLATE_DEFINITIONS["meeting-report"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: "retrospective",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «محضر/تقرير اجتماع» لملاءمته لبنود الحضور والقرارات.",
+      needsClarification: false,
+    };
+  }
+
+  if (/(?:ورشة|ورش\s+عمل|تدريب(?:ية|ي)?|درس\s+تطبيقي|حصة\s+تطبيقية)/i.test(compact)) {
+    const def = REPORT_TEMPLATE_DEFINITIONS["workshop-report"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: "retrospective",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «تقرير ورشة» لأن الوصف يشير إلى تنفيذ ورشة تدريبية أو تعليمية.",
+      needsClarification: false,
+    };
+  }
+
+  if (/(?:مبادرة|مبادرات)/i.test(compact)) {
     const def = REPORT_TEMPLATE_DEFINITIONS["initiative-report"]!;
     return {
       documentKind: "execution_report",
+      timeIntent: "retrospective",
       templateId: def.id,
       templateLabel: def.label,
       rationaleAr: "تم اختيار «تقرير مبادرة» لتمثيل الأنشطة والمخرجات.",
+      needsClarification: false,
     };
   }
-  if (/برنامج/.test(normalized)) {
+
+  if (/(?:برنامج|تقرير\s+(?:تنفيذ\s+)?(?:نشاط|فعالية)|تفعيل\s+يوم)/i.test(compact)) {
     const def = REPORT_TEMPLATE_DEFINITIONS["program-report"]!;
     return {
       documentKind: "execution_report",
+      timeIntent: "retrospective",
       templateId: def.id,
       templateLabel: def.label,
       rationaleAr: "تم اختيار «تقرير برنامج» لملاءمته لتفصيل الأهداف وخطوات التنفيذ.",
+      needsClarification: false,
     };
   }
 
-  const def = REPORT_TEMPLATE_DEFINITIONS["custom"]!;
+  // 3. Explicit general report or execution statement routes to "custom".
+  if (
+    compact.length < 4 ||
+    hasExplicitReportPrefix ||
+    hasExecutionSignal ||
+    /(?:توثيق|خطاب|شكر|تقدير|تغطية)/i.test(compact)
+  ) {
+    const def = REPORT_TEMPLATE_DEFINITIONS["custom"]!;
+    return {
+      documentKind: "execution_report",
+      timeIntent: hasExecutionSignal ? "retrospective" : "ambiguous",
+      templateId: def.id,
+      templateLabel: def.label,
+      rationaleAr: "تم اختيار «تقرير عام» لمرونته عندما تكون المدخلات عامة أو مختصرة.",
+      needsClarification: false,
+    };
+  }
+
+  // 4. Bare topic title without document kind or tense (e.g., "أسبوع القراءة") -> single concise clarification.
   return {
     documentKind: "execution_report",
-    templateId: def.id,
-    templateLabel: def.label,
-    rationaleAr: "تم اختيار «تقرير عام» لمرونته عندما تكون المدخلات عامة أو مختصرة.",
+    timeIntent: "ambiguous",
+    templateId: CLARIFY_TEMPLATE_ID,
+    templateLabel: "تحديد نوع المستند المطلوب",
+    rationaleAr: `${CLARIFY_QUESTION_AR} لم يُفترض تنفيذ فعلي أو تاريخ أو حضور قبل اختيارك.`,
+    needsClarification: true,
+    clarificationQuestionAr: CLARIFY_QUESTION_AR,
+    clarificationOptions: [
+      { id: "workshop-plan", labelAr: "خطة (قبل التنفيذ)", documentKind: "workshop_plan" },
+      { id: "program-report", labelAr: "بطاقة نشاط / برنامج", documentKind: "execution_report" },
+      { id: "custom", labelAr: "تقرير عن التنفيذ", documentKind: "execution_report" },
+    ],
   };
 }
 
-function buildDeterministicFields(input: {
+export type DeterministicDetectedDateInput = PdfProvenanceResult["detectedDates"][number] &
+  Partial<Pick<ClassifiedDetectedDate, "dateKind" | "calendar" | "labelAr" | "isEventDateCandidate">>;
+
+export type DeterministicProvenanceInput = Pick<PdfProvenanceResult, "metrics" | "conflicts"> & {
+  detectedDates: DeterministicDetectedDateInput[];
+  quarantinedItems?: QuarantinedExtractionItem[];
+};
+
+function normalizeAndValidateDateInput(rawDate?: string): { isoDate: string; invalidRaw?: string } {
+  const trimmed = rawDate?.trim();
+  if (!trimmed) return { isoDate: "" };
+  const normalized = normalizeArabicNumerals(trimmed);
+  const match = /^((?:19|20|13|14|15)\d{2})[-/](\d{1,2})[-/](\d{1,2})$/.exec(normalized);
+  if (!match) {
+    return { isoDate: "", invalidRaw: trimmed };
+  }
+  const isoCandidate = `${match[1]}-${match[2]!.padStart(2, "0")}-${match[3]!.padStart(2, "0")}`;
+  if (!isValidIsoCalendarDate(isoCandidate)) {
+    return { isoDate: "", invalidRaw: trimmed };
+  }
+  return { isoDate: isoCandidate };
+}
+
+function selectEventDateFromProvenance(
+  detectedDates: DeterministicProvenanceInput["detectedDates"] | undefined,
+  documentKind: "execution_report" | "workshop_plan",
+): string {
+  if (!detectedDates || detectedDates.length === 0) return "";
+  const validCandidates = detectedDates.filter(d => {
+    if (!isValidIsoCalendarDate(d.isoDate)) return false;
+    const kind = d.dateKind ?? "unknown";
+    if (kind === "print" || kind === "issue" || kind === "creation" || kind === "approval") {
+      return false;
+    }
+    if (d.isEventDateCandidate === false) return false;
+    return true;
+  });
+
+  if (validCandidates.length === 0) return "";
+  if (documentKind === "workshop_plan") {
+    return (
+      validCandidates.find(d => d.dateKind === "scheduled")?.isoDate ??
+      validCandidates.find(d => d.dateKind === "execution")?.isoDate ??
+      validCandidates.find(d => !d.dateKind || d.dateKind === "unknown")?.isoDate ??
+      ""
+    );
+  }
+  return (
+    validCandidates.find(d => d.dateKind === "execution")?.isoDate ??
+    validCandidates.find(d => !d.dateKind || d.dateKind === "unknown")?.isoDate ??
+    ""
+  );
+}
+
+function parseMetricOverrideValue(
+  rawOverride: string,
+  fallbackDenominator?: number,
+): {
+  valid: boolean;
+  numerator?: number;
+  denominator?: number;
+  percent?: number;
+  formattedValue: string;
+  isRatio: boolean;
+} {
+  const trimmed = rawOverride.trim();
+  const normalized = normalizeArabicNumerals(trimmed);
+  const ratioMatch = /(\d+)\s*(?:\/|من\s+(?:أصل\s+)?)\s*(\d+)/.exec(normalized);
+  if (ratioMatch) {
+    const numerator = Number(ratioMatch[1]);
+    const denominator = Number(ratioMatch[2]);
+    if (
+      !Number.isSafeInteger(numerator) ||
+      !Number.isSafeInteger(denominator) ||
+      numerator < 0 ||
+      denominator <= 0 ||
+      numerator > denominator
+    ) {
+      return { valid: false, formattedValue: trimmed, isRatio: true };
+    }
+    const percent = Math.round((numerator / denominator) * 1000) / 10;
+    return {
+      valid: true,
+      numerator,
+      denominator,
+      percent,
+      formattedValue: `${numerator}/${denominator} (${percent}%)`,
+      isRatio: true,
+    };
+  }
+
+  if (/^\d+$/.test(normalized)) {
+    const numerator = Number(normalized);
+    if (!Number.isSafeInteger(numerator) || numerator < 0) {
+      return { valid: false, formattedValue: trimmed, isRatio: false };
+    }
+    if (fallbackDenominator !== undefined) {
+      if (fallbackDenominator <= 0 || numerator > fallbackDenominator) {
+        return { valid: false, formattedValue: trimmed, isRatio: true };
+      }
+      const percent = Math.round((numerator / fallbackDenominator) * 1000) / 10;
+      return {
+        valid: true,
+        numerator,
+        denominator: fallbackDenominator,
+        percent,
+        formattedValue: `${numerator}/${fallbackDenominator} (${percent}%)`,
+        isRatio: true,
+      };
+    }
+    return {
+      valid: true,
+      numerator,
+      formattedValue: String(numerator),
+      isRatio: false,
+    };
+  }
+
+  return { valid: true, formattedValue: trimmed, isRatio: false };
+}
+
+export function buildDeterministicFields(input: {
   promptText: string;
   documentKind: "execution_report" | "workshop_plan";
   templateId: string;
   executionDate?: string;
   audience?: string;
   impactNote?: string;
-  provenance?: PdfProvenanceResult;
+  provenance?: DeterministicProvenanceInput;
   confirmedMetricIds?: string[];
   overrides?: Record<string, string>;
 }): {
@@ -387,20 +687,85 @@ function buildDeterministicFields(input: {
 } {
   const cleanPrompt = input.promptText.trim();
   const isAmbiguousOrEmpty = cleanPrompt.length < 4;
+  const isClarificationMode = input.templateId === CLARIFY_TEMPLATE_ID;
+
+  const explicitDateCheck = normalizeAndValidateDateInput(input.executionDate);
   const resolvedDate =
-    input.executionDate?.trim() ||
-    input.provenance?.detectedDates[0]?.isoDate ||
-    "";
+    explicitDateCheck.isoDate ||
+    (isClarificationMode ? "" : selectEventDateFromProvenance(input.provenance?.detectedDates, input.documentKind));
 
   const metricsToUse: ExtractedMetricProposal[] = (input.provenance?.metrics ?? []).filter(m =>
     !input.confirmedMetricIds || input.confirmedMetricIds.length === 0 || input.confirmedMetricIds.includes(m.key),
   );
 
-  const attendanceMetric = metricsToUse.find(m => m.key === "attendance_ratio") ?? metricsToUse[0];
-  const metricSummaryParts = metricsToUse.map(m => {
-    const overrideVal = input.overrides?.[m.key];
-    return overrideVal ? `${m.label}: ${overrideVal}` : `${m.label}: ${m.formattedValue} (مرجع: صفحة ${m.provenance.page})`;
-  });
+  const conflictKeySet = new Set((input.provenance?.conflicts ?? []).map(c => c.key));
+
+  // R01: NEVER fall back from attendance_ratio to metricsToUse[0] (completion ratios must never populate attendance).
+  const attendanceMetric = metricsToUse.find(m => m.key === "attendance_ratio");
+  const hasAttendanceConflict = Boolean(
+    attendanceMetric?.conflicts?.length || conflictKeySet.has("attendance_ratio"),
+  );
+  const rawAttendanceOverride = input.overrides?.attendance_ratio?.trim();
+
+  let resolvedParticipantsCount: number | undefined;
+  let invalidAttendanceOverride = false;
+  if (!isClarificationMode) {
+    if (rawAttendanceOverride) {
+      const parsed = parseMetricOverrideValue(rawAttendanceOverride, attendanceMetric?.denominator);
+      if (parsed.valid && parsed.numerator !== undefined && Number.isSafeInteger(parsed.numerator)) {
+        resolvedParticipantsCount = parsed.numerator;
+      } else {
+        invalidAttendanceOverride = true;
+      }
+    } else if (!hasAttendanceConflict && attendanceMetric) {
+      const num = attendanceMetric.numerator;
+      const den = attendanceMetric.denominator;
+      const isValidRatio =
+        num !== undefined &&
+        Number.isSafeInteger(num) &&
+        num >= 0 &&
+        (den === undefined || (Number.isSafeInteger(den) && den > 0 && num <= den));
+      if (isValidRatio) {
+        resolvedParticipantsCount = num;
+      }
+    }
+  }
+
+  const metricSummaryParts: string[] = [];
+  const unresolvedMetricKeys = new Set<string>();
+  for (const m of metricsToUse) {
+    const isConflicted = Boolean(m.conflicts?.length || conflictKeySet.has(m.key));
+    const overrideVal = input.overrides?.[m.key]?.trim();
+    if (overrideVal) {
+      const parsed = parseMetricOverrideValue(overrideVal, m.denominator);
+      if (parsed.valid) {
+        metricSummaryParts.push(`${m.label}: ${parsed.formattedValue}`);
+      } else {
+        unresolvedMetricKeys.add(m.key);
+      }
+      continue;
+    }
+    if (isConflicted) {
+      unresolvedMetricKeys.add(m.key);
+      continue;
+    }
+    if (
+      m.numerator !== undefined &&
+      m.denominator !== undefined &&
+      (m.denominator <= 0 || m.numerator < 0 || m.numerator > m.denominator)
+    ) {
+      continue;
+    }
+    metricSummaryParts.push(`${m.label}: ${m.formattedValue} (مرجع: صفحة ${m.provenance.page})`);
+  }
+
+  // If user supplied an explicit attendance_ratio override without an extracted attendance metric, still reflect it cleanly.
+  if (rawAttendanceOverride && !attendanceMetric && !invalidAttendanceOverride) {
+    const parsed = parseMetricOverrideValue(rawAttendanceOverride);
+    if (parsed.valid) {
+      metricSummaryParts.push(`نسبة الحضور / المشاركة: ${parsed.formattedValue}`);
+    }
+  }
 
   const cleanAudience = input.audience?.trim()
     ? stripReportAssistantPii(assertNoForbiddenMinistryClaim(input.audience.trim(), "الفئة المستهدفة")).sanitized
@@ -417,6 +782,13 @@ function buildDeterministicFields(input: {
   const impactValue = hasMeasuredImpact ? cleanImpactRaw! : UNMEASURED_IMPACT_LABEL;
 
   const missingQuestions: AssistantDraftProposal["missingQuestions"] = [];
+  if (isClarificationMode) {
+    missingQuestions.push({
+      key: "documentKind",
+      labelAr: CLARIFY_QUESTION_AR,
+      required: true,
+    });
+  }
   if (isAmbiguousOrEmpty) {
     missingQuestions.push({
       key: "summary",
@@ -424,14 +796,42 @@ function buildDeterministicFields(input: {
       required: true,
     });
   }
-  if (!resolvedDate && input.documentKind === "execution_report") {
+  if (explicitDateCheck.invalidRaw) {
+    missingQuestions.push({
+      key: "executionDate",
+      labelAr: `التاريخ المدخل (${explicitDateCheck.invalidRaw}) غير صالح تقويميًا؛ يرجى إدخال تاريخ صحيح`,
+      required: true,
+    });
+  } else if (!resolvedDate && input.documentKind === "execution_report" && !isClarificationMode) {
     missingQuestions.push({
       key: "executionDate",
       labelAr: "تاريخ التنفيذ الفعلي غير مذكور في المدخلات؛ يرجى تحديده",
       required: true,
     });
   }
-  if (!hasMeasuredImpact) {
+  if (invalidAttendanceOverride) {
+    missingQuestions.push({
+      key: "attendance_ratio",
+      labelAr: "قيمة الحضور المعدّلة غير منطقية (البسط أكبر من المقام)؛ يرجى إدخال نسبة صحيحة",
+      required: true,
+    });
+  } else if (unresolvedMetricKeys.has("attendance_ratio")) {
+    missingQuestions.push({
+      key: "attendance_ratio",
+      labelAr: "يوجد تعارض في بيانات الحضور المستخرجة؛ اختر القيمة المعتمدة صراحةً قبل الاعتماد",
+      required: true,
+    });
+  }
+  if (input.provenance?.quarantinedItems && input.provenance.quarantinedItems.length > 0) {
+    for (const item of input.provenance.quarantinedItems) {
+      missingQuestions.push({
+        key: item.key ?? item.kind,
+        labelAr: item.reasonAr,
+        required: true,
+      });
+    }
+  }
+  if (!hasMeasuredImpact && !isClarificationMode) {
     missingQuestions.push({
       key: "impact",
       labelAr: "هل أُجري قياس أثر بعدي؟ يبقى الحقل «لم يُقَس» حتى يُسجَّل قياس فعلي",
@@ -441,44 +841,116 @@ function buildDeterministicFields(input: {
 
   const fields: Record<string, ReportFieldValue> = {};
   if (!isAmbiguousOrEmpty) {
-    fields.summary =
-      input.documentKind === "workshop_plan"
-        ? `خطة مقترحة (قبل التنفيذ): ${cleanPrompt}`
-        : cleanPrompt;
+    const shortTitle = cleanPrompt.slice(0, 80);
+    fields.summary = isClarificationMode
+      ? `مسودة مبدئية بعنوان «${cleanPrompt}» — حدّد نوع المستند (خطة، بطاقة نشاط، أو تقرير تنفيذ) قبل إثبات أي تنفيذ.`
+      : input.documentKind === "workshop_plan"
+        ? `خطة مقترحة (قبل التنفيذ): ${cleanPrompt}\n— تُنظّم هذه المسودة محاور الإعداد المقترحة دون افتراض تنفيذ فعلي أو تاريخ أو حضور قبل الإقرار.`
+        : cleanPrompt.length <= 80
+          ? `مسودة تقرير تنفيذ: ${cleanPrompt} — راجع المحاور وأكمل التفاصيل الموثقة (تاريخ التنفيذ، الحضور الفعلي، والمخرجات) دون افتراض قيم مجهولة.`
+          : cleanPrompt;
+    fields.objectives = isClarificationMode
+      ? `تحديد الهدف الرئيس لـ «${shortTitle}» بعد اختيار نوع المستند المناسب (خطة، بطاقة نشاط، أو تقرير تنفيذ).`
+      : input.documentKind === "workshop_plan"
+        ? `1. تحديد الهدف الرئيس لـ «${shortTitle}».\n2. تهيئة الأنشطة والمواد التدريبية المناسبة للفئة المستهدفة قبل التنفيذ.`
+        : `1. توثيق أهداف «${shortTitle}» كما نُفّذت فعليًا.\n2. ربط المخرجات بالشواهد المعتمدة دون افتراض أرقام غير موثقة.`;
     if (cleanAudience) {
       fields.audience = cleanAudience;
     }
-    if (input.documentKind === "workshop_plan") {
-      fields.implementation = "خطة عمل مقترحة قيد الإعداد ولم يُثبت تنفيذها بعد.";
+    if (isClarificationMode) {
+      // Do not imply actual execution, dates, or counts in clarification mode.
+      fields.results = "بانتظار تحديد نوع المستند (خطة أو بطاقة نشاط أو تقرير تنفيذ)؛ لم تُفترض نتائج أو أعداد حضور.";
+    } else if (input.documentKind === "workshop_plan") {
+      fields.implementation =
+        "خطة عمل مقترحة قيد الإعداد ولم يُثبت تنفيذها بعد:\n- تحديد الموعد المستهدف ومكان التنفيذ.\n- تجهيز المحتوى التدريبي وأدوات التحقق.";
       fields.results = "لم تُسجّل نتائج تنفيذ بعد (مرحلة التخطيط).";
-    } else if (metricSummaryParts.length > 0) {
-      fields.results = metricSummaryParts.join("\n");
+      fields.recommendations = "مراجعة الخطة واعتماد الموعد والفئة المستهدفة قبل البدء بالتنفيذ.";
+    } else {
+      fields.implementation =
+        "خطوات التنفيذ الفعلية (قابلة للتحرير والاستكمال):\n- التهيئة والتعريف بمحاور التنفيذ.\n- تطبيق الأنشطة العملية وتوثيق الشواهد الفعلية.";
+      fields.results =
+        metricSummaryParts.length > 0
+          ? metricSummaryParts.join("\n")
+          : "المخرجات والنتائج المرصودة (قابلة للتحرير): أضف المخرجات الفعلية المدعومة بالشواهد؛ لم تُحتسب أعداد حضور أو نتائج غير مذكورة.";
+      fields.recommendations = "توصيات ما بعد التنفيذ: توثيق أداة قياس الأثر البعدي وتحديد خطوات المتابعة.";
     }
   }
   fields.impact = impactValue;
 
-  if (input.templateId === "workshop-report" || input.templateId === "workshop-plan") {
-    if (!isAmbiguousOrEmpty) {
-      fields.workshopTitle = cleanPrompt.slice(0, 120);
+  if (!isClarificationMode) {
+    if (input.templateId === "action-plan") {
+      if (!isAmbiguousOrEmpty) {
+        fields.need = `تحديد الاحتياج التعليمي المرتبط بـ «${cleanPrompt.slice(0, 120)}» استنادًا إلى بيانات التشخيص.`;
+        fields.actionPlan = "خطوات التنفيذ المقترحة قبل البدء (تُستكمل قبل التنفيذ دون افتراض إنجاز فعلي).";
+        fields.followUpIndicator = "مؤشر متابعة قابل للقياس يُحدد قبل التنفيذ.";
+      }
+      if (resolvedDate) {
+        fields.scheduledDate = resolvedDate;
+      }
+    } else if (input.templateId === "activity-card") {
+      if (!isAmbiguousOrEmpty) {
+        fields.activityName = cleanPrompt.slice(0, 120);
+        fields.briefSummary = `بطاقة نشاط موجزة لـ «${cleanPrompt.slice(0, 120)}» — أضف تاريخ التنفيذ الفعلي والمنفذ وعدد المستفيدين الموثّق.`;
+      }
+      if (resolvedDate) {
+        fields.executionDate = resolvedDate;
+      }
+    } else if (input.templateId === "impact-report") {
+      if (!isAmbiguousOrEmpty) {
+        fields.programTitle = cleanPrompt.slice(0, 120);
+        fields.comparisonBaseline = "أدخل نتائج القياس القبلي والبعدي المتكافئ (لا يُحوَّل الهدف إلى نتيجة مقاسة).";
+        fields.comparisonLimits = "وضّح حجم العينة والمستبعدين (كالغائبين) وحدود التعميم.";
+        fields.measuredOutcome = impactValue;
+      }
+      if (resolvedDate) {
+        fields.executionDate = resolvedDate;
+      }
+    } else if (input.templateId === "workshop-report" || input.templateId === "workshop-plan") {
+      if (!isAmbiguousOrEmpty) {
+        fields.workshopTitle = cleanPrompt.slice(0, 120);
+        if (input.templateId === "workshop-plan") {
+          fields.need = `تحديد الاحتياج التدريبي لـ «${cleanPrompt.slice(0, 120)}».`;
+          fields.actionPlan = "إعداد محاور الورشة وموادها وأداة التحقق قبل موعد التنفيذ.";
+          fields.followUpIndicator = "مؤشر متابعة التطبيق بعد تنفيذ الورشة.";
+        }
+      }
+      if (resolvedDate) {
+        fields.workshopDate = resolvedDate;
+        if (input.templateId === "workshop-plan") fields.scheduledDate = resolvedDate;
+      }
+      if (resolvedParticipantsCount !== undefined && Number.isSafeInteger(resolvedParticipantsCount)) {
+        fields.participantsCount = resolvedParticipantsCount;
+      }
+    } else if (input.templateId === "program-report" && resolvedDate) {
+      fields.executionDate = resolvedDate;
+    } else if (input.templateId === "strategy-report") {
+      if (!isAmbiguousOrEmpty) fields.strategyName = cleanPrompt.slice(0, 120);
+      if (resolvedDate) fields.executionDate = resolvedDate;
+    } else if (input.templateId === "initiative-report" && resolvedDate) {
+      fields.initiativeDate = resolvedDate;
+    } else if (input.templateId === "meeting-report") {
+      if (resolvedDate) fields.meetingDate = resolvedDate;
+      if (!isAmbiguousOrEmpty) {
+        fields.decisions = "القرارات المعتمدة في الاجتماع (تُوثّق كما أُقرت فعليًا).";
+        fields.decisionOwners = ["تحديد المسؤول عن كل قرار وموعد المتابعة"];
+      }
+    } else if (input.templateId === "visit-report" && resolvedDate) {
+      fields.visitDate = resolvedDate;
+    } else if (input.templateId === "plc-minutes") {
+      if (!isAmbiguousOrEmpty) fields.plcTitle = cleanPrompt.slice(0, 120);
+      if (resolvedDate) fields.sessionDate = resolvedDate;
+    } else if (input.templateId === "lesson-study") {
+      if (!isAmbiguousOrEmpty) fields.studyTopic = cleanPrompt.slice(0, 120);
+      if (resolvedDate) fields.studyDate = resolvedDate;
+    } else if (input.templateId === "action-research") {
+      if (!isAmbiguousOrEmpty) fields.researchTitle = cleanPrompt.slice(0, 120);
+    } else if (input.templateId === "educational-report" && resolvedDate) {
+      fields.reportDate = resolvedDate;
     }
-    if (resolvedDate) {
-      fields.workshopDate = resolvedDate;
-    }
-    if (attendanceMetric?.numerator !== undefined && Number.isSafeInteger(attendanceMetric.numerator)) {
-      fields.participantsCount = attendanceMetric.numerator;
-    }
-  } else if (input.templateId === "program-report" && resolvedDate) {
-    fields.executionDate = resolvedDate;
-  } else if (input.templateId === "initiative-report" && resolvedDate) {
-    fields.initiativeDate = resolvedDate;
-  } else if (input.templateId === "meeting-report" && resolvedDate) {
-    fields.meetingDate = resolvedDate;
-  } else if (input.templateId === "visit-report" && resolvedDate) {
-    fields.visitDate = resolvedDate;
   }
 
   // Filter strictly to defined fields in template
-  const templateDef = REPORT_TEMPLATE_DEFINITIONS[input.templateId] ?? REPORT_TEMPLATE_DEFINITIONS.custom;
+  const templateDef = ALL_REPORT_TEMPLATE_DEFINITIONS[input.templateId] ?? REPORT_TEMPLATE_DEFINITIONS.custom;
   const allowedKeys = new Set(templateDef.fields.map(f => f.key));
   const filteredFields: Record<string, ReportFieldValue> = {};
   for (const [k, v] of Object.entries(fields)) {
@@ -492,6 +964,44 @@ function buildDeterministicFields(input: {
     impactStatus: hasMeasuredImpact ? "measured" : "unmeasured",
     missingQuestions,
   };
+}
+
+/**
+ * NEW-09 / K03 / P4.1: Post-LLM anti-hallucination grounding guard for title-only input.
+ * Rejects live LLM narrative refinements that fabricate dates, counts, percentages,
+ * or measured-impact claims absent from the user's source prompt.
+ */
+export function validateTitleOnlyLlmGrounding(
+  promptText: string,
+  candidateSummary: string,
+): { grounded: boolean; reason?: string } {
+  const prompt = String(promptText ?? "");
+  const candidate = String(candidateSummary ?? "");
+
+  const promptHasDate =
+    /(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|(?:14[345]\d|20[23]\d)\s*(?:هـ|م)?)/.test(prompt);
+  const candidateHasDate =
+    /(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|(?:14[345]\d|20[23]\d)\s*(?:هـ|م)?)/.test(candidate);
+  if (!promptHasDate && candidateHasDate) {
+    return { grounded: false, reason: "fabricated_date" };
+  }
+
+  const promptHasNumbers = /[0-9٠-٩۰-۹]+/.test(prompt);
+  const candidateHasCountOrPct =
+    /(?:[0-9٠-٩۰-۹]+\s*(?:%|٪|طالب|طالبة|معلم|معلمة|مشارك|مشاركة|متدرب|متدربة|مستفيد|مستفيدة|ساعة|ساعات|يوم|أيام))/.test(candidate);
+  if (!promptHasNumbers && candidateHasCountOrPct) {
+    return { grounded: false, reason: "fabricated_count_or_percentage" };
+  }
+
+  const promptHasMeasuredImpact =
+    /(?:قياس\s*الأثر|استبانة|اختبار\s*بعدي|ارتفعت?\s*بنسبة|تحسّن\s*بنسبة|نتيجة\s*القياس)/.test(prompt);
+  const candidateClaimsMeasuredImpact =
+    /(?:ارتفع(?:ت)?\s*(?:نسبة|مستوى)|تحسّن(?:ت)?\s*بنسبة|أثبت(?:ت)?\s*نتائج\s*القياس|حقق(?:ت)?\s*نسبة\s*رضا)/.test(candidate);
+  if (!promptHasMeasuredImpact && candidateClaimsMeasuredImpact) {
+    return { grounded: false, reason: "fabricated_measured_impact" };
+  }
+
+  return { grounded: true };
 }
 
 async function maybeRefineNarrativeWithLlm(params: {
@@ -547,8 +1057,16 @@ async function maybeRefineNarrativeWithLlm(params: {
     const content = response.choices?.[0]?.message?.content;
     if (typeof content === "string" && content.trim().length > 0) {
       const stripped = stripReportAssistantPii(content.trim()).sanitized;
-      if (stripped && !hasForbiddenMinistryClaim(stripped)) {
+      const grounding = validateTitleOnlyLlmGrounding(params.promptText, stripped);
+      if (stripped && !hasForbiddenMinistryClaim(stripped) && grounding.grounded) {
         return { aiMode: "live", manualFallback: false, summaryEnhancement: stripped };
+      }
+      if (!grounding.grounded) {
+        return {
+          aiMode: "manual",
+          manualFallback: true,
+          warningAr: "تم رفض صياغة مزود الذكاء الاصطناعي لاحتوائها على بيانات غير مذكورة في المدخلات، وأُبقيت المسودة المنظمة يدويًا.",
+        };
       }
     }
     return {
@@ -592,6 +1110,8 @@ export async function prepareAssistantDraft(
     simulateError?: "429" | "503";
     idempotencyKey?: string;
     reportIdentity?: Record<string, unknown>;
+    confirmedMetricIds?: string[];
+    overrides?: Record<string, string>;
   },
 ): Promise<AssistantDraftProposal> {
   const cached = readIdempotency<AssistantDraftProposal>(userId, "prepareDraft", input.idempotencyKey);
@@ -626,7 +1146,7 @@ export async function prepareAssistantDraft(
         : (referencePii ?? promptPii).summary.noticeAr,
   };
 
-  let provenance: PdfProvenanceResult | undefined;
+  let provenance: ExtendedPdfProvenanceResult | undefined;
   if (input.pdfBase64) {
     const buffer = Buffer.from(input.pdfBase64, "base64");
     provenance = await extractDigitalPdfProvenance({ buffer, fileSizeBytes: buffer.byteLength });
@@ -639,6 +1159,12 @@ export async function prepareAssistantDraft(
     provenance = stripProvenancePii(provenance);
   }
 
+  const sanitizedOverrides = input.overrides
+    ? Object.fromEntries(
+        Object.entries(input.overrides).map(([k, v]) => [k, stripReportAssistantPii(v).sanitized]),
+      )
+    : undefined;
+
   const promptClean = promptPii.sanitized;
   const selection = selectTemplateAndKind(promptClean, input.templateId);
   const { fields, impactStatus, missingQuestions } = buildDeterministicFields({
@@ -649,6 +1175,8 @@ export async function prepareAssistantDraft(
     audience: audiencePii?.sanitized,
     impactNote: impactPii?.sanitized,
     provenance,
+    confirmedMetricIds: input.confirmedMetricIds,
+    overrides: sanitizedOverrides,
   });
   assertNoForbiddenMinistryClaimDeep(fields, "محتوى المستند");
 
@@ -657,11 +1185,16 @@ export async function prepareAssistantDraft(
     promptText: promptClean,
     templateLabel: selection.templateLabel,
     documentKind: selection.documentKind,
-    manualFallback: input.manualFallback,
+    manualFallback: input.manualFallback || selection.needsClarification,
     simulateError: input.simulateError,
   });
 
-  if (aiOutcome.summaryEnhancement && typeof fields.summary === "string" && fields.summary.length > 0) {
+  if (
+    !selection.needsClarification &&
+    aiOutcome.summaryEnhancement &&
+    typeof fields.summary === "string" &&
+    fields.summary.length > 0
+  ) {
     fields.summary = aiOutcome.summaryEnhancement;
   }
 
@@ -672,10 +1205,55 @@ export async function prepareAssistantDraft(
   if (provenance && provenance.conflicts.length > 0) {
     warningParts.push("تم رصد تعارض رقمي بين مواضع في المستند؛ يرجى مراجعته وتحديد القيمة المعتمدة.");
   }
+  if (provenance && provenance.quarantinedItems.length > 0) {
+    warningParts.push(provenance.quarantinedItems.map(item => item.reasonAr).join(" "));
+  }
+
+  const profileAttributions: AssistantDraftProposal["profileAttributions"] = [];
+  if (input.reportIdentity && typeof input.reportIdentity === "object") {
+    const idObj = input.reportIdentity as Record<string, unknown>;
+    if (typeof idObj.schoolName === "string" && idObj.schoolName.trim()) {
+      profileAttributions.push({
+        field: "schoolName",
+        value: idObj.schoolName.trim(),
+        sourceAr: "ملف المدرسة الموثّق في حساب المستخدم",
+      });
+    }
+    if (typeof idObj.reportPreparer === "string" && idObj.reportPreparer.trim()) {
+      profileAttributions.push({
+        field: "reportPreparer",
+        value: idObj.reportPreparer.trim(),
+        sourceAr: "الملف المهني الموثّق للمستخدم",
+      });
+    }
+    if (typeof idObj.schoolPrincipal === "string" && idObj.schoolPrincipal.trim()) {
+      profileAttributions.push({
+        field: "schoolPrincipal",
+        value: idObj.schoolPrincipal.trim(),
+        sourceAr: "بيانات إدارة المدرسة الموثّقة",
+      });
+    }
+  }
+
+  const documentTypeCategory: AssistantDraftProposal["documentTypeCategory"] =
+    selection.templateId === "action-plan" || selection.templateId === "workshop-plan"
+      ? "plan"
+      : selection.templateId === "activity-card"
+        ? "activity_card"
+        : selection.templateId === "impact-report"
+          ? "impact_report"
+          : selection.templateId === "meeting-report" || selection.templateId === "plc-minutes"
+            ? "meeting_minutes"
+            : selection.templateId === "custom"
+              ? "custom"
+              : "execution_report";
+  const documentCreationDate = new Date().toISOString().slice(0, 10);
 
   const result: AssistantDraftProposal = {
     intent: input.intent ?? "write_from_inputs",
     documentKind: selection.documentKind,
+    documentTypeCategory,
+    documentCreationDate,
     templateId: selection.templateId,
     templateLabel: selection.templateLabel,
     rationaleAr: selection.rationaleAr,
@@ -686,6 +1264,10 @@ export async function prepareAssistantDraft(
     piiStripSummary: piiSummary,
     manualFallback: aiOutcome.manualFallback,
     aiMode: aiOutcome.aiMode,
+    needsClarification: Boolean(selection.needsClarification),
+    ...(selection.clarificationQuestionAr ? { clarificationQuestionAr: selection.clarificationQuestionAr } : {}),
+    ...(selection.clarificationOptions ? { clarificationOptions: selection.clarificationOptions } : {}),
+    ...(profileAttributions.length > 0 ? { profileAttributions } : {}),
     requiresConfirmation: true,
     idempotencyKey: input.idempotencyKey,
     ...(warningParts.filter(Boolean).length > 0 ? { warningAr: warningParts.filter(Boolean).join(" ") } : {}),
@@ -864,16 +1446,21 @@ export async function transferDataWithConfirmation(
 
   // Phase 1: Require explicit item confirmation before any DB mutation
   if (!input.confirmedItemIds || input.confirmedItemIds.length === 0 || !input.confirmApply) {
+    const quarantinedWarning =
+      provenance.quarantinedItems.length > 0
+        ? ` ${provenance.quarantinedItems.map(item => item.reasonAr).join(" ")}`
+        : "";
     const result = {
       requiresConfirmation: true,
       applied: false,
       provenance,
       proposedFields: {},
-      warningAr: provenance.requiresOcrFallback
-        ? "المستند المرفق مصوّر بدون طبقة نصية؛ أدخل القيم يدويًا للتأكيد."
-        : provenance.conflicts.length > 0
-          ? "تم رصد قيم متعارضة بين الصفحات؛ اختر القيمة المعتمدة وأكّد النقل قبل الحفظ."
-          : "راجع القيم المستخرجة ومصادرها ثم أكّد النقل قبل التعديل على مسودة العمل.",
+      warningAr:
+        (provenance.requiresOcrFallback
+          ? "المستند المرفق مصوّر بدون طبقة نصية؛ أدخل القيم يدويًا للتأكيد."
+          : provenance.conflicts.length > 0
+            ? "تم رصد قيم متعارضة بين الصفحات؛ اختر القيمة المعتمدة وأكّد النقل قبل الحفظ."
+            : "راجع القيم المستخرجة ومصادرها ثم أكّد النقل قبل التعديل على مسودة العمل.") + quarantinedWarning,
     };
     return result;
   }
@@ -1130,10 +1717,10 @@ export async function applyManualOrConfirmedDraft(
   let workingDraft = currentRecord.draft;
   let expectedRev = input.expectedRevision ?? workingDraft.revision;
 
-  const targetTemplateId = REPORT_TEMPLATE_DEFINITIONS[proposal.templateId] ? proposal.templateId : workingDraft.templateId;
+  const targetTemplateId = ALL_REPORT_TEMPLATE_DEFINITIONS[proposal.templateId] ? proposal.templateId : workingDraft.templateId;
   if (workingDraft.schemaVersion === 2 && targetTemplateId !== workingDraft.templateId) {
     if (workingDraft.revision === 0) {
-      const baseDef = REPORT_TEMPLATE_DEFINITIONS[workingDraft.templateId] ?? REPORT_TEMPLATE_DEFINITIONS.custom;
+      const baseDef = ALL_REPORT_TEMPLATE_DEFINITIONS[workingDraft.templateId] ?? REPORT_TEMPLATE_DEFINITIONS.custom;
       const initialized = await saveReportDraftForUser(userId, {
         workItemId: targetWorkId,
         expectedRevision: expectedRev,
@@ -1160,7 +1747,7 @@ export async function applyManualOrConfirmedDraft(
     workingDraft = currentRecord.draft;
   }
 
-  const templateDef = REPORT_TEMPLATE_DEFINITIONS[targetTemplateId] ?? REPORT_TEMPLATE_DEFINITIONS.custom;
+  const templateDef = ALL_REPORT_TEMPLATE_DEFINITIONS[targetTemplateId] ?? REPORT_TEMPLATE_DEFINITIONS.custom;
   const allowedKeys = new Set(templateDef.fields.map(f => f.key));
   const mergedFields: Record<string, ReportFieldValue> = { ...workingDraft.fields };
   for (const [k, v] of Object.entries(proposal.fields)) {

@@ -13,9 +13,10 @@ import {
   UserCircle, ShoppingCart, Download, Star, Filter, ExternalLink
 } from "lucide-react";
 import {
-  CATALOG_HONEST_META,
-  resolveCatalogBoundaryNote,
   resolveCatalogCardStatus,
+  resolveUserFacingCatalogBoundaryNote,
+  stripInternalAuditCodes,
+  USER_FACING_CATALOG_META,
 } from "@shared/catalog-status";
 import { getSectionEntryRoute, getServiceAvailability, getServiceDescription, getServiceEntryRoute, sections } from "@/lib/data";
 
@@ -65,13 +66,13 @@ export default function SectionPage() {
   const storeCount = section.services.filter((s) => s.mode === "store" || s.mode === "both").length;
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC]" dir="rtl">
+    <div className="min-h-screen bg-[#F8FAFC] pb-24 lg:pb-10" dir="rtl">
       {/* Section Header - Full Width */}
       <div className="w-full" style={{ backgroundColor: section.color }}>
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-          <button type="button" onClick={() => navigate("/")} className="flex items-center gap-2 text-white/70 hover:text-white mb-4 transition-colors">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          <button type="button" onClick={() => navigate("/")} className="inline-flex min-h-11 items-center gap-2 text-white/80 hover:text-white mb-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-lg px-1">
             <ArrowLeft className="w-4 h-4" />
-            <span className="text-sm">العودة للرئيسية</span>
+            <span className="text-sm font-semibold">العودة للرئيسية</span>
           </button>
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center">
@@ -114,8 +115,10 @@ export default function SectionPage() {
             ].map((f) => (
               <button
                 key={f.key}
+                type="button"
+                aria-pressed={filter === f.key}
                 onClick={() => setFilter(f.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                className={`min-h-11 px-3.5 py-2 rounded-lg text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
                   filter === f.key
                     ? "text-white shadow-sm"
                     : "bg-white text-gray-600 hover:bg-gray-50 border border-gray-200"
@@ -166,15 +169,18 @@ export default function SectionPage() {
               const serviceRoute = getServiceEntryRoute(section, service);
               const canOpen = Boolean(serviceRoute);
               const honestStatus = resolveCatalogCardStatus(section.id, service, canOpen);
-              const honestMeta = CATALOG_HONEST_META[honestStatus];
-              const boundaryNote = resolveCatalogBoundaryNote(service.id);
+              const honestMeta = USER_FACING_CATALOG_META[honestStatus];
+              const boundaryNote = resolveUserFacingCatalogBoundaryNote(service.id);
+              const cleanDescription = stripInternalAuditCodes(
+                service.userDescription ?? getServiceDescription(service),
+              );
 
               return (
                 <button
                   type="button"
                   key={service.id}
                   disabled={!canOpen}
-                  className={`bg-white rounded-xl border p-5 transition-all group ${
+                  className={`bg-white rounded-xl border p-5 transition-all group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
                     !canOpen ? "border-dashed border-gray-300 text-right opacity-75" : "border-gray-100 hover:border-gray-200 cursor-pointer text-right"
                   }`}
                   onClick={() => serviceRoute && navigate(serviceRoute)}
@@ -210,7 +216,7 @@ export default function SectionPage() {
                   <h3 className="font-bold text-gray-800 text-sm mb-1 group-hover:text-gray-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                     {service.title}
                   </h3>
-                  <p className="text-xs text-gray-500 leading-relaxed line-clamp-2 mb-3">{getServiceDescription(service)}</p>
+                  <p className="text-xs text-gray-500 leading-relaxed line-clamp-2 mb-3">{cleanDescription}</p>
 
                   {/* Price + action */}
                   <div className="flex items-center justify-between pt-2 border-t border-gray-50">

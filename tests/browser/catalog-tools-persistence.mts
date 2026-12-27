@@ -526,7 +526,7 @@ test("M5a browser persistence: 4-1/6-1/8-1/13-1 reload, InstantReportLab 7-field
       await setInputValue('input[placeholder="https://example.com"]', "https://school.edu.sa/attendance-proof");
       await clickButtonContaining("العودة للبنود");
       await clickButtonContaining("حفظ");
-      await visible("تم حفظ البيانات في السحابة");
+      await visible("تم حفظ البيانات والصور في السحابة ومزامنتها بنجاح!");
       await page.waitForFunction(() => document.body.innerText.includes("متزامن مع النواة السحابية"));
       assert(linkedStandardIds.has(201), "Teacher criterion 1 should link to SA-TEACHER-PERF-01");
     });

@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import JSZip from "jszip";
+import { evaluateLabReadinessGap } from "../shared/teacher-performance-model";
+import { isAssignmentWritableNow } from "./assignment-db";
 import {
   assets,
   contentBlocks,
@@ -171,7 +173,7 @@ async function getActorActiveRolePacksInTx(
   activeRolePackIds: string[];
   syntheticRolePackIds: string[];
 }> {
-  const nowMs = Date.now();
+  const now = new Date();
   const assignments = await db
     .select()
     .from(workAssignments)
@@ -182,7 +184,7 @@ async function getActorActiveRolePacksInTx(
       ),
     );
   const activeRolePackIds = assignments
-    .filter(a => a.status === "active" && a.startsAt.getTime() <= nowMs && a.endsAt.getTime() >= nowMs)
+    .filter(a => isAssignmentWritableNow(a, now))
     .map(a => a.rolePackId);
 
   if (activeRolePackIds.length > 0) {
@@ -675,6 +677,13 @@ export async function getInventorySummaryForUser(
   actorUserId: number,
   moduleCode: InventoryModuleCode | "ALL",
   organizationId: number,
+  readinessInput?: {
+    requiredGroups?: number;
+    usableKitsOverride?: number;
+    hasInventoryReceipt?: boolean;
+    hasOperationalCheck?: boolean;
+    hasContingencyPlan?: boolean;
+  },
 ) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -702,25 +711,80 @@ export async function getInventorySummaryForUser(
   let totalReservedQuantity = 0;
   let totalIssuedOutQuantity = 0;
   let totalDamagedQuantity = 0;
+  let operationalUsableKits = 0;
   for (const r of rows) {
     totalAvailableBalance += r.availableBalance;
     totalReservedQuantity += r.reservedQuantity;
     totalIssuedOutQuantity += r.issuedOutQuantity;
     totalDamagedQuantity += r.damagedQuantity;
+    if (r.maintenanceStatus === "operational" || !r.maintenanceStatus) {
+      operationalUsableKits += r.availableBalance;
+    }
   }
+
+  // A57: Authoritative Lab Readiness gap evaluation (MoE Guide 2nd Ed. p.40)
+  // Inventory receipt alone NEVER marks readiness sufficient when usableKits < requiredGroups.
+  const labReadiness =
+    moduleCode === "LAB-INV" && readinessInput?.requiredGroups !== undefined
+      ? evaluateLabReadinessGap({
+          requiredGroups: readinessInput.requiredGroups,
+          usableKits:
+            readinessInput.usableKitsOverride !== undefined
+              ? readinessInput.usableKitsOverride
+              : operationalUsableKits,
+          hasInventoryReceipt: readinessInput.hasInventoryReceipt ?? rows.length > 0,
+          hasOperationalCheck: readinessInput.hasOperationalCheck ?? false,
+          hasContingencyPlan: readinessInput.hasContingencyPlan ?? false,
+        })
+      : null;
 
   return {
     organizationId,
     moduleCode,
     totalItemsCount: rows.length,
     totalAvailableBalance,
+    operationalUsableKits,
     totalReservedQuantity,
     totalIssuedOutQuantity,
     totalDamagedQuantity,
+    ...(labReadiness ? { labReadiness } : {}),
     items: rows.map(r => ({
       ...r,
       balance: r.availableBalance,
     })),
+  };
+}
+
+export async function evaluateLabReadinessForUser(
+  actorUserId: number,
+  input: {
+    organizationId: number;
+    requiredGroups: number;
+    usableKits?: number;
+    hasInventoryReceipt?: boolean;
+    hasOperationalCheck?: boolean;
+    hasContingencyPlan?: boolean;
+  },
+) {
+  const summary = await getInventorySummaryForUser(actorUserId, "LAB-INV", input.organizationId, {
+    requiredGroups: input.requiredGroups,
+    usableKitsOverride: input.usableKits,
+    hasInventoryReceipt: input.hasInventoryReceipt,
+    hasOperationalCheck: input.hasOperationalCheck,
+    hasContingencyPlan: input.hasContingencyPlan,
+  });
+  return {
+    organizationId: input.organizationId,
+    operationalUsableKitsFromLedger: summary.operationalUsableKits,
+    readiness:
+      summary.labReadiness ??
+      evaluateLabReadinessGap({
+        requiredGroups: input.requiredGroups,
+        usableKits: input.usableKits ?? summary.operationalUsableKits,
+        hasInventoryReceipt: input.hasInventoryReceipt ?? summary.totalItemsCount > 0,
+        hasOperationalCheck: input.hasOperationalCheck ?? false,
+        hasContingencyPlan: input.hasContingencyPlan ?? false,
+      }),
   };
 }
 

@@ -261,6 +261,7 @@ const ASSIGNMENT_STATUS_LABELS: Record<string, string> = {
   expired: "منتهٍ",
   revoked: "مسحوب",
   reassigned: "أُعيد إسناده",
+  archived: "مؤرشف",
   draft: "مسودة",
 };
 
@@ -316,9 +317,13 @@ function SchoolAssignments({ organizationId }: { organizationId: number }) {
     onSuccess: refreshAssignments,
   });
 
+  const archiveMutation = trpc.assignment.archive.useMutation({
+    onSuccess: refreshAssignments,
+  });
+
   return (
     <div className="mt-5 border-t border-slate-100 pt-5">
-      <h3 className="text-sm font-bold text-slate-900">التكليفات المدرسية المستقلة (ORD-ASSIGN)</h3>
+      <h3 className="text-sm font-bold text-slate-900">التكليفات المدرسية المستقلة</h3>
       <p className="mt-1 text-xs leading-6 text-slate-500">
         أسند الأدوار والتكليفات المؤقتة لأعضاء المدرسة مع رقم قرار وتاريخ بدء وانتهاء. يتوقف التعديل تلقائيًا بعد انتهاء المدة مع حفظ الإسناد التاريخي.
       </p>
@@ -452,12 +457,13 @@ function SchoolAssignments({ organizationId }: { organizationId: number }) {
         </button>
       </form>
 
-      {(assignmentsQuery.error || createMutation.error || reassignMutation.error || revokeMutation.error) && (
+      {(assignmentsQuery.error || createMutation.error || reassignMutation.error || revokeMutation.error || archiveMutation.error) && (
         <p role="alert" className="mt-2 text-xs text-red-700">
           {assignmentsQuery.error?.message ||
             createMutation.error?.message ||
             reassignMutation.error?.message ||
-            revokeMutation.error?.message}
+            revokeMutation.error?.message ||
+            archiveMutation.error?.message}
         </p>
       )}
 
@@ -479,7 +485,14 @@ function SchoolAssignments({ organizationId }: { organizationId: number }) {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                <span
+                  data-testid={effective === "archived" ? `assignment-archived-badge-${assign.id}` : undefined}
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                    effective === "archived"
+                      ? "bg-slate-800 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
                   {ASSIGNMENT_STATUS_LABELS[effective] ?? effective}
                 </span>
                 {effective === "active" && (
@@ -490,7 +503,7 @@ function SchoolAssignments({ organizationId }: { organizationId: number }) {
                         setReassignTargetId(assign.id);
                         setReassignMemberId(String(activeMembers[0]?.userId ?? ""));
                       }}
-                      className="rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900 hover:bg-teal-100"
+                      className="min-h-11 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900 hover:bg-teal-100"
                     >
                       إعادة إسناد
                     </button>
@@ -498,11 +511,27 @@ function SchoolAssignments({ organizationId }: { organizationId: number }) {
                       type="button"
                       disabled={revokeMutation.isPending}
                       onClick={() => revokeMutation.mutate({ assignmentId: assign.id })}
-                      className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                      className="min-h-11 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
                     >
                       سحب التكليف
                     </button>
                   </>
+                )}
+                {effective !== "draft" && effective !== "archived" && (
+                  <button
+                    type="button"
+                    data-testid="assignment-archive-btn"
+                    disabled={archiveMutation.isPending}
+                    onClick={() =>
+                      archiveMutation.mutate({
+                        assignmentId: assign.id,
+                        reason: "أرشفة التكليف المكتمل مع حفظ الأعمال المعتمدة",
+                      })
+                    }
+                    className="min-h-11 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    أرشفة التكليف
+                  </button>
                 )}
               </div>
               {reassignTargetId === assign.id && (

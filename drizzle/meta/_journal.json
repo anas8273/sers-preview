@@ -211,6 +211,27 @@
       "when": 1796781529161,
       "tag": "0029_school_executive_hub_states",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "5",
+      "when": 1798000000000,
+      "tag": "0030_notification_runtime_states",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "5",
+      "when": 1798000001000,
+      "tag": "0031_upgrade_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "5",
+      "when": 1798000002000,
+      "tag": "0032_password_reset_tokens",
+      "breakpoints": true
     }
   ]
 }

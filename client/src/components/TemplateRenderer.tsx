@@ -81,8 +81,8 @@ interface TemplateRendererProps {
   jobTitle?: string;
 }
 
-// ─── MOE Logo Default ────────────────────────────────────
-const DEFAULT_MOE_LOGO = 'https://d2xsxph8kpxj0f.cloudfront.net/310519663047121386/h34s4aPNVyHXdtjgZ7eNNf/moe-logo-full-5dJWYAGdHPGBpxKkQZFPkP.png';
+// ─── Opt-In Local Logo (never external CloudFront, never auto-asserts government seal) ───
+const DEFAULT_MOE_LOGO = "";
 
 // ─── Helper: Render field value ──────────────────────────
 function renderFieldValue(field: TemplateField, value: string | string[] | undefined, theme: ThemeColors) {
@@ -149,8 +149,8 @@ export default function TemplateRenderer({
       >
         {/* Right side: MOE logo + text */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          {layout.showMoeLogo !== false && (
-            <img src={moeLogo} alt="وزارة التعليم" style={{ height: '55px', objectFit: 'contain' }} />
+          {layout.showMoeLogo !== false && Boolean(moeLogo) && (
+            <img src={moeLogo} alt="شعار الجهة التعليمية" style={{ height: '55px', objectFit: 'contain' }} />
           )}
           <div style={{ fontSize: '11px', lineHeight: '1.6' }}>
             <div>الإدارة العامة للتعليم</div>

@@ -23,6 +23,10 @@ import {
   type AssetScanStatus,
   type AssetVerificationStatus,
 } from "../shared/evidence-readiness";
+import {
+  validateEvidenceForExecution,
+  validateEvidenceUrl,
+} from "../shared/performance-evidence-coverage";
 import { getRolePack } from "../shared/role-pack-registry";
 import { REPORT_IDENTITY_TEXT_LIMIT } from "../shared/report-appearance";
 import {
@@ -93,8 +97,182 @@ export class WorkVersionConflictError extends Error {
   }
 }
 
+export type EvidenceRole = "supporting_material" | "execution_proof" | "impact_measurement";
+
+export function normalizeEvidenceRole(
+  role?: string | null,
+  metadata?: unknown,
+): EvidenceRole {
+  if (isSupportingMaterialAssetMetadata(metadata)) {
+    return "supporting_material";
+  }
+  if (role === "impact_measurement") return "impact_measurement";
+  if (role === "execution_proof") return "execution_proof";
+  return "supporting_material";
+}
+
+export type DuplicateAssetMatchReason = "url" | "sha256";
+
+export class DuplicateAssetError extends Error {
+  public readonly options = ["reuse", "create_separate"] as const;
+  constructor(
+    message: string,
+    public readonly existingAssetId: number,
+    public readonly existingTitle: string,
+    public readonly matchReason: DuplicateAssetMatchReason,
+  ) {
+    super(message);
+    this.name = "DuplicateAssetError";
+  }
+}
+
+export function normalizeExternalUrlForDedupe(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    const host = parsed.host.toLowerCase();
+    const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+    const searchParams = Array.from(parsed.searchParams.entries()).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+    const query = searchParams.length > 0 ? `?${new URLSearchParams(searchParams).toString()}` : "";
+    return `${protocol}//${host}${pathname}${query}`;
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/, "");
+  }
+}
+
+export type DuplicateAssetCandidateRecord = {
+  id: number;
+  title: string;
+  kind: string;
+  ownerType: "personal" | "organization";
+  ownerUserId: number | null;
+  ownerOrganizationId: number | null;
+  externalUrl: string | null;
+  metadata: Record<string, unknown> | null;
+};
+
+/**
+ * A53: Detects duplicate link URL or file sha256 strictly within the SAME ownership scope.
+ * Never reveals or matches assets belonging to another user or another organization.
+ */
+export function findDuplicateAssetCandidate(
+  existingAssets: readonly DuplicateAssetCandidateRecord[],
+  candidate: {
+    kind: "file" | "link" | "text";
+    ownerType: "personal" | "organization";
+    ownerUserId: number | null;
+    ownerOrganizationId: number | null;
+    externalUrl?: string | null;
+    sha256?: string | null;
+  },
+): { asset: DuplicateAssetCandidateRecord; matchReason: DuplicateAssetMatchReason } | null {
+  const normalizedUrl =
+    candidate.kind === "link" ? normalizeExternalUrlForDedupe(candidate.externalUrl) : null;
+  const normalizedSha =
+    candidate.kind === "file" && typeof candidate.sha256 === "string" && candidate.sha256.trim()
+      ? candidate.sha256.trim().toLowerCase()
+      : null;
+
+  if (!normalizedUrl && !normalizedSha) return null;
+
+  for (const existing of existingAssets) {
+    if (existing.ownerType !== candidate.ownerType) continue;
+    if (candidate.ownerType === "personal") {
+      if (existing.ownerUserId !== candidate.ownerUserId) continue;
+    } else {
+      if (existing.ownerOrganizationId !== candidate.ownerOrganizationId) continue;
+    }
+
+    if (normalizedUrl && existing.kind === "link") {
+      const existingUrl = normalizeExternalUrlForDedupe(existing.externalUrl);
+      if (existingUrl && existingUrl === normalizedUrl) {
+        return { asset: existing, matchReason: "url" };
+      }
+    }
+
+    if (normalizedSha && existing.kind === "file") {
+      const existingSha =
+        existing.metadata && typeof existing.metadata.sha256 === "string"
+          ? existing.metadata.sha256.trim().toLowerCase()
+          : null;
+      if (existingSha && existingSha === normalizedSha) {
+        return { asset: existing, matchReason: "sha256" };
+      }
+    }
+  }
+  return null;
+}
+
+export type AssetDeleteConflictReason =
+  | "active_links_require_confirm"
+  | "locked_approved_or_archived"
+  | "stale_impact_changed";
+
+export type AssetDeleteImpactSnapshot = {
+  activeLinkIds: number[];
+  activeWorkIds: number[];
+  selfEvalBlockIds: number[];
+  totalImpactCount: number;
+};
+
+/**
+ * A54: Pure concurrency check comparing live locked asset usages against the confirmation dialog snapshot.
+ * If another session added/changed any link or self-evaluation reference after confirmation opened,
+ * returns true so deletion aborts and prompts fresh confirmation.
+ */
+export function hasDeleteImpactChanged(
+  live: AssetDeleteImpactSnapshot,
+  expected?: {
+    expectedActiveLinkIds?: readonly number[];
+    expectedActiveWorkIds?: readonly number[];
+    expectedSelfEvalBlockIds?: readonly number[];
+    expectedImpactCount?: number;
+  },
+): boolean {
+  if (!expected) return false;
+  const sameIdSet = (actual: readonly number[], exp: readonly number[]) => {
+    const a = Array.from(new Set(actual)).sort((x, y) => x - y);
+    const b = Array.from(new Set(exp)).sort((x, y) => x - y);
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  };
+  if (
+    expected.expectedImpactCount !== undefined &&
+    live.totalImpactCount !== expected.expectedImpactCount
+  ) {
+    return true;
+  }
+  if (
+    expected.expectedActiveLinkIds !== undefined &&
+    !sameIdSet(live.activeLinkIds, expected.expectedActiveLinkIds)
+  ) {
+    return true;
+  }
+  if (
+    expected.expectedActiveWorkIds !== undefined &&
+    !sameIdSet(live.activeWorkIds, expected.expectedActiveWorkIds)
+  ) {
+    return true;
+  }
+  if (
+    expected.expectedSelfEvalBlockIds !== undefined &&
+    !sameIdSet(live.selfEvalBlockIds, expected.expectedSelfEvalBlockIds)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export class AssetDeleteConflictError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    public readonly conflictReason?: AssetDeleteConflictReason,
+    public readonly currentImpact?: AssetDeleteImpactSnapshot,
+  ) {
     super(message);
     this.name = "AssetDeleteConflictError";
   }
@@ -509,6 +687,120 @@ export async function updateWorkItemForUser(
   return updated ? getWorkItemForUser(userId, workItemId) : undefined;
 }
 
+export class WorkArchiveAccessError extends Error {
+  constructor(message = "لا تملك صلاحية أرشفة هذا العمل") {
+    super(message);
+    this.name = "WorkArchiveAccessError";
+  }
+}
+
+export class WorkArchiveConflictError extends Error {
+  constructor(message = "لا يمكن أرشفة العمل في حالته الحالية") {
+    super(message);
+    this.name = "WorkArchiveConflictError";
+  }
+}
+
+export async function archiveWorkItemForUser(
+  actorUserId: number,
+  workItemId: number,
+  options?: { reason?: string },
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const archived = await db.transaction(async tx => {
+    const [work] = await tx
+      .select()
+      .from(workItems)
+      .where(and(eq(workItems.id, workItemId), isNull(workItems.deletedAt)))
+      .limit(1)
+      .for("update");
+    if (!work) return false;
+
+    if (work.ownerType === "personal") {
+      const personalOwnerId = work.ownerUserId ?? work.creatorUserId;
+      if (personalOwnerId !== actorUserId) {
+        throw new WorkArchiveAccessError("فقط مالك العمل الشخصي يمكنه أرشفته");
+      }
+    } else if (work.ownerOrganizationId) {
+      const [org] = await tx
+        .select({ id: organizations.id, status: organizations.status })
+        .from(organizations)
+        .where(eq(organizations.id, work.ownerOrganizationId))
+        .limit(1)
+        .for("update");
+      if (!org || org.status !== "active") {
+        throw new WorkArchiveAccessError("المدرسة المالكة للعمل غير نشطة");
+      }
+      const [member] = await tx
+        .select({ role: memberships.role })
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.userId, actorUserId),
+            eq(memberships.organizationId, work.ownerOrganizationId),
+            eq(memberships.status, "active"),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      if (!member || (member.role !== "owner" && member.role !== "admin")) {
+        throw new WorkArchiveAccessError("أرشفة الأعمال المدرسية مقتصرة على مدير المدرسة أو المالك المفوض");
+      }
+    } else {
+      throw new WorkArchiveAccessError();
+    }
+
+    if (work.status === "archived") {
+      throw new WorkArchiveConflictError("العمل مؤرشف مسبقًا");
+    }
+    if (work.status !== "approved") {
+      throw new WorkArchiveConflictError("لا يمكن أرشفة العمل قبل اعتماده؛ اعتمد النسخة أولًا ثم أرشف العمل.");
+    }
+
+    const now = new Date();
+    const cleanReason = options?.reason?.trim() || null;
+    const nextMetadata: Record<string, unknown> = {
+      ...(work.metadata && typeof work.metadata === "object" && !Array.isArray(work.metadata)
+        ? work.metadata
+        : {}),
+      archivedAt: now.toISOString(),
+      archivedByUserId: actorUserId,
+      archiveReason: cleanReason,
+    };
+
+    // Preserve ALL immutable work_versions, reviews, outputs, and asset links untouched.
+    await tx
+      .update(workItems)
+      .set({
+        status: "archived",
+        metadata: nextMetadata,
+      })
+      .where(and(eq(workItems.id, workItemId), eq(workItems.status, "approved")));
+
+    await tx.insert(auditLogs).values({
+      actorUserId,
+      action: "work.archived",
+      resourceType: "work_item",
+      resourceId: String(workItemId),
+      metadata: {
+        ownerType: work.ownerType,
+        organizationId: work.ownerOrganizationId ?? null,
+        previousStatus: work.status,
+        currentVersionNumber: work.currentVersionNumber,
+        reason: cleanReason,
+        archivedAt: now.toISOString(),
+      },
+    });
+
+    return true;
+  });
+
+  if (!archived) return undefined;
+  return getWorkItemForUser(actorUserId, workItemId);
+}
+
 export async function softDeleteWorkItemForUser(userId: number, workItemId: number) {
   return Boolean(await withWorkWrite(userId, workItemId, async (tx, work) => {
     // Approved/archived works cannot be soft-deleted casually, and plain school members
@@ -786,7 +1078,13 @@ export async function listAssetsForUser(userId: number) {
     mimeType: row.mimeType, fileSize: row.fileSize, createdAt: row.createdAt, updatedAt: row.updatedAt,
     externalUrl: row.kind === "link" && /^https?:\/\//i.test(row.externalUrl ?? "") ? row.externalUrl : null,
     metadata: row.kind === "text" && typeof row.metadata?.text === "string" ? { text: row.metadata.text } : null,
-    ...(row.metadata?.materialRole === "supporting_material" ? { materialRole: "supporting_material" as const } : {}),
+    ...(row.metadata?.materialRole === "supporting_material"
+      ? { materialRole: "supporting_material" as const }
+      : row.metadata?.materialRole === "impact_measurement"
+        ? { materialRole: "impact_measurement" as const }
+        : row.metadata?.materialRole === "execution_proof"
+          ? { materialRole: "execution_proof" as const }
+          : {}),
     ...(row.metadata?.countsAsExecutionProof === false ? { countsAsExecutionProof: false as const } : {}),
     scanStatus: deriveAssetScanStatus(row.kind, intentState, intentTombstonedAt),
     scanCompletedAt: scanCompletedAt ?? null,
@@ -804,16 +1102,145 @@ export async function createAssetForUser(userId: number, input: {
   mimeType?: string;
   fileSize?: number;
   metadata?: Record<string, unknown>;
+  duplicatePolicy?: "prompt" | "reuse" | "create_separate" | "allow";
+  separateReason?: string;
+  idempotencyKey?: string;
 }) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   const ownerType = input.ownerType ?? "personal";
+  const duplicatePolicy = input.duplicatePolicy ?? "prompt";
+  const cleanIdempotencyKey =
+    typeof input.idempotencyKey === "string" && input.idempotencyKey.trim()
+      ? input.idempotencyKey.trim().slice(0, 160)
+      : null;
+  const candidateSha =
+    typeof input.metadata?.sha256 === "string" ? input.metadata.sha256.trim() : null;
+
+  // F01 / K01: Enforce the EXACT same shared validation engine on server asset creation
+  // so direct API calls or legacy sync cannot bypass UI URL/execution validation.
+  if (input.kind === "link" && input.externalUrl) {
+    const urlCheck = validateEvidenceUrl(input.externalUrl);
+    if (!urlCheck.valid) {
+      throw new DomainValidationError(urlCheck.reasonAr);
+    }
+  }
+  if (
+    input.kind === "text" &&
+    input.metadata &&
+    (input.metadata.materialRole === "execution_proof" || input.metadata.countsAsExecutionProof === true)
+  ) {
+    const textVal = typeof input.metadata.text === "string" ? input.metadata.text : input.title;
+    const execCheck = validateEvidenceForExecution({
+      type: "text",
+      text: textVal,
+      materialRole: "execution_proof",
+      countsAsExecutionProof: true,
+      applied: true,
+      status: typeof input.metadata.status === "string" ? input.metadata.status : undefined,
+    });
+    if (!execCheck.eligibleForExecutionReadiness) {
+      throw new DomainValidationError(execCheck.reasonsAr[0] || "محتوى الشاهد النصي لا يستوفي شروط دليل التنفيذ.");
+    }
+  }
+
   const id = await db.transaction(async tx => {
     if (!await lockWriteScope(tx, userId, ownerType, input.organizationId)) throw new Error("Organization write access denied");
+
+    let nextMetadata: Record<string, unknown> | null = input.metadata ? { ...input.metadata } : null;
+    if (cleanIdempotencyKey) {
+      nextMetadata = { ...(nextMetadata ?? {}), idempotencyKey: cleanIdempotencyKey };
+    }
+
+    const sameScopeFilter =
+      ownerType === "personal"
+        ? and(eq(assets.ownerType, "personal"), eq(assets.ownerUserId, userId), isNull(assets.deletedAt))
+        : and(
+            eq(assets.ownerType, "organization"),
+            eq(assets.ownerOrganizationId, input.organizationId!),
+            isNull(assets.deletedAt),
+          );
+
+    // F08 / P2.2: Scoped server idempotency key — guarantees retry after mid-flight response drop returns
+    // the exact existing asset ID in the same ownership scope with ZERO duplicate asset rows.
+    if (cleanIdempotencyKey) {
+      const scopedRows = await tx
+        .select({ id: assets.id, metadata: assets.metadata })
+        .from(assets)
+        .where(and(sameScopeFilter, eq(assets.kind, input.kind)))
+        .for("update");
+      const existingIdempotent = scopedRows.find(row => {
+        const meta =
+          row.metadata && typeof row.metadata === "object"
+            ? (row.metadata as Record<string, unknown>)
+            : null;
+        return meta?.idempotencyKey === cleanIdempotencyKey;
+      });
+      if (existingIdempotent) {
+        return existingIdempotent.id;
+      }
+    }
+
+    // A53: Same-scope duplicate detection for link URLs and file sha256 hashes (never crosses user/org boundaries)
+    if (
+      duplicatePolicy !== "allow" &&
+      ((input.kind === "link" && input.externalUrl) || (input.kind === "file" && candidateSha))
+    ) {
+      const sameScopeRows = await tx
+        .select({
+          id: assets.id,
+          title: assets.title,
+          kind: assets.kind,
+          ownerType: assets.ownerType,
+          ownerUserId: assets.ownerUserId,
+          ownerOrganizationId: assets.ownerOrganizationId,
+          externalUrl: assets.externalUrl,
+          metadata: assets.metadata,
+        })
+        .from(assets)
+        .where(and(sameScopeFilter, eq(assets.kind, input.kind)))
+        .for("update");
+
+      const duplicate = findDuplicateAssetCandidate(sameScopeRows, {
+        kind: input.kind,
+        ownerType,
+        ownerUserId: ownerType === "personal" ? userId : null,
+        ownerOrganizationId: ownerType === "organization" ? input.organizationId! : null,
+        externalUrl: input.externalUrl ?? null,
+        sha256: candidateSha,
+      });
+
+      if (duplicate) {
+        if (duplicatePolicy === "reuse") {
+          return duplicate.asset.id;
+        }
+        if (duplicatePolicy === "create_separate") {
+          const reason = input.separateReason?.trim() ?? "";
+          if (!reason) {
+            throw new DomainValidationError(
+              "أدخل سبب إنشاء نسخة منفصلة من الشاهد الموجود أو اختر «إعادة استخدام الشاهد الموجود».",
+            );
+          }
+          nextMetadata = {
+            ...(nextMetadata ?? {}),
+            separateDuplicateReason: reason,
+            duplicateOfAssetId: duplicate.asset.id,
+          };
+        } else {
+          throw new DuplicateAssetError(
+            `هذا الشاهد موجود مسبقًا في نفس النطاق («${duplicate.asset.title}»). اختر «إعادة استخدام الشاهد الموجود» أو «إنشاء نسخة منفصلة بسبب».`,
+            duplicate.asset.id,
+            duplicate.asset.title,
+            duplicate.matchReason,
+          );
+        }
+      }
+    }
+
     const value: NewAsset = { creatorUserId: userId, ownerType, ownerUserId: ownerType === "personal" ? userId : null,
       ownerOrganizationId: ownerType === "organization" ? input.organizationId! : null, title: input.title, kind: input.kind,
       storageKey: input.storageKey ?? null, externalUrl: input.externalUrl ?? null, mimeType: input.mimeType ?? null,
-      fileSize: input.fileSize ?? null, metadata: input.metadata ?? null };
+      fileSize: input.fileSize ?? null, metadata: nextMetadata };
     const [inserted] = await tx.insert(assets).values(value); return Number(inserted.insertId);
   });
   return assertAssetAccess(userId, id, "read");
@@ -840,7 +1267,11 @@ export async function linkAssetToWorkInTx(
   if (!sameScope && !shareGrant) return undefined;
 
   const isSupportingAsset = isSupportingMaterialAssetMetadata(asset.metadata);
-  const role = isSupportingAsset ? "supporting_material" : normalizeWorkAssetRole(input.role);
+  const role = isSupportingAsset
+    ? "supporting_material"
+    : input.role === "impact_measurement"
+      ? "impact_measurement"
+      : normalizeWorkAssetRole(input.role);
   const effectiveInputObservedAt = isSupportingAsset ? null : input.observedAt;
   if (effectiveInputObservedAt && Number.isNaN(effectiveInputObservedAt.getTime())) {
     throw new DomainValidationError("تاريخ الملاحظة أو التنفيذ غير صالح");
@@ -858,8 +1289,64 @@ export async function linkAssetToWorkInTx(
     input.caption !== undefined
       ? (input.caption?.trim() ?? "")
       : (existingLinks[0]?.caption?.trim() ?? "");
-  if (role === "execution_proof" && !effectiveCaption) {
+  if ((role === "execution_proof" || role === "impact_measurement") && !effectiveCaption) {
     throw new DomainValidationError("أدخل وصفًا أو مسوغًا يوضح صلة شاهد التنفيذ بالعمل");
+  }
+
+  // F01 / K01 / A59: Enforce shared validation engine on server-side execution_proof linking
+  if (role === "execution_proof" || role === "impact_measurement") {
+    const assetMeta =
+      asset.metadata && typeof asset.metadata === "object"
+        ? (asset.metadata as Record<string, unknown>)
+        : {};
+    const assetText =
+      typeof assetMeta.text === "string" && assetMeta.text.trim()
+        ? assetMeta.text
+        : effectiveCaption;
+    const validation = validateEvidenceForExecution({
+      type: asset.kind,
+      link: asset.externalUrl ?? undefined,
+      uploadedUrl: asset.externalUrl ?? undefined,
+      storageKey: asset.storageKey ?? undefined,
+      serverAssetId: asset.id,
+      fileName: asset.kind === "file" ? asset.title : undefined,
+      fileData: asset.kind === "file" && asset.storageKey ? `data:application/octet-stream;base64,ok` : null,
+      artifactOrigin:
+        asset.kind === "file" && asset.storageKey
+          ? "owned_upload"
+          : typeof assetMeta.artifactOrigin === "string"
+            ? (assetMeta.artifactOrigin as
+                | "owned_upload"
+                | "platform_work"
+                | "redacted_derivative"
+                | "external_link"
+                | "self_note")
+            : undefined,
+      text: assetText,
+      materialRole: role,
+      countsAsExecutionProof: true,
+      applied: true,
+      status: typeof assetMeta.status === "string" ? assetMeta.status : undefined,
+      executionDate: effectiveInputObservedAt ? effectiveInputObservedAt.toISOString().slice(0, 10) : null,
+    });
+    if (!validation.eligibleForExecutionReadiness) {
+      // P1.1: Allow valid external links & substantive notes to be SAVED as `pending_review`
+      // (they remain 0 verified execution until verified or backed by an owned uploaded artifact),
+      // while strictly blocking malformed URLs, future-intent plans, title-echo, withdrawn, or `?`.
+      const softPendingReasons = new Set([
+        "unverified_external_link",
+        "self_declaration_only",
+        "pending_human_verification",
+      ]);
+      const hasHardInvalidReason =
+        validation.reasons.length === 0 ||
+        validation.reasons.some(r => !softPendingReasons.has(r));
+      if (hasHardInvalidReason) {
+        throw new DomainValidationError(
+          validation.reasonsAr[0] || "لا يمكن اعتماد هذا الأصل كدليل تنفيذ؛ أضف قرينة صالحة ومحتوى فعليًا.",
+        );
+      }
+    }
   }
 
   if (existingLinks.length > 0) {
@@ -1105,6 +1592,7 @@ function snapshotReferencesAsset(snapshot: unknown, assetId: number): boolean {
 export type AssetUsageSummary = {
   assetId: number;
   activeLinks: Array<{
+    linkId?: number;
     workItemId: number;
     workTitle: string;
     workType: string;
@@ -1112,6 +1600,7 @@ export type AssetUsageSummary = {
     role: string;
   }>;
   historicalVersionCount: number;
+  impactSnapshot: AssetDeleteImpactSnapshot;
 };
 
 export async function getAssetUsageForUser(userId: number, assetId: number): Promise<AssetUsageSummary | undefined> {
@@ -1135,6 +1624,7 @@ export async function getAssetUsageForUser(userId: number, assetId: number): Pro
 
   const activeRows = await db
     .select({
+      linkId: workAssetLinks.id,
       workItemId: workItems.id,
       workTitle: workItems.title,
       workType: workItems.type,
@@ -1165,6 +1655,7 @@ export async function getAssetUsageForUser(userId: number, assetId: number): Pro
   // Also include active Self-Evaluation cycles referencing `assetId` inside `self_evaluation_cycle` blocks
   const selfEvalRows = await db
     .select({
+      blockId: contentBlocks.id,
       workItemId: workItems.id,
       workTitle: workItems.title,
       workType: workItems.type,
@@ -1180,6 +1671,7 @@ export async function getAssetUsageForUser(userId: number, assetId: number): Pro
     ));
 
   const selfEvalLinks: AssetUsageSummary["activeLinks"] = [];
+  const selfEvalBlockIds: number[] = [];
   for (const row of selfEvalRows) {
     const assessments =
       row.blockData && typeof row.blockData === "object" && typeof (row.blockData as Record<string, unknown>).assessments === "object"
@@ -1194,6 +1686,7 @@ export async function getAssetUsageForUser(userId: number, assetId: number): Pro
       }
     }
     if (referenced) {
+      selfEvalBlockIds.push(row.blockId);
       selfEvalLinks.push({
         workItemId: row.workItemId,
         workTitle: row.workTitle,
@@ -1204,10 +1697,17 @@ export async function getAssetUsageForUser(userId: number, assetId: number): Pro
     }
   }
 
+  const allActiveLinks = [...activeRows, ...selfEvalLinks];
   return {
     assetId,
-    activeLinks: [...activeRows, ...selfEvalLinks],
+    activeLinks: allActiveLinks,
     historicalVersionCount,
+    impactSnapshot: {
+      activeLinkIds: activeRows.map(r => r.linkId),
+      activeWorkIds: Array.from(new Set(allActiveLinks.map(r => r.workItemId))),
+      selfEvalBlockIds,
+      totalImpactCount: activeRows.length + selfEvalBlockIds.length,
+    },
   };
 }
 
@@ -1219,7 +1719,14 @@ export async function getAssetUsageForUser(userId: number, assetId: number): Pro
  */
 export async function deleteAssetForUser(
   userId: number,
-  input: { id: number; unlinkActive?: boolean },
+  input: {
+    id: number;
+    unlinkActive?: boolean;
+    expectedActiveLinkIds?: number[];
+    expectedActiveWorkIds?: number[];
+    expectedSelfEvalBlockIds?: number[];
+    expectedImpactCount?: number;
+  },
 ): Promise<{ deleted: true; unlinkedCount: number } | undefined> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -1286,8 +1793,33 @@ export async function deleteAssetForUser(
       });
     });
 
+    const currentImpact: AssetDeleteImpactSnapshot = {
+      activeLinkIds: activeLinks.map(link => link.linkId),
+      activeWorkIds: Array.from(
+        new Set([
+          ...activeLinks.map(link => link.workItemId),
+          ...matchingSelfEvalBlocks.map(row => row.workItemId),
+        ]),
+      ),
+      selfEvalBlockIds: matchingSelfEvalBlocks.map(row => row.blockId),
+      totalImpactCount: activeLinks.length + matchingSelfEvalBlocks.length,
+    };
+
     if ((activeLinks.length > 0 || matchingSelfEvalBlocks.length > 0) && !input.unlinkActive) {
-      throw new AssetDeleteConflictError("الشاهد مستخدم في أعمال أخرى. أكد فك الربط ثم الحذف.");
+      throw new AssetDeleteConflictError(
+        "الشاهد مستخدم في أعمال أخرى. أكد فك الربط ثم الحذف.",
+        "active_links_require_confirm",
+        currentImpact,
+      );
+    }
+
+    // A54: Concurrent link protection — if another session linked this asset after the delete confirmation opened, abort & demand re-confirmation.
+    if (hasDeleteImpactChanged(currentImpact, input)) {
+      throw new AssetDeleteConflictError(
+        "تغيّرت الأعمال المرتبطة بهذا الشاهد أثناء الحذف؛ يُرجى مراجعة الأثر المحدّث وتأكيد الحذف مجددًا.",
+        "stale_impact_changed",
+        currentImpact,
+      );
     }
 
     let unlinkedCount = 0;
@@ -1295,7 +1827,11 @@ export async function deleteAssetForUser(
       const lockedLinks = activeLinks.filter(link => link.workStatus === "approved" || link.workStatus === "archived");
       const lockedSelfEval = matchingSelfEvalBlocks.filter(row => row.workStatus === "approved" || row.workStatus === "archived");
       if (lockedLinks.length > 0 || lockedSelfEval.length > 0) {
-        throw new AssetDeleteConflictError("لا يمكن حذف الشاهد لأنه مرتبط بعمل معتمد أو مؤرشف");
+        throw new AssetDeleteConflictError(
+          "لا يمكن حذف الشاهد لأنه مرتبط بعمل معتمد أو مؤرشف",
+          "locked_approved_or_archived",
+          currentImpact,
+        );
       }
       if (activeLinks.length > 0) {
         const unlockedIds = activeLinks.map(link => link.linkId);

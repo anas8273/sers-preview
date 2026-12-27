@@ -34,6 +34,57 @@ export function getSharedPortfolioFailureCopy(timedOut: boolean, hasQueryError: 
   return "تعذر عرض ملف الإنجاز الآن.";
 }
 
+const PRIVATE_EVIDENCE_KEY_RE = /(?:private|internal|secret|answerKey|teacherKey|excluded|storageKey|ownerUserId)/i;
+
+/**
+ * Strips private/excluded evidence items and private reviewer/internal notes
+ * before rendering either interactive or print views of a shared portfolio (V10/A41).
+ */
+export function sanitizeSharedCriteriaData(
+  rawCriteriaData: Record<string, any> | null | undefined,
+): Record<string, any> {
+  const cleaned: Record<string, any> = {};
+  if (!rawCriteriaData || typeof rawCriteriaData !== "object") return cleaned;
+  for (const [criterionId, entry] of Object.entries(rawCriteriaData)) {
+    if (!entry || typeof entry !== "object") continue;
+    if (entry.excludedFromShare === true || entry.isPrivate === true || entry.visibility === "private") {
+      continue;
+    }
+    const rawEvidences = Array.isArray(entry.evidences) ? entry.evidences : [];
+    const safeEvidences = rawEvidences
+      .filter(
+        (ev: any) =>
+          ev &&
+          typeof ev === "object" &&
+          ev.excludedFromShare !== true &&
+          ev.isPrivate !== true &&
+          ev.visibility !== "private" &&
+          ev.role !== "private_note",
+      )
+      .map((ev: any) => {
+        const sanitized: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(ev)) {
+          if (PRIVATE_EVIDENCE_KEY_RE.test(k)) continue;
+          if (k === "formData" && v && typeof v === "object") {
+            const safeForm: Record<string, unknown> = {};
+            for (const [fk, fv] of Object.entries(v as Record<string, unknown>)) {
+              if (!PRIVATE_EVIDENCE_KEY_RE.test(fk)) safeForm[fk] = fv;
+            }
+            sanitized[k] = safeForm;
+          } else {
+            sanitized[k] = v;
+          }
+        }
+        return sanitized;
+      });
+    cleaned[criterionId] = {
+      score: typeof entry.score === "number" ? entry.score : 0,
+      evidences: safeEvidences,
+    };
+  }
+  return cleaned;
+}
+
 const JOB_TITLES: Record<string, string> = {
   teacher: "معلم / معلمة",
   principal: "مدير / مديرة مدرسة",
@@ -101,7 +152,7 @@ function EvidenceCard({ ev }: { ev: any }) {
       )}
       {ev.type === "image" && ev.fileData && (
         safeFileImage ? (
-          <img src={safeFileImage} alt="" className="max-h-64 rounded-lg border border-gray-100 mx-auto" />
+          <img src={safeFileImage} alt={ev.title || "صورة شاهد"} className="max-h-72 w-auto max-w-full object-contain rounded-lg border border-gray-100 mx-auto" />
         ) : (
           <p className="text-xs text-gray-500 bg-gray-50 rounded-lg p-3 text-center">صورة غير صالحة للعرض</p>
         )
@@ -196,23 +247,24 @@ function CriterionSection({ criterionId, data, index, jobId }: { criterionId: st
         </div>
       </button>
 
-      {/* محتوى الشواهد */}
-      {expanded && data?.evidences && data.evidences.length > 0 && (
-        <div className="px-5 pb-5 space-y-3 border-t border-gray-100 pt-4">
-          {data.evidences.map((ev: any) => (
-            <EvidenceCard key={ev.id} ev={ev} />
-          ))}
-        </div>
-      )}
-
-      {expanded && (!data?.evidences || data.evidences.length === 0) && (
-        <div className="px-5 pb-5 border-t border-gray-100 pt-4">
+      {/* محتوى الشواهد — يظهر دائمًا في الطباعة حتى لو كان القسم مطويًا على الشاشة (A41) */}
+      <div
+        className={expanded ? "block px-5 pb-5 border-t border-gray-100 pt-4" : "hidden print:block px-5 pb-5 border-t border-gray-100 pt-4"}
+        data-print-always-expanded="true"
+      >
+        {data?.evidences && data.evidences.length > 0 ? (
+          <div className="space-y-3">
+            {data.evidences.map((ev: any) => (
+              <EvidenceCard key={ev.id} ev={ev} />
+            ))}
+          </div>
+        ) : (
           <div className="text-center py-6 text-gray-400">
             <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
             <p className="text-sm">لا توجد شواهد مرفقة لهذا البند</p>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
@@ -314,9 +366,11 @@ export default function SharedPortfolio() {
   }
 
   const portfolio = data.portfolio;
-  const files = data.files || [];
+  const files = (data.files || []).filter(
+    (f: any) => f && f.excludedFromShare !== true && f.isPrivate !== true && f.visibility !== "private",
+  );
   const personalInfo = (portfolio.personalInfo || {}) as Record<string, string>;
-  const criteriaData = (portfolio.criteriaData || {}) as Record<string, any>;
+  const criteriaData = sanitizeSharedCriteriaData(portfolio.criteriaData as Record<string, any>);
   const jobId = portfolio.jobId || "teacher";
   const jobTitle = JOB_TITLES[jobId] || portfolio.jobTitle;
 
@@ -442,8 +496,8 @@ export default function SharedPortfolio() {
           ))}
         </div>
 
-        {/* تبويبات التنقل */}
-        <Tabs value={activeSection} onValueChange={setActiveSection} className="mb-8">
+        {/* تبويبات التنقل — تُخفى في الطباعة لصالح نسخة الطباعة الكاملة المستقلة (A41) */}
+        <Tabs value={activeSection} onValueChange={setActiveSection} className="mb-8 print:hidden">
           <TabsList className="w-full justify-start bg-white border shadow-sm rounded-xl p-1 h-auto flex-wrap gap-1">
             <TabsTrigger value="overview" className="gap-1.5 text-xs data-[state=active]:bg-teal-50 data-[state=active]:text-teal-700">
               <BarChart3 className="w-3.5 h-3.5" />نظرة عامة
@@ -669,6 +723,53 @@ export default function SharedPortfolio() {
             </TabsContent>
           )}
         </Tabs>
+
+        {/* نسخة الطباعة الكاملة المستقلة عن حالة الطيّ والتبويب النشط (A41 / V10) */}
+        <section
+          aria-label="نسخة الطباعة الكاملة لجميع البنود المصرح بها"
+          data-testid="shared-portfolio-print-snapshot"
+          className="hidden print:block space-y-6 mb-8"
+        >
+          <div className="border-b border-gray-200 pb-3">
+            <h2 className="text-lg font-bold text-gray-900">كامل البنود والشواهد المصرح بعرضها ({criteriaEntries.length} بند)</h2>
+            <p className="text-xs text-gray-600 mt-1">
+              الاسم: {personalInfo.name || "—"} · الوظيفة: {jobTitle} · المدرسة: {personalInfo.school || "—"} · التغطية: {completedCriteria}/{criteriaEntries.length} ({percentage}%)
+            </p>
+          </div>
+          <div className="space-y-4">
+            {criteriaEntries.map(([criterionId, d], i) => {
+              const title = getStandardTitle(criterionId, jobId);
+              const evs = Array.isArray(d?.evidences) ? d.evidences : [];
+              return (
+                <article key={`print-${criterionId}`} className="rounded-xl border border-gray-200 p-4 break-inside-avoid">
+                  <div className="flex items-center justify-between border-b border-gray-100 pb-2 mb-3">
+                    <h3 className="text-sm font-bold text-gray-900">{i + 1}. {title}</h3>
+                    <span className="text-xs text-gray-600">{evs.length} شاهد · التقدير الذاتي: {d?.score ? `${d.score}/5` : "—"}</span>
+                  </div>
+                  {evs.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {evs.map((ev: any) => (
+                        <EvidenceCard key={`print-ev-${ev.id}`} ev={ev} />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-gray-500">لا توجد شواهد مرفقة لهذا البند</p>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+          {files.length > 0 && (
+            <div className="rounded-xl border border-gray-200 p-4 break-inside-avoid">
+              <h3 className="text-sm font-bold text-gray-900 mb-2">الملفات والمرفقات المصرح بها ({files.length})</h3>
+              <ul className="space-y-1 text-xs text-gray-700">
+                {files.map((file: any) => (
+                  <li key={`print-file-${file.id}`}>• {file.originalName} ({file.mimeType})</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
 
         {/* Footer */}
         <div className="text-center py-10 border-t border-gray-100">

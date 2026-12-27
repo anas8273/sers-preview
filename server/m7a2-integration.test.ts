@@ -563,9 +563,11 @@ suite("M7a-2 MySQL integration — #13 Diagnostics, Nafs, Exams, GradeAnalysis, 
     expect(visit.doesNotAffectOfficialPerformance).toBe(true);
     expect(visit.visitScore).toBe("12/20");
 
-    // performanceEvidence estimate MUST remain untouched (4.9)
-    const perfAfterVisit = await tCaller.performanceEvidence.get();
+    // performanceEvidence estimate for orgAId MUST remain untouched (4.9), while personal unscoped stays isolated (null)
+    const perfAfterVisit = await tCaller.performanceEvidence.get({ organizationId: orgAId });
     expect(perfAfterVisit.estimate).toBe(4.9);
+    const perfPersonalIsolated = await tCaller.performanceEvidence.get();
+    expect(perfPersonalIsolated.estimate).toBeNull();
 
     // 3. DEV-IND: two-party approval + proofAssetId transition + { items: [...] } + no SPED-IEP leak
     const dev = await tCaller.schoolModules.devInd.create({

@@ -2,10 +2,11 @@ import { useMemo, useState } from "react";
 import { ArrowRight, Ban, BookOpen, Clock3, Database, Laptop, Search, SlidersHorizontal, Wrench } from "lucide-react";
 import { useLocation } from "wouter";
 import {
-  CATALOG_HONEST_META,
   CATALOG_HONEST_STATUSES,
-  resolveCatalogBoundaryNote,
   resolveCatalogCardStatus,
+  resolveUserFacingCatalogBoundaryNote,
+  stripInternalAuditCodes,
+  USER_FACING_CATALOG_META,
   type CatalogHonestStatus,
 } from "@shared/catalog-status";
 import {
@@ -55,7 +56,7 @@ export default function CatalogPage() {
   }, [availability, entries, query, role]);
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC]" dir="rtl">
+    <div className="min-h-screen bg-[#F8FAFC] pb-24 lg:pb-10" dir="rtl">
       <header className="bg-gradient-to-l from-teal-800 via-teal-700 to-emerald-700 text-white">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
           <button type="button" onClick={() => navigate("/")} className="mb-4 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-white/90 hover:text-white">
@@ -76,10 +77,10 @@ export default function CatalogPage() {
           <p>هذه الصفحة تعيد استخدام بيانات الخدمات الحالية فقط. لا تنشئ سجلاً خادمياً جديداً، ولا تفعّل شراءً أو تكاملاً غير منشور.</p>
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-teal-200/60 pt-3 text-xs">
             <span className="font-bold text-teal-950">مسارات النواة السحابية النشطة:</span>
-            <button type="button" onClick={() => navigate("/work")} className="min-h-9 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100">أعمالي (التقارير وملفات الإنجاز)</button>
-            <button type="button" onClick={() => navigate("/evidence")} className="min-h-9 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100">الشواهد ومصفوفة المعايير</button>
-            <button type="button" onClick={() => navigate("/self-evaluation")} className="min-h-9 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100">التقويم الذاتي وخطة التحسين</button>
-            <button type="button" onClick={() => navigate("/reviews")} className="min-h-9 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100">المراجعات والاعتمادات</button>
+            <button type="button" onClick={() => navigate("/work")} className="min-h-11 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">أعمالي (التقارير وملفات الإنجاز)</button>
+            <button type="button" onClick={() => navigate("/evidence")} className="min-h-11 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">الشواهد ومصفوفة المعايير</button>
+            <button type="button" onClick={() => navigate("/self-evaluation")} className="min-h-11 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">التقويم الذاتي وخطة التحسين</button>
+            <button type="button" onClick={() => navigate("/reviews")} className="min-h-11 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">المراجعات والاعتمادات</button>
           </div>
         </div>
 
@@ -100,8 +101,8 @@ export default function CatalogPage() {
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-slate-400" aria-hidden="true" />
             {(["all", ...CATALOG_HONEST_STATUSES] as AvailabilityFilter[]).map((value) => (
-              <button key={value} type="button" onClick={() => setAvailability(value)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${availability === value ? "border-teal-600 bg-teal-700 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-teal-300"}`}>
-                {value === "all" ? "كل الحالات" : CATALOG_HONEST_META[value].label}
+              <button key={value} type="button" aria-pressed={availability === value} onClick={() => setAvailability(value)} className={`min-h-11 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${availability === value ? "border-teal-600 bg-teal-700 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-teal-300"}`}>
+                {value === "all" ? "كل الحالات" : USER_FACING_CATALOG_META[value].label}
               </button>
             ))}
           </div>
@@ -109,7 +110,7 @@ export default function CatalogPage() {
 
         <div className="mb-4 flex items-center justify-between text-sm text-slate-500">
           <p>{filteredEntries.length} خدمة مطابقة من {entries.length}</p>
-          {(query || role !== "all" || availability !== "all") && <button type="button" onClick={() => { setQuery(""); setRole("all"); setAvailability("all"); }} className="font-semibold text-teal-700 hover:underline">إزالة الفلاتر</button>}
+          {(query || role !== "all" || availability !== "all") && <button type="button" onClick={() => { setQuery(""); setRole("all"); setAvailability("all"); }} className="min-h-11 px-2 font-semibold text-teal-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">إزالة الفلاتر</button>}
         </div>
 
         {filteredEntries.length === 0 ? (
@@ -124,9 +125,12 @@ export default function CatalogPage() {
               const legacyAvailability = getServiceAvailability(section, service);
               const route = getServiceEntryRoute(section, service);
               const honestStatus = resolveCatalogCardStatus(section.id, service, Boolean(route));
-              const meta = CATALOG_HONEST_META[honestStatus];
+              const meta = USER_FACING_CATALOG_META[honestStatus];
               const Icon = statusIcon[honestStatus];
-              const boundaryNote = resolveCatalogBoundaryNote(service.id);
+              const boundaryNote = resolveUserFacingCatalogBoundaryNote(service.id);
+              const cleanDescription = stripInternalAuditCodes(
+                service.userDescription ?? getServiceDescription(service),
+              );
               const interactive = Boolean(meta.executable && route && (service.mode === "interactive" || service.mode === "both"));
               return (
                 <article key={service.id} data-card-id={service.id} className="flex min-h-[220px] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md">
@@ -142,11 +146,11 @@ export default function CatalogPage() {
                     </div>
                   </div>
                   <h2 className="text-base font-bold text-slate-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>{service.title}</h2>
-                  <p className="mt-2 flex-1 text-sm leading-6 text-slate-500">{getServiceDescription(service)}</p>
+                  <p className="mt-2 flex-1 text-sm leading-6 text-slate-500">{cleanDescription}</p>
                   <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
                     <span className="text-xs text-slate-500">{service.price > 0 ? `${service.price} ر.س — ${meta.label}` : meta.label}</span>
                     {interactive ? (
-                      <button type="button" onClick={() => navigate(route!)} className="min-h-11 rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800">فتح الأداة</button>
+                      <button type="button" onClick={() => navigate(route!)} className="min-h-11 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">فتح الأداة</button>
                     ) : (
                       <span className="text-xs font-semibold text-slate-600">
                         {boundaryNote ?? "لا يوجد فتح منشور"}

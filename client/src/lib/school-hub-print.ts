@@ -31,7 +31,8 @@ function wrapOfficialMoeA4Document(opts: {
   const dept = escapeSchoolHubHtml(opts.header.educationDepartment || "الإدارة العامة للتعليم");
   const school = escapeSchoolHubHtml(opts.header.schoolName || "المدرسة");
   const term = escapeSchoolHubHtml(opts.header.academicTerm || "الفصل الدراسي الثاني");
-  const docDate = escapeSchoolHubHtml(opts.docDate || opts.header.hijriDate || "1447 هـ");
+  const rawDocDate = String(opts.docDate || opts.header.hijriDate || "").trim();
+  const docDate = rawDocDate ? escapeSchoolHubHtml(rawDocDate) : "";
   const docCode = escapeSchoolHubHtml(opts.docCode);
   const title = escapeSchoolHubHtml(opts.pageTitle);
 
@@ -154,7 +155,7 @@ function wrapOfficialMoeA4Document(opts: {
       </div>
       <div class="moe-left">
         <div><strong>الرقم:</strong> ${docCode}</div>
-        <div><strong>التاريخ:</strong> ${docDate}</div>
+        ${docDate ? `<div><strong>التاريخ:</strong> ${docDate}</div>` : ""}
         <div><strong>الفصل:</strong> ${term}</div>
       </div>
     </header>

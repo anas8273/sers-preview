@@ -40,6 +40,13 @@ export default function AssetDeleteDialog({
       onDeleted();
       onClose();
     },
+    onError: error => {
+      // A54: On concurrent delete-impact conflict, refresh live usage & demand re-confirmation!
+      if (error.data?.code === "CONFLICT") {
+        setConfirmedUnlink(false);
+        void usageQuery.refetch();
+      }
+    },
   });
 
   useEffect(() => {
@@ -53,9 +60,18 @@ export default function AssetDeleteDialog({
 
   const handleDelete = () => {
     if (!asset || !canConfirm) return;
+    const snap = usageQuery.data?.impactSnapshot;
     deleteMutation.mutate({
       id: asset.id,
       ...(hasActiveLinks ? { unlinkActive: true } : {}),
+      ...(snap
+        ? {
+            expectedActiveLinkIds: snap.activeLinkIds,
+            expectedActiveWorkIds: snap.activeWorkIds,
+            expectedSelfEvalBlockIds: snap.selfEvalBlockIds,
+            expectedImpactCount: snap.totalImpactCount,
+          }
+        : {}),
     });
   };
 

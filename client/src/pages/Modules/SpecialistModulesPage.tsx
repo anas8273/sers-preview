@@ -369,7 +369,9 @@ export default function SpecialistModulesPage() {
 
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
-  const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+  // X005 / A14: Require explicit school selection when user belongs to multiple schools (never blindly auto-select orgs[0])
+  const needsSchoolSelection = orgs.length > 1 && selectedOrgId === undefined;
+  const activeOrgId = selectedOrgId ?? (orgs.length === 1 ? orgs[0]?.id : undefined);
   const activeOrgName = orgs.find(o => o.id === activeOrgId)?.name ?? "المدرسة";
 
   const principalAggQuery = trpc.domain.schoolModules.pdpl.principalAggregate.useQuery(
@@ -672,6 +674,7 @@ export default function SpecialistModulesPage() {
                   onChange={e => setSelectedOrgId(Number(e.target.value) || undefined)}
                   className="mt-1 block w-full sm:w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                 >
+                  {orgs.length > 1 && <option value="">اختر المدرسة أولًا...</option>}
                   {orgs.map(o => (
                     <option key={o.id} value={o.id}>
                       {o.name}
@@ -681,6 +684,16 @@ export default function SpecialistModulesPage() {
               </label>
             )}
           </div>
+          {needsSchoolSelection && (
+            <section
+              role="status"
+              aria-label="يلزم اختيار المدرسة"
+              className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs leading-6 text-amber-950"
+            >
+              <p className="font-bold">لديك عضوية نشطة في أكثر من مدرسة — يرجى اختيار المدرسة صراحةً أولًا</p>
+              <p className="mt-1">لا يتم اختيار أول مدرسة تلقائيًا لحماية خصوصية سجلات القاصرين وعزل بيانات المدارس.</p>
+            </section>
+          )}
 
           {/* PDPL Confidentiality Banner */}
           <div

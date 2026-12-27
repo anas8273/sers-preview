@@ -135,33 +135,106 @@ export async function exportStructuredXlsx(input: StructuredXlsxInput): Promise<
       headerRow.font = { bold: true };
       headerRow.alignment = { horizontal: "right", vertical: "middle" };
 
-      for (const row of sheetInput.rows) {
+      const EXPLICIT_SCORE_KEYS = new Set([
+        "score",
+        "grade",
+        "preScore",
+        "postScore",
+        "total",
+        "الدرجة",
+      ]);
+      const ABSENT_OR_EXEMPT_RE = /^(?:غائب|غائبة|غ|غياب|absent|ab|معفى|معفاة|معفي|exempt|ex|-|—)$/i;
+      const parseLocalizedScore = (raw: unknown): number | null => {
+        if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+        if (typeof raw !== "string") return null;
+        const trimmed = raw.trim();
+        if (!trimmed || ABSENT_OR_EXEMPT_RE.test(trimmed)) return null;
+        const normalized = trimmed
+          .replace(/[٠-٩۰-۹]/g, d => {
+            const c = d.charCodeAt(0);
+            return String(c >= 0x06f0 ? c - 0x06f0 : c - 0x0660);
+          })
+          .replace(/[٫,]/g, ".");
+        if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) return null;
+        const num = Number(normalized);
+        return Number.isFinite(num) ? num : null;
+      };
+      const excelColLetter = (zeroIdx: number): string => {
+        let n = zeroIdx + 1;
+        let out = "";
+        while (n > 0) {
+          const rem = (n - 1) % 26;
+          out = String.fromCharCode(65 + rem) + out;
+          n = Math.floor((n - 1) / 26);
+        }
+        return out;
+      };
+
+      const isGradeKind =
+        input.kind === "grade-analysis" ||
+        input.kind === "grade_analysis" ||
+        input.kind === "diag-pair";
+
+      for (let rowIdx = 0; rowIdx < sheetInput.rows.length; rowIdx += 1) {
+        const row = sheetInput.rows[rowIdx]!;
+        const excelRowNum = rowIdx + 2; // Row 1 is the header row
+        const rowMax = parseLocalizedScore(row.maxScore ?? row.scaleMax ?? row["الدرجة القصوى"]);
         const sanitizedRow: Record<string, string | number | boolean | null> = {};
-        for (const col of columns) {
-          sanitizedRow[col.key] = sanitizeSpreadsheetFormulaCell(row[col.key]);
+        for (let colIdx = 0; colIdx < columns.length; colIdx += 1) {
+          const col = columns[colIdx]!;
+          const rawVal = row[col.key];
+          if (isGradeKind && EXPLICIT_SCORE_KEYS.has(col.key)) {
+            const parsedNum = parseLocalizedScore(rawVal);
+            if (parsedNum !== null) {
+              const cellCoord = `${excelColLetter(colIdx)}${excelRowNum}`;
+              if (parsedNum < 0) {
+                throw new XlsxExportValidationError(
+                  `الدرجة السالبة (${parsedNum}) غير مسموحة في الصف ${excelRowNum} (الخلية ${cellCoord})`,
+                );
+              }
+              if (rowMax !== null && rowMax > 0 && parsedNum > rowMax) {
+                throw new XlsxExportValidationError(
+                  `الدرجة (${parsedNum}) تتجاوز الدرجة القصوى (${rowMax}) في الصف ${excelRowNum} (الخلية ${cellCoord})`,
+                );
+              }
+            }
+          }
+          sanitizedRow[col.key] = sanitizeSpreadsheetFormulaCell(rawVal);
         }
         const added = worksheet.addRow(sanitizedRow);
         added.alignment = { horizontal: "right", vertical: "middle" };
       }
 
-      // Deterministic numeric summary row for grade-analysis / diag-pair when numeric scores exist
-      if ((input.kind === "grade-analysis" || input.kind === "grade_analysis" || input.kind === "diag-pair") && sheetInput.rows.length > 0) {
-        const numericCol = columns.find(c =>
-          ["score", "grade", "postScore", "preScore", "total", "الدرجة"].includes(c.key) ||
-          sheetInput.rows.some(r => typeof r[c.key] === "number"),
-        );
-        if (numericCol) {
-          const vals = sheetInput.rows
-            .map(r => r[numericCol.key])
-            .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-          if (vals.length > 0) {
-            const avg = Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100;
+      // Deterministic numeric summary row ONLY for per-learner score tables (grade-analysis / diag-pair).
+      // Never average aggregate/summary key-value sheets (e.g. metric/value/notes counts) or non-score columns!
+      if (isGradeKind && sheetInput.rows.length > 0) {
+        const firstKey = columns[0]?.key ?? "";
+        const isAggregateSummarySheet =
+          columns.some(c => ["metric", "indicator", "المؤشر"].includes(c.key)) ||
+          sheetInput.rows.some(r => {
+            const firstCell = String(r[firstKey] ?? "");
+            return firstCell.includes("المتوسط الحسابي") || firstCell.includes("عدد الطلاب المرصودين");
+          });
+
+        if (!isAggregateSummarySheet) {
+          const scoreCols = columns.filter(c => EXPLICIT_SCORE_KEYS.has(c.key));
+          if (scoreCols.length > 0) {
             const summaryRow: Record<string, string | number | boolean | null> = {};
-            const firstKey = columns[0]!.key;
-            summaryRow[firstKey] = "المتوسط الحسابي";
-            summaryRow[numericCol.key] = avg;
-            const addedSummary = worksheet.addRow(summaryRow);
-            addedSummary.font = { bold: true };
+            let hasAnyAverage = false;
+            for (const scoreCol of scoreCols) {
+              const vals = sheetInput.rows
+                .map(r => parseLocalizedScore(r[scoreCol.key]))
+                .filter((v): v is number => v !== null);
+              if (vals.length > 0) {
+                summaryRow[scoreCol.key] = Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100;
+                hasAnyAverage = true;
+              }
+            }
+            if (hasAnyAverage && firstKey) {
+              summaryRow[firstKey] = "المتوسط الحسابي";
+              const addedSummary = worksheet.addRow(summaryRow);
+              addedSummary.font = { bold: true };
+            }
           }
         }
       }
