@@ -67,9 +67,42 @@ export type ReportDraftData = {
   fields: Record<string, ReportFieldValue>;
   evidenceAssetIds: number[];
   reportIdentity?: ReportIdentity;
+  /** When true (restored or explicitly saved draft), intentionally blank identity fields stay blank instead of being backfilled from live school settings. */
+  identityLockedToSnapshot?: boolean;
+  /** Optional provenance metadata recording which historical version this draft was restored from. */
+  restoredFromVersionNumber?: number;
   updatedAt: string;
   fieldDefinitions: NormalizedReportDraft["fieldDefinitions"];
   migratedFromSchemaVersion?: number;
+};
+
+export type MergeReportIdentityOptions = {
+  /** Preserve intentionally blank identity fields on saved/restored drafts unless refreshFromCurrentSchool is explicitly true. */
+  preserveIntentionalBlanks?: boolean;
+  /** Explicit opt-in to refresh empty identity fields from current school settings. */
+  refreshFromCurrentSchool?: boolean;
+  /** Explicit keys intentionally left blank by the user or historical snapshot. */
+  explicitBlankKeys?: ReadonlyArray<keyof Omit<ReportIdentity, "version">>;
+};
+
+export type MissingRestoredAssetInfo = {
+  assetId: number;
+  title: string;
+  kind: string;
+  mimeType: string | null;
+  role: string;
+  caption: string | null;
+  canRelink: boolean;
+  reasonAr: string;
+};
+
+export type PartialEvidenceRestoreSummary = {
+  originalEvidenceCount: number;
+  restoredEvidenceCount: number;
+  missingAssetIds: number[];
+  missingAssets: MissingRestoredAssetInfo[];
+  partialRestore: boolean;
+  partialRestoreNoticeAr?: string;
 };
 
 export class ReportDraftValidationError extends Error {
@@ -111,9 +144,23 @@ function canWriteOrganization(role: string) {
   return role === "owner" || role === "admin" || role === "member";
 }
 
+function parseMaybeJsonValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return value;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return value;
+  }
+}
+
 function normalizeDraft(value: unknown): ReportDraftData {
   try {
-    const data = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const parsed = parseMaybeJsonValue(value);
+    const data = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {};
     const isFrozenV2 = data.schemaVersion === 2;
     if (isFrozenV2 && (typeof data.templateId !== "string" || typeof data.templateVersionId !== "string"
       || !data.templateVersionId.trim() || data.templateVersionId.length > 128)) {
@@ -126,6 +173,10 @@ function normalizeDraft(value: unknown): ReportDraftData {
     return {
       ...normalized,
       ...(isFrozenV2 ? { templateVersionId: data.templateVersionId as string } : {}),
+      ...(data.identityLockedToSnapshot === true ? { identityLockedToSnapshot: true } : {}),
+      ...(Number.isInteger(data.restoredFromVersionNumber) && Number(data.restoredFromVersionNumber) > 0
+        ? { restoredFromVersionNumber: Number(data.restoredFromVersionNumber) }
+        : {}),
       revision: Number.isInteger(data.revision) && Number(data.revision) >= 0 ? Number(data.revision) : 0,
       updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : new Date(0).toISOString(),
     };
@@ -193,24 +244,29 @@ async function assertReadAccess(userId: number, workItemId: number) {
 export function mergeEmptyReportIdentity(
   existing: ReportIdentity | undefined,
   orgIdentity: ReportIdentity | undefined,
+  options: MergeReportIdentityOptions = {},
 ): ReportIdentity | undefined {
   if (!orgIdentity) return existing;
+  if (options.preserveIntentionalBlanks && !options.refreshFromCurrentSchool) {
+    return existing;
+  }
+  const blankKeys = new Set(options.explicitBlankKeys ?? []);
   const merged: ReportIdentity = existing
     ? { ...existing, version: REPORT_IDENTITY_VERSION }
     : { version: REPORT_IDENTITY_VERSION };
-  if (!merged.schoolName?.trim() && orgIdentity.schoolName?.trim()) {
+  if (!blankKeys.has("schoolName") && !merged.schoolName?.trim() && orgIdentity.schoolName?.trim()) {
     merged.schoolName = orgIdentity.schoolName.trim();
   }
-  if (!merged.reportPreparer?.trim() && orgIdentity.reportPreparer?.trim()) {
+  if (!blankKeys.has("reportPreparer") && !merged.reportPreparer?.trim() && orgIdentity.reportPreparer?.trim()) {
     merged.reportPreparer = orgIdentity.reportPreparer.trim();
   }
-  if (!merged.schoolPrincipal?.trim() && orgIdentity.schoolPrincipal?.trim()) {
+  if (!blankKeys.has("schoolPrincipal") && !merged.schoolPrincipal?.trim() && orgIdentity.schoolPrincipal?.trim()) {
     merged.schoolPrincipal = orgIdentity.schoolPrincipal.trim();
   }
-  if (merged.ministryLogo === undefined && orgIdentity.ministryLogo) {
+  if (!blankKeys.has("ministryLogo") && merged.ministryLogo === undefined && orgIdentity.ministryLogo) {
     merged.ministryLogo = true;
   }
-  if (!merged.schoolLogoPng && orgIdentity.schoolLogoPng) {
+  if (!blankKeys.has("schoolLogoPng") && !merged.schoolLogoPng && orgIdentity.schoolLogoPng) {
     merged.schoolLogoPng = orgIdentity.schoolLogoPng;
   }
   const hasAny = Boolean(
@@ -221,6 +277,107 @@ export function mergeEmptyReportIdentity(
     merged.schoolLogoPng,
   );
   return hasAny ? merged : undefined;
+}
+
+export function formatPartialEvidenceRestoreNoticeAr(
+  restoredCount: number,
+  originalCount: number,
+  allImages: boolean,
+): string | undefined {
+  if (originalCount <= 0 || restoredCount >= originalCount) return undefined;
+  const missingCount = originalCount - restoredCount;
+  if (allImages) {
+    if (originalCount === 2 && restoredCount === 1) {
+      return "استُعيدت صورة من صورتين؛ توجد صورة مفصولة عن العمل أو غير متاحة حاليًا.";
+    }
+    if (originalCount === 2 && restoredCount === 0) {
+      return "لم تُستعَد أي صورة من صورتين؛ الصورتان مفصولتان عن العمل أو غير متاحتين حاليًا.";
+    }
+    if (restoredCount === 0) {
+      return `لم تُستعَد أي صورة من ${originalCount} صور؛ المرفقات مفصولة عن العمل أو غير متاحة حاليًا.`;
+    }
+    if (restoredCount === 1) {
+      return `استُعيدت صورة من ${originalCount} صور؛ تعذرت استعادة ${missingCount} لعدم ارتباطها بالعمل حاليًا.`;
+    }
+    if (restoredCount === 2) {
+      return `استُعيدت صورتان من ${originalCount} صور؛ تعذرت استعادة ${missingCount} لعدم ارتباطها بالعمل حاليًا.`;
+    }
+    return `استُعيدت ${restoredCount} من ${originalCount} صور؛ تعذرت استعادة ${missingCount} لعدم ارتباطها بالعمل حاليًا.`;
+  }
+  if (originalCount === 2 && restoredCount === 1) {
+    return "استُعيد مرفق واحد من مرفقين؛ يوجد مرفق مفصول عن العمل أو غير متاح حاليًا.";
+  }
+  if (restoredCount === 0) {
+    return `لم يُستعَد أي مرفق من ${originalCount} مرفقات؛ المرفقات مفصولة عن العمل أو غير متاحة حاليًا.`;
+  }
+  return `استُعيد ${restoredCount} من ${originalCount} مرفقات؛ تعذرت استعادة ${missingCount} لعدم ارتباطها بالعمل حاليًا.`;
+}
+
+export function buildPartialEvidenceRestoreSummary(input: {
+  originalEvidenceIds: readonly number[];
+  restoredEvidenceIds: readonly number[];
+  snapshotAssets?: ReadonlyArray<Record<string, unknown>>;
+  relinkableAssetIds?: ReadonlySet<number>;
+}): PartialEvidenceRestoreSummary {
+  const uniqueOriginal = Array.from(new Set(input.originalEvidenceIds));
+  const restoredSet = new Set(input.restoredEvidenceIds);
+  const missingAssetIds = uniqueOriginal.filter(id => !restoredSet.has(id));
+  const snapshotAssetMap = new Map<number, Record<string, unknown>>();
+  for (const item of input.snapshotAssets ?? []) {
+    const id = typeof item.id === "number" ? item.id : Number(item.id);
+    if (Number.isInteger(id) && id > 0) {
+      snapshotAssetMap.set(id, item);
+    }
+  }
+
+  const allImages =
+    uniqueOriginal.length > 0 &&
+    uniqueOriginal.every(id => {
+      const snap = snapshotAssetMap.get(id);
+      if (!snap) return false;
+      const kind = typeof snap.kind === "string" ? snap.kind : "";
+      const mimeType = typeof snap.mimeType === "string" ? snap.mimeType.toLowerCase() : "";
+      return kind === "file" && (mimeType === "" || mimeType.startsWith("image/"));
+    });
+
+  const relinkable = input.relinkableAssetIds ?? new Set<number>();
+  const missingAssets: MissingRestoredAssetInfo[] = missingAssetIds.map(assetId => {
+    const snap = snapshotAssetMap.get(assetId);
+    const title = typeof snap?.title === "string" && snap.title.trim() ? snap.title.trim() : `مرفق #${assetId}`;
+    const kind = typeof snap?.kind === "string" ? snap.kind : "file";
+    const mimeType = typeof snap?.mimeType === "string" ? snap.mimeType : null;
+    const role = typeof snap?.role === "string" ? snap.role : "execution_proof";
+    const caption = typeof snap?.caption === "string" && snap.caption.trim() ? snap.caption.trim() : null;
+    const canRelink = relinkable.has(assetId);
+    return {
+      assetId,
+      title,
+      kind,
+      mimeType,
+      role,
+      caption,
+      canRelink,
+      reasonAr: canRelink
+        ? "المرفق ما يزال موجودًا ضمن أصولك المأذونة ويمكن إعادة ربطه بهذا العمل."
+        : "المرفق محذوف أو لم تعد صلاحية الوصول إليه قائمة؛ يظل محفوظًا داخل النسخة التاريخية فقط.",
+    };
+  });
+
+  const restoredEvidenceCount = uniqueOriginal.length - missingAssetIds.length;
+  const partialRestoreNoticeAr = formatPartialEvidenceRestoreNoticeAr(
+    restoredEvidenceCount,
+    uniqueOriginal.length,
+    allImages,
+  );
+
+  return {
+    originalEvidenceCount: uniqueOriginal.length,
+    restoredEvidenceCount,
+    missingAssetIds,
+    missingAssets,
+    partialRestore: missingAssetIds.length > 0,
+    ...(partialRestoreNoticeAr ? { partialRestoreNoticeAr } : {}),
+  };
 }
 
 async function loadOrgReportIdentityForWork(
@@ -234,7 +391,8 @@ async function loadOrgReportIdentityForWork(
     .where(eq(organizations.id, work.ownerOrganizationId))
     .limit(1);
   if (!org) return undefined;
-  const rawIdentity = (org.settings as Record<string, unknown> | null | undefined)?.reportIdentity;
+  const parsedSettings = parseMaybeJsonValue(org.settings);
+  const rawIdentity = (parsedSettings as Record<string, unknown> | null | undefined)?.reportIdentity;
   if (!rawIdentity || typeof rawIdentity !== "object" || Array.isArray(rawIdentity)) {
     return undefined;
   }
@@ -256,10 +414,18 @@ export async function getReportDraftForUser(userId: number, workItemId: number) 
     .limit(1);
 
   let draft = block ? normalizeDraft(block.data) : normalizeDraft(undefined);
-  if (work.ownerType === "organization" && work.ownerOrganizationId) {
+  // A56: Only backfill live school identity on brand-new unsaved drafts (!block && revision === 0).
+  // Saved or restored drafts preserve intentionally blank fields (schoolPrincipal, schoolLogoPng, etc.)
+  // until the user explicitly chooses to refresh from current school settings.
+  const preserveIntentionalBlanks = Boolean(
+    block || draft.identityLockedToSnapshot || draft.revision > 0,
+  );
+  if (work.ownerType === "organization" && work.ownerOrganizationId && !preserveIntentionalBlanks) {
     const orgIdentity = await loadOrgReportIdentityForWork(db, work);
     if (orgIdentity) {
-      const mergedIdentity = mergeEmptyReportIdentity(draft.reportIdentity, orgIdentity);
+      const mergedIdentity = mergeEmptyReportIdentity(draft.reportIdentity, orgIdentity, {
+        preserveIntentionalBlanks: false,
+      });
       if (mergedIdentity) {
         draft = { ...draft, reportIdentity: mergedIdentity };
       }
@@ -328,7 +494,7 @@ export async function saveReportDraftForUser(userId: number, input: {
     if (current.schemaVersion === 2 && input.schemaVersion !== 2) {
       throw new ReportDraftValidationError("لا يمكن حفظ مسودة schema v2 بعقد v1؛ أعد تحميل العقد المجمد قبل الحفظ");
     }
-    if (input.schemaVersion === 2 && current.schemaVersion === 2 && input.templateId !== current.templateId) {
+    if (block && input.schemaVersion === 2 && current.schemaVersion === 2 && input.templateId !== current.templateId) {
       throw new ReportDraftValidationError("لا يمكن تغيير قالب schema مختلف دون تعيين حقول صريح؛ لم تتغير المسودة");
     }
 
@@ -353,6 +519,7 @@ export async function saveReportDraftForUser(userId: number, input: {
     }
     const draft: ReportDraftData = {
       ...normalized,
+      identityLockedToSnapshot: true,
       revision: current.revision + 1,
       evidenceAssetIds,
       updatedAt: new Date().toISOString(),
@@ -513,10 +680,16 @@ export async function createReportDraftVersionForUser(userId: number, input: {
     } else {
       draft = sanitizeDraftIdentityLogo(normalizeDraft(block.data));
       if (draft.revision !== input.expectedRevision) throw new ReportDraftConflictError();
-      if (work.ownerType === "organization" && work.ownerOrganizationId) {
+      // A56: Do NOT silently backfill live school director/logo into an existing saved or restored draft.
+      const preserveIntentionalBlanks = Boolean(
+        draft.identityLockedToSnapshot || draft.revision > 0 || draft.restoredFromVersionNumber,
+      );
+      if (work.ownerType === "organization" && work.ownerOrganizationId && !preserveIntentionalBlanks) {
         const orgIdentity = await loadOrgReportIdentityForWork(tx, work);
         if (orgIdentity) {
-          const mergedIdentity = mergeEmptyReportIdentity(draft.reportIdentity, orgIdentity);
+          const mergedIdentity = mergeEmptyReportIdentity(draft.reportIdentity, orgIdentity, {
+            preserveIntentionalBlanks: false,
+          });
           if (mergedIdentity) {
             draft = sanitizeDraftIdentityLogo({ ...draft, reportIdentity: mergedIdentity });
           }
@@ -711,10 +884,11 @@ export async function createReportDraftVersionForUser(userId: number, input: {
 }
 
 function parseTemplateHistoryEntries(value: unknown): ReportTemplateHistoryEntry[] {
-  const rawList = Array.isArray(value)
-    ? value
-    : value && typeof value === "object" && Array.isArray((value as Record<string, unknown>).entries)
-      ? (value as Record<string, unknown>).entries as unknown[]
+  const parsed = parseMaybeJsonValue(value);
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).entries)
+      ? (parsed as Record<string, unknown>).entries as unknown[]
       : [];
   const entries: ReportTemplateHistoryEntry[] = [];
   for (const item of rawList) {
@@ -741,10 +915,11 @@ function parseTemplateHistoryEntries(value: unknown): ReportTemplateHistoryEntry
 }
 
 function assertStoredDraftIsV2(block: { data: unknown } | undefined): ReportDraftData {
-  if (!block || !block.data || typeof block.data !== "object" || (block.data as Record<string, unknown>).schemaVersion !== 2) {
+  const parsed = block ? parseMaybeJsonValue(block.data) : undefined;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || (parsed as Record<string, unknown>).schemaVersion !== 2) {
     throw new ReportDraftValidationError("تبديل القالب غير التدميري متاح لمسودات إصدار المخطط 2 فقط؛ احفظ المسودة أولًا");
   }
-  return normalizeDraft(block.data);
+  return normalizeDraft(parsed);
 }
 
 export async function previewReportTemplateSwitchForUser(
@@ -849,6 +1024,7 @@ export async function switchReportTemplateForUser(
 
     const nextDraft: ReportDraftData = sanitizeDraftIdentityLogo({
       ...switched,
+      identityLockedToSnapshot: true,
       revision: current.revision + 1,
       updatedAt: switchedAt,
     });
@@ -923,6 +1099,7 @@ export async function rollbackReportTemplateForUser(
     const restoredDraft: ReportDraftData = sanitizeDraftIdentityLogo({
       ...restoredBase,
       evidenceAssetIds: safeEvidenceIds,
+      identityLockedToSnapshot: true,
       revision: current.revision + 1,
       updatedAt,
     });
@@ -973,7 +1150,14 @@ export async function restoreReportVersionAsDraftForUser(
     expectedRevision: number;
     versionId: number;
   },
-): Promise<{ revision: number; updatedAt: string; restoredFromVersionNumber: number }> {
+): Promise<
+  {
+    revision: number;
+    updatedAt: string;
+    restoredFromVersionNumber: number;
+    identityPreserved: true;
+  } & PartialEvidenceRestoreSummary
+> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -1003,8 +1187,9 @@ export async function restoreReportVersionAsDraftForUser(
       throw new ReportDraftNotFoundError("النسخة المطلوبة غير موجودة لهذا العمل");
     }
 
-    const snapshot = versionRow.snapshot && typeof versionRow.snapshot === "object"
-      ? versionRow.snapshot as Record<string, unknown>
+    const parsedSnapshot = parseMaybeJsonValue(versionRow.snapshot);
+    const snapshot = parsedSnapshot && typeof parsedSnapshot === "object" && !Array.isArray(parsedSnapshot)
+      ? parsedSnapshot as Record<string, unknown>
       : undefined;
     if (!snapshot?.reportDraft) {
       throw new ReportDraftValidationError("النسخة المحددة لا تحتوي على مسودة تقرير قابلة للاستعادة");
@@ -1020,6 +1205,51 @@ export async function restoreReportVersionAsDraftForUser(
       : [];
     const linkedIds = new Set(linkedAssetRows.map((row: { assetId: number }) => row.assetId));
     const safeEvidenceIds = restoredBase.evidenceAssetIds.filter(id => linkedIds.has(id));
+    const missingCandidateIds = restoredBase.evidenceAssetIds.filter(id => !linkedIds.has(id));
+
+    // A58: Check which missing assets still exist and are permitted to be re-linked by this user & scope.
+    const relinkableAssetIds = new Set<number>();
+    if (missingCandidateIds.length > 0) {
+      const existingAssets = await tx
+        .select({
+          id: assets.id,
+          ownerType: assets.ownerType,
+          ownerUserId: assets.ownerUserId,
+          ownerOrganizationId: assets.ownerOrganizationId,
+        })
+        .from(assets)
+        .where(and(inArray(assets.id, missingCandidateIds), isNull(assets.deletedAt)));
+      for (const candidate of existingAssets) {
+        const sameScope =
+          candidate.ownerType === work.ownerType &&
+          candidate.ownerUserId === work.ownerUserId &&
+          candidate.ownerOrganizationId === work.ownerOrganizationId;
+        if (sameScope) {
+          relinkableAssetIds.add(candidate.id);
+          continue;
+        }
+        if (
+          work.ownerType === "personal" &&
+          work.ownerUserId === userId &&
+          candidate.ownerType === "organization"
+        ) {
+          const shareGrant = await hasActiveShareGrantForAsset(tx, userId, candidate.id, "personal_performance_reuse");
+          if (shareGrant) {
+            relinkableAssetIds.add(candidate.id);
+          }
+        }
+      }
+    }
+
+    const snapshotAssets = Array.isArray(snapshot.assets)
+      ? (snapshot.assets.filter(item => item && typeof item === "object") as Array<Record<string, unknown>>)
+      : [];
+    const partialSummary = buildPartialEvidenceRestoreSummary({
+      originalEvidenceIds: restoredBase.evidenceAssetIds,
+      restoredEvidenceIds: safeEvidenceIds,
+      snapshotAssets,
+      relinkableAssetIds,
+    });
 
     // Save current head into template history so the restore itself is undoable
     if (block) {
@@ -1055,9 +1285,13 @@ export async function restoreReportVersionAsDraftForUser(
     }
 
     const updatedAt = new Date().toISOString();
+    // A56: Preserve restored historical identity (including intentionally blank principal/logo & existing schoolLogoPng)
+    // and lock against silent live-school backfill.
     const restoredDraft: ReportDraftData = sanitizeDraftIdentityLogo({
       ...restoredBase,
       evidenceAssetIds: safeEvidenceIds,
+      identityLockedToSnapshot: true,
+      restoredFromVersionNumber: versionRow.versionNumber,
       revision: current.revision + 1,
       updatedAt,
     });
@@ -1081,6 +1315,8 @@ export async function restoreReportVersionAsDraftForUser(
       revision: restoredDraft.revision,
       updatedAt: restoredDraft.updatedAt,
       restoredFromVersionNumber: versionRow.versionNumber,
+      identityPreserved: true,
+      ...partialSummary,
     };
   });
 }

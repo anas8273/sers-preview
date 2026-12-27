@@ -38,6 +38,7 @@ const SECRET_PATTERNS = [
     name: "Non-loopback MySQL Credential URL",
     rx: /\bmysqls?:\/\/[^:\s/@"'`<>]+:[^\s/?#"'`<>]+@(?!127\.0\.0\.1(?::\d+)?(?:[/?#\s"'`<>]|$)|localhost(?::\d+)?(?:[/?#\s"'`<>]|$)|\[::1\](?::\d+)?(?:[/?#\s"'`<>]|$))[^\s"'`<>]+/i,
     allowInTestFixtures: /^mysql:\/\/(?:root:root@production:3306\/sers_test|sers:private-password@mysql\/sers_staging)$/i,
+    allowInDocPlaceholders: /^mysql:\/\/user:pass@host:3306\/dbname$/i,
   },
 ];
 
@@ -212,11 +213,15 @@ export function buildLocalCandidate({ outDir, repoRoot = REPO_ROOT }) {
     if (!isBinary && buf.byteLength <= MAX_SECRET_SCAN_BYTES) {
       const content = buf.toString("utf8");
       const isTestFile = TEST_FILE_RX.test(file.relPosix);
+      const isDocFile = /^docs\/.+\.md$/i.test(file.relPosix);
       for (const pat of SECRET_PATTERNS) {
         const rx = new RegExp(pat.rx.source, pat.rx.flags.includes("g") ? pat.rx.flags : `${pat.rx.flags}g`);
         let match;
         while ((match = rx.exec(content)) !== null) {
           if (isTestFile && pat.allowInTestFixtures && pat.allowInTestFixtures.test(match[0])) {
+            continue;
+          }
+          if (isDocFile && pat.allowInDocPlaceholders && pat.allowInDocPlaceholders.test(match[0])) {
             continue;
           }
           throw new Error(`Secret scan failed (${pat.name}) in staged file: ${file.relPosix}`);

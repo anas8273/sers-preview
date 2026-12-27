@@ -163,8 +163,8 @@ function DashboardLayoutContent({
             <div className="flex items-center gap-3 px-2 transition-all w-full">
               <button
                 onClick={toggleSidebar}
-                className="h-8 w-8 flex items-center justify-center hover:bg-accent rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
-                aria-label="Toggle navigation"
+                className="min-h-11 min-w-11 flex items-center justify-center hover:bg-accent rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
+                aria-label="تبديل القائمة الجانبية"
               >
                 <PanelLeft className="h-4 w-4 text-muted-foreground" />
               </button>
@@ -244,13 +244,13 @@ function DashboardLayoutContent({
 
       <SidebarInset>
         {isMobile && (
-          <div className="flex border-b h-14 items-center justify-between bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:backdrop-blur sticky top-0 z-40">
-            <div className="flex items-center gap-2">
-              <SidebarTrigger className="h-9 w-9 rounded-lg bg-background" />
-              <div className="flex items-center gap-3">
-                <div className="flex flex-col gap-1">
-                  <span className="tracking-tight text-foreground">
-                    {activeMenuItem?.label ?? "Menu"}
+          <div className="flex border-b h-14 items-center justify-between bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:backdrop-blur sticky top-0 z-40 no-print">
+            <div className="flex items-center gap-2 min-w-0">
+              <SidebarTrigger className="min-h-11 min-w-11 rounded-lg bg-background" aria-label="فتح القائمة" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <span className="tracking-tight text-foreground truncate">
+                    {activeMenuItem?.label ?? "القائمة"}
                   </span>
                 </div>
               </div>

@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { OFFICIAL_STANDARD_PACK_IDS } from "../shared/saudi-standards-packs";
 import { protectedProcedure, router } from "./_core/trpc";
 import { AssetVerificationError } from "./domain-db";
 import {
@@ -41,12 +42,7 @@ export const standardsRouter = router({
     .input(
       z
         .object({
-          packId: z.enum([
-            "saudi-teacher-performance-11",
-            "saudi-teacher-eval-7",
-            "saudi-teacher-standards-11",
-            "etec-school-accreditation-10",
-          ]),
+          packId: z.enum(OFFICIAL_STANDARD_PACK_IDS),
           newVersion: z.string().trim().min(2).max(64),
           effectiveAcademicYear: z.string().trim().min(2).max(32).optional(),
           criteria: z
@@ -147,13 +143,13 @@ export const standardsRouter = router({
 
   seedOfficialPacks: protectedProcedure
     .input(z.object({
-      packId: z.enum(["saudi-teacher-performance-11", "saudi-teacher-eval-7", "saudi-teacher-standards-11", "etec-school-accreditation-10", "all"]).default("all"),
+      packId: z.enum([...OFFICIAL_STANDARD_PACK_IDS, "all"]).default("all"),
     }).strict().optional())
     .mutation(({ input }) => seedOfficialStandardsPacks(input?.packId ?? "all")),
 
   coverageMatrix: protectedProcedure
     .input(z.object({
-      packId: z.enum(["saudi-teacher-performance-11", "saudi-teacher-eval-7", "saudi-teacher-standards-11", "etec-school-accreditation-10", "all"]).default("saudi-teacher-performance-11"),
+      packId: z.enum([...OFFICIAL_STANDARD_PACK_IDS, "all"]).default("saudi-teacher-performance-11"),
       organizationId: z.number().int().positive().optional(),
       academicYear: z.string().trim().min(1).max(32).optional(),
     }).strict().optional())

@@ -22,7 +22,7 @@ interface OfficialHeaderProps {
   borderColor?: string;
 }
 
-const MOE_LOGO_DEFAULT = "https://d2xsxph8kpxj0f.cloudfront.net/310519663047121386/h34s4aPNVyHXdtjgZ7eNNf/UntiTtled-1-1568x1192_bfb97198.png";
+const MOE_LOGO_DEFAULT = "";
 
 /** تحديد إذا كانت الخلفية داكنة */
 function isDarkBg(bg: string): boolean {
@@ -164,19 +164,21 @@ export function OfficialHeader({
                     gap: "10px",
                   }}
                 >
-                  <img
-                    src={logoUrl}
-                    alt="شعار وزارة التعليم"
-                    style={{
-                      height: logoHeight,
-                      objectFit: "contain" as const,
-                      display: "inline-block",
-                      filter: logoFilter,
-                    }}
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = "none";
-                    }}
-                  />
+                  {logoUrl ? (
+                    <img
+                      src={logoUrl}
+                      alt="شعار الجهة التعليمية"
+                      style={{
+                        height: logoHeight,
+                        objectFit: "contain" as const,
+                        display: "inline-block",
+                        filter: logoFilter,
+                      }}
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).style.display = "none";
+                      }}
+                    />
+                  ) : null}
                 </div>
               </td>
             </tr>

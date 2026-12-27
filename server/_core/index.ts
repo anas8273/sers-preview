@@ -5,6 +5,8 @@ import "dotenv/config";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer } from "http";
 import net from "net";
+import { resolve as resolvePath } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import type { User } from "../../drizzle/schema";
 import { registerOAuthRoutes } from "./oauth";
@@ -144,25 +146,27 @@ function sendRouteError(res: Response, error: unknown, context: string) {
   res.status(500).json({ error: `${context} failed` });
 }
 
-export async function startServer() {
-  if (ENV.isProduction) getAuthConfig();
-  const app = express();
-  const server = createServer(app);
-  registerHttpSecurity(app, { secure: ENV.isProduction, origin: ENV.appPublicOrigin });
-  registerRuntimeObservability(app);
-  registerEvidenceHttpRoutes(app, { authenticate: req => sdk.authenticateRequest(req) });
-  registerPrivateOutputRoutes(app, req => sdk.authenticateRequest(req));
-
-  const jsonBodyParser = boundedJsonBodyParser(GLOBAL_JSON_BODY_MAX_BYTES);
-  const formBodyParser = boundedBodyParser(express.urlencoded({ limit: GLOBAL_FORM_BODY_MAX_BYTES, extended: false, parameterLimit: 32, inflate: false }));
-  app.use((req, res, next) => {
-    if (isRouteSpecificBodyPath(req.path)) { next(); return; }
-    jsonBodyParser(req, res, error => error ? next(error) : formBodyParser(req, res, next));
-  });
-  registerOAuthRoutes(app);
-
-  const exportRateLimit = rateLimit("export", 10, 60_000);
-  const proxyRateLimit = rateLimit("image-proxy", 60, 60_000);
+export function registerDocumentExportRoutes(
+  app: express.Express,
+  options: {
+    authenticate: (req: Request) => Promise<User | null>;
+    exportRateLimit?: express.RequestHandler;
+  },
+) {
+  const requireAuthenticatedUser: express.RequestHandler = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const user = await options.authenticate(req);
+      if (!user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      req.authUser = user;
+      next();
+    } catch {
+      res.status(401).json({ error: "Authentication required" });
+    }
+  };
+  const exportRateLimit = options.exportRateLimit ?? rateLimit("export", 10, 60_000);
   const pdfBodyParser = boundedBodyParser(express.json({ limit: PDF_BODY_MAX_BYTES, strict: true, inflate: false, type: "application/json" }));
   const docxBodyParser = boundedBodyParser(express.json({ limit: DOCX_BODY_MAX_BYTES, strict: true, inflate: false, type: "application/json" }));
 
@@ -171,8 +175,10 @@ export async function startServer() {
       assertPayloadSize(req.body, 3_000_000, "PDF request");
       const html = assertSafeHtml(req.body?.html);
       const filename = safeDownloadName(req.body?.filename, "document", ".pdf");
+      const landscape = req.body?.landscape === true;
       const pdfBuffer = await renderHtmlToPdf(html, {
         format: "A4",
+        landscape,
         printBackground: true,
         margin: { top: "0", right: "0", bottom: "0", left: "0" },
         embedOnlyFonts: true,
@@ -238,7 +244,33 @@ export async function startServer() {
       sendRouteError(res, error, "DOCX generation");
     }
   });
+}
 
+export function registerImageProxyRoute(
+  app: express.Express,
+  options: {
+    authenticate: (req: Request) => Promise<User | null>;
+    proxyRateLimit?: express.RequestHandler;
+  },
+) {
+  const requireAuthenticatedUser = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const user = await options.authenticate(req);
+      if (!user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      req.authUser = user;
+      next();
+    } catch {
+      res.status(401).json({ error: "Authentication required" });
+    }
+  };
+  const proxyRateLimit = options.proxyRateLimit ?? rateLimit("image-proxy", 60, 60_000);
   app.get("/api/image-proxy", requireAuthenticatedUser, proxyRateLimit, async (req: AuthenticatedRequest, res) => {
     const rawUrl = typeof req.query.url === "string" ? req.query.url : "";
     if (!rawUrl || rawUrl.length > 2048) {
@@ -257,10 +289,13 @@ export async function startServer() {
       sendRouteError(res, error, "Image proxy");
     }
   });
+}
 
+export function registerTrpcJsonBodyParsers(app: express.Express) {
   const aiTrpcBodyParser = boundedJsonBodyParser(AI_TRPC_BODY_MAX_BYTES);
   const pdfImportTrpcBodyParser = boundedJsonBodyParser(PDF_IMPORT_TRPC_BODY_MAX_BYTES);
   const exportPptxTrpcBodyParser = boundedJsonBodyParser(EXPORT_PPTX_TRPC_BODY_MAX_BYTES);
+  const exportDocxTrpcBodyParser = boundedJsonBodyParser(DOCX_BODY_MAX_BYTES);
   const trpcBodyParser = boundedJsonBodyParser(GLOBAL_JSON_BODY_MAX_BYTES);
   app.use("/api/trpc/genAI.extractGradesFromImage", aiTrpcBodyParser);
   app.use("/api/trpc/studio.generateLessonPlan", aiTrpcBodyParser);
@@ -268,6 +303,7 @@ export async function startServer() {
   app.use("/api/trpc/studio.generateSlides", aiTrpcBodyParser);
   app.use("/api/trpc/studio.generateNafsDrill", aiTrpcBodyParser);
   app.use("/api/trpc/studio.voiceToEvidence", aiTrpcBodyParser);
+  app.use("/api/trpc/studio.exportDocx", exportDocxTrpcBodyParser);
   app.use("/api/trpc/etecPlan.extractFromReport", aiTrpcBodyParser);
   app.use("/api/trpc/domain.pdfImport.extractProvenance", pdfImportTrpcBodyParser);
   app.use("/api/trpc/domain.reportAssistant.prepareDraft", pdfImportTrpcBodyParser);
@@ -275,7 +311,42 @@ export async function startServer() {
   app.use("/api/trpc/domain.reportAssistant.transferData", pdfImportTrpcBodyParser);
   app.use("/api/trpc/domain.reportAssistant.inspireTemplate", pdfImportTrpcBodyParser);
   app.use("/api/trpc/domain.export.pptx", exportPptxTrpcBodyParser);
+  app.use("/api/trpc/domain.export.xlsx", exportPptxTrpcBodyParser);
+  app.use("/api/trpc/domain.schoolModules.gradeAnalysis.importScores", pdfImportTrpcBodyParser);
+  app.use("/api/trpc/domain.schoolModules.certBatch.preflight", aiTrpcBodyParser);
+  app.use("/api/trpc/domain.schoolModules.certBatch.generate", aiTrpcBodyParser);
   app.use("/api/trpc", trpcBodyParser);
+}
+
+export async function startServer() {
+  if (ENV.isProduction) getAuthConfig();
+  const app = express();
+  const server = createServer(app);
+  registerHttpSecurity(app, { secure: ENV.isProduction, origin: ENV.appPublicOrigin });
+  registerRuntimeObservability(app);
+  registerEvidenceHttpRoutes(app, { authenticate: req => sdk.authenticateRequest(req) });
+  registerPrivateOutputRoutes(app, req => sdk.authenticateRequest(req));
+
+  const jsonBodyParser = boundedJsonBodyParser(GLOBAL_JSON_BODY_MAX_BYTES);
+  const formBodyParser = boundedBodyParser(express.urlencoded({ limit: GLOBAL_FORM_BODY_MAX_BYTES, extended: false, parameterLimit: 32, inflate: false }));
+  app.use((req, res, next) => {
+    if (isRouteSpecificBodyPath(req.path)) { next(); return; }
+    jsonBodyParser(req, res, error => error ? next(error) : formBodyParser(req, res, next));
+  });
+  registerOAuthRoutes(app);
+
+  const exportRateLimit = rateLimit("export", 10, 60_000);
+  const proxyRateLimit = rateLimit("image-proxy", 60, 60_000);
+  registerDocumentExportRoutes(app, {
+    authenticate: req => sdk.authenticateRequest(req),
+    exportRateLimit,
+  });
+  registerImageProxyRoute(app, {
+    authenticate: req => sdk.authenticateRequest(req),
+    proxyRateLimit,
+  });
+
+  registerTrpcJsonBodyParsers(app);
   app.use(
     "/api/trpc",
     createExpressMiddleware({
@@ -303,6 +374,10 @@ export async function startServer() {
   });
 }
 
-if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
+const isDirectEntry =
+  typeof process.argv[1] === "string" &&
+  import.meta.url === pathToFileURL(resolvePath(process.argv[1])).href;
+
+if (isDirectEntry && process.env.NODE_ENV !== "test" && !process.env.VITEST) {
   startServer().catch(console.error);
 }

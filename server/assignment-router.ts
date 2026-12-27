@@ -4,6 +4,8 @@ import { ACCEPTED_ROLE_PACK_IDS } from "../shared/role-pack-registry";
 import { AccountAccessError, AccountValidationError } from "./account-db";
 import { protectedProcedure, router } from "./_core/trpc";
 import {
+  approveAssignmentLetterForUser,
+  archiveWorkAssignmentForUser,
   assertActiveAssignment,
   AssignmentAccessError,
   AssignmentConflictError,
@@ -12,9 +14,16 @@ import {
   exportAssignmentLetterForUser,
   listMyAssignmentsForUser,
   listOrgAssignmentsForUser,
+  publishAssignmentLetterShareForUser,
   reassignWorkAssignmentForUser,
+  revokeAssignmentLetterShareForUser,
   revokeWorkAssignmentForUser,
 } from "./assignment-db";
+
+const riyadhDateInputSchema = z.union([
+  z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
+  z.coerce.date(),
+]);
 
 const scopeSchema = z
   .object({
@@ -55,8 +64,8 @@ export const assignmentRouter = router({
           decisionNumber: z.string().trim().max(128).optional(),
           academicYearId: z.number().int().positive().optional(),
           academicTermId: z.number().int().positive().optional(),
-          startsAt: z.coerce.date(),
-          endsAt: z.coerce.date(),
+          startsAt: riyadhDateInputSchema,
+          endsAt: riyadhDateInputSchema,
           status: z.enum(["draft", "active"]).default("active"),
         })
         .strict(),
@@ -110,8 +119,8 @@ export const assignmentRouter = router({
         .object({
           assignmentId: z.number().int().positive(),
           newAssigneeUserId: z.number().int().positive(),
-          startsAt: z.coerce.date().optional(),
-          endsAt: z.coerce.date().optional(),
+          startsAt: riyadhDateInputSchema.optional(),
+          endsAt: riyadhDateInputSchema.optional(),
           decisionRef: z.string().trim().max(128).optional(),
           decisionNumber: z.string().trim().max(128).optional(),
           reason: z.string().trim().max(500).optional(),
@@ -142,6 +151,27 @@ export const assignmentRouter = router({
     .mutation(async ({ ctx, input }) => {
       try {
         const res = await revokeWorkAssignmentForUser(ctx.user.id, input);
+        if (!res) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "التكليف المدرسي غير موجود" });
+        }
+        return res;
+      } catch (error) {
+        mapError(error);
+      }
+    }),
+
+  archive: protectedProcedure
+    .input(
+      z
+        .object({
+          assignmentId: z.number().int().positive(),
+          reason: z.string().trim().max(500).optional(),
+        })
+        .strict(),
+    )
+    .mutation(async ({ ctx, input }) => {
+      try {
+        const res = await archiveWorkAssignmentForUser(ctx.user.id, input);
         if (!res) {
           throw new TRPCError({ code: "NOT_FOUND", message: "التكليف المدرسي غير موجود" });
         }
@@ -185,6 +215,58 @@ export const assignmentRouter = router({
           throw new TRPCError({ code: "NOT_FOUND", message: "التكليف المدرسي غير موجود" });
         }
         return res;
+      } catch (error) {
+        mapError(error);
+      }
+    }),
+
+  approveLetter: protectedProcedure
+    .input(
+      z
+        .object({
+          workVersionId: z.number().int().positive(),
+          decisionNote: z.string().trim().max(1000).optional(),
+        })
+        .strict(),
+    )
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await approveAssignmentLetterForUser(ctx.user.id, input);
+      } catch (error) {
+        mapError(error);
+      }
+    }),
+
+  publishLetterShare: protectedProcedure
+    .input(
+      z
+        .object({
+          workVersionId: z.number().int().positive(),
+          visibility: z.enum(["protected", "public"]),
+          passwordHash: z.string().trim().min(4).max(255).optional(),
+          expiresAt: z.coerce.date().optional(),
+        })
+        .strict(),
+    )
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await publishAssignmentLetterShareForUser(ctx.user.id, input);
+      } catch (error) {
+        mapError(error);
+      }
+    }),
+
+  revokeLetterShare: protectedProcedure
+    .input(
+      z
+        .object({
+          outputId: z.number().int().positive(),
+        })
+        .strict(),
+    )
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await revokeAssignmentLetterShareForUser(ctx.user.id, input);
       } catch (error) {
         mapError(error);
       }

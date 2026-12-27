@@ -4,8 +4,20 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { getLoginUrl } from "@/const";
+import { safeAuthReturnPath } from "@shared/auth-return-path";
 import { onRemoteAuthChange, privateLocalStorage } from "@/lib/private-browser-storage";
 import { resetUserStoreForAuthTransition, useUserStore } from "@/stores/userStore";
+
+export function buildPrivateGateAuthLinks(currentPath: string) {
+  const returnTo = safeAuthReturnPath(currentPath);
+  const query = returnTo === "/" ? "" : `?returnTo=${encodeURIComponent(returnTo)}`;
+  return {
+    returnTo,
+    loginHref: `/login${query}`,
+    registerHref: `/register${query}`,
+    oauthHref: getLoginUrl(returnTo),
+  };
+}
 
 export function isPrivateWorkspacePath(path: string) {
   return !(
@@ -13,6 +25,7 @@ export function isPrivateWorkspacePath(path: string) {
     path === "/store" ||
     path === "/login" ||
     path === "/register" ||
+    path === "/reset-password" ||
     path === "/404" ||
     path === "/forms" ||
     path.startsWith("/forms/") ||
@@ -35,7 +48,7 @@ function StorageNotice() {
   return <div role="alert" data-private-storage-error="true" dir="rtl" className="fixed bottom-0 inset-x-0 z-[100] bg-amber-100 p-4 text-amber-950">تعذر حفظ النسخة المحلية. أبق الصفحة مفتوحة لحماية تعديلاتك. <button className="underline font-bold" onClick={() => void privateLocalStorage.retry().catch(() => {})}>إعادة الحفظ</button></div>;
 }
 
-function AuthenticatedWorkspace({ children, required }: { children: ReactNode; required: boolean }) {
+function AuthenticatedWorkspace({ children, required, currentPath }: { children: ReactNode; required: boolean; currentPath: string }) {
   const { user, loading, error, refresh } = useAuth();
   const queryClient = useQueryClient();
   const previousUser = useRef<number | null | undefined>(undefined);
@@ -78,48 +91,51 @@ function AuthenticatedWorkspace({ children, required }: { children: ReactNode; r
   if (!required) return <div key={cacheEpoch}>{children}</div>;
   if (loading) return <div dir="rtl" className="p-10 text-center">جارٍ التحقق من الجلسة...</div>;
   if (error) return <div dir="rtl" className="p-10 text-center" role="alert">تعذر التحقق من الجلسة. <button onClick={() => void refresh()} className="underline">إعادة المحاولة</button></div>;
-  if (!user) return (
-    <main dir="rtl" className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
-      <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm flex flex-col items-center gap-4">
-        <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
-          منصة سيرس SERS
-        </span>
-        <h1 className="text-2xl font-black text-slate-950" style={{ fontFamily: "'Tajawal', sans-serif" }}>
-          مساحة عملك الخاصة
-        </h1>
-        <p className="text-sm leading-7 text-slate-600">
-          سجّل الدخول للوصول إلى تقاريرك وشواهدك وأدواتك المحفوظة بأمان.
-        </p>
-        <div className="mt-2 flex w-full flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:justify-center">
-          <a
-            href="/login"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800"
-          >
-            تسجيل الدخول
-          </a>
-          <a
-            href="/register"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-teal-200 bg-teal-50 px-5 py-3 text-sm font-bold text-teal-800 transition hover:bg-teal-100"
-          >
-            إنشاء حساب مجاني
-          </a>
-          <a
-            href={getLoginUrl()}
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-          >
-            الدخول الموحّد (OAuth)
-          </a>
-          <a
-            href="/"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
-          >
-            العودة للرئيسية
-          </a>
+  if (!user) {
+    const authLinks = buildPrivateGateAuthLinks(currentPath);
+    return (
+      <main dir="rtl" className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm flex flex-col items-center gap-4">
+          <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
+            منصة سيرس SERS
+          </span>
+          <h1 className="text-2xl font-black text-slate-950" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+            مساحة عملك الخاصة
+          </h1>
+          <p className="text-sm leading-7 text-slate-600">
+            سجّل الدخول للوصول إلى تقاريرك وشواهدك وأدواتك المحفوظة بأمان، وسنعيدك مباشرة إلى الصفحة التي كنت تعمل عليها.
+          </p>
+          <div className="mt-2 flex w-full flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:justify-center">
+            <a
+              href={authLinks.loginHref}
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+            >
+              تسجيل الدخول
+            </a>
+            <a
+              href={authLinks.registerHref}
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-teal-200 bg-teal-50 px-5 py-3 text-sm font-bold text-teal-800 transition hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+            >
+              إنشاء حساب مجاني
+            </a>
+            <a
+              href={authLinks.oauthHref}
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+            >
+              الدخول الموحّد (OAuth)
+            </a>
+            <a
+              href="/"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:ring-offset-2"
+            >
+              العودة للرئيسية
+            </a>
+          </div>
         </div>
-      </div>
-    </main>
-  );
-  if (ready !== user.id) return <div dir="rtl" className="p-10 text-center">{storageError ? <><p role="alert">{storageError}</p><button className="underline" onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button> · <a href={getLoginUrl()}>تسجيل الدخول مجددًا</a></> : "جارٍ فتح بياناتك الخاصة..."}</div>;
+      </main>
+    );
+  }
+  if (ready !== user.id) return <div dir="rtl" className="p-10 text-center">{storageError ? <><p role="alert">{storageError}</p><button type="button" className="min-h-11 underline px-2" onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button> · <a href={getLoginUrl(safeAuthReturnPath(currentPath))} className="min-h-11 inline-flex items-center underline px-2">تسجيل الدخول مجددًا</a></> : "جارٍ فتح بياناتك الخاصة..."}</div>;
   return <div key={user.id}><StorageNotice />{children}</div>;
 }
 
@@ -174,5 +190,9 @@ export default function PrivateWorkspace({ children }: { children: ReactNode }) 
       {privateLocalStorage.canAcknowledgeRecoveryLoss && <button className="underline text-red-800" onClick={() => { privateLocalStorage.acknowledgeRecoveryLoss(); window.location.reload(); }}>أفهم فقد التعديلات غير المحفوظة، متابعة الدخول</button>}
     </>}
   </main>;
-  return <AuthenticatedWorkspace required={isPrivateWorkspacePath(path)}>{children}</AuthenticatedWorkspace>;
+  const currentPathWithQuery =
+    typeof window !== "undefined" && window.location.search
+      ? `${path}${window.location.search}`
+      : path;
+  return <AuthenticatedWorkspace required={isPrivateWorkspacePath(path)} currentPath={currentPathWithQuery}>{children}</AuthenticatedWorkspace>;
 }

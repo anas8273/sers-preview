@@ -14,7 +14,8 @@ import {
   type AcceptedRolePackId,
   type RolePackId,
 } from "../shared/role-pack-registry";
-import { getRoleStandardPackStatus } from "../shared/role-standards-catalog";
+import { getVersionedRoleStandardStatus } from "../shared/role-standards-catalog";
+import { isAssignmentWritableNow } from "./assignment-db";
 import {
   SCHOOL_MODULE_METADATA,
   type PrincipalControlEntry,
@@ -134,9 +135,7 @@ export async function getRoleDiscoveryItems(
       .orderBy(desc(workItems.updatedAt)),
   ]);
 
-  const activeAssignments = assignmentRows.filter(
-    a => a.startsAt.getTime() <= now.getTime() && a.endsAt.getTime() >= now.getTime(),
-  );
+  const activeAssignments = assignmentRows.filter(a => isAssignmentWritableNow(a, now));
 
   const groupsMap = new Map<string, RoleDiscoveryGroup>();
   const allItems: RoleDiscoveryItem[] = [];
@@ -149,11 +148,19 @@ export async function getRoleDiscoveryItems(
     let group = groupsMap.get(key);
     if (!group) {
       const pack = getRolePack(rolePackId) ?? ROLE_PACK_REGISTRY["teacher-general"];
+      const versioned = getVersionedRoleStandardStatus(rolePackId);
       group = {
         rolePackId,
         titleAr: pack.titleAr,
         assignmentId,
-        standardsStatus: getRoleStandardPackStatus(rolePackId),
+        standardsStatus: {
+          referenceStatus:
+            versioned.validationStatus === "verified_official"
+              ? "official"
+              : "reference_unverified",
+          sourceNoteAr: versioned.sourceNoteAr,
+          version: versioned.version,
+        },
         items: [],
       };
       groupsMap.set(key, group);
@@ -545,9 +552,12 @@ export async function getPrincipalControlEntries(
           eq(workAssignments.status, "active"),
         ),
       );
+    const nowDate = new Date(nowMs);
     const activePrincipalOrgIds = new Set(
       principalAssigns
-        .filter(a => a.startsAt.getTime() <= nowMs && a.endsAt.getTime() >= nowMs)
+        .filter(a =>
+          isAssignmentWritableNow({ status: "active", startsAt: a.startsAt, endsAt: a.endsAt }, nowDate),
+        )
         .map(a => a.organizationId),
     );
     primaryOrg = memberOrgs.find(m => activePrincipalOrgIds.has(m.organizationId));
@@ -611,10 +621,8 @@ export async function getPrincipalControlEntries(
     m => !["approved", "published", "closed", "archived"].includes(m.status),
   ).length;
   const minutes = orgModules.filter(m => m.moduleCode === "MTG-MINUTES");
-  const nowMs = Date.now();
-  const activeAssigns = orgAssignments.filter(
-    a => a.status === "active" && a.startsAt.getTime() <= nowMs && a.endsAt.getTime() >= nowMs,
-  );
+  const nowDate2 = new Date();
+  const activeAssigns = orgAssignments.filter(a => isAssignmentWritableNow(a, nowDate2));
   const openWorks = orgWorks.filter(w => w.status === "draft" || w.status === "in_review");
 
   return {
@@ -695,9 +703,8 @@ export async function getRoleDiscoveryTeams(
   ]);
   const discoveryByOrg = new Map(discoveriesByOrg.map(d => [d.orgId, d.discovery]));
 
-  const activeAssignments = assignmentRows.filter(
-    a => a.startsAt.getTime() <= nowMs && a.endsAt.getTime() >= nowMs,
-  );
+  const nowTeamsDate = new Date(nowMs);
+  const activeAssignments = assignmentRows.filter(a => isAssignmentWritableNow(a, nowTeamsDate));
 
   const teams: RoleDiscoveryTeamEntry[] = [];
   for (const membership of activeMemberships) {

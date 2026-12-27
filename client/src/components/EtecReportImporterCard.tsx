@@ -14,7 +14,7 @@ function readPdfAsDataUrl(file: File): Promise<string> {
 }
 
 export default function EtecReportImporterCard({ defaultSchoolName }: { defaultSchoolName?: string }) {
-  const [schoolName, setSchoolName] = useState(defaultSchoolName || "مدرسة التميز النموذجية");
+  const [schoolName, setSchoolName] = useState(defaultSchoolName || "");
   const [academicYear, setAcademicYear] = useState("1448هـ");
   const [reportText, setReportText] = useState("");
   const [pdfDataUrl, setPdfDataUrl] = useState<string | undefined>();
@@ -95,26 +95,27 @@ export default function EtecReportImporterCard({ defaultSchoolName }: { defaultS
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
-          <label className="mb-1 block text-xs font-bold text-slate-700">اسم المدرسة</label>
-          <input value={schoolName} onChange={e => setSchoolName(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+          <label htmlFor="etec-school-name" className="mb-1 block text-xs font-bold text-slate-700">اسم المدرسة</label>
+          <input id="etec-school-name" value={schoolName} onChange={e => setSchoolName(e.target.value)} placeholder="أدخل اسم مدرستك الفعلي" className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-bold text-slate-700">العام الدراسي</label>
-          <input value={academicYear} onChange={e => setAcademicYear(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+          <label htmlFor="etec-academic-year" className="mb-1 block text-xs font-bold text-slate-700">العام الدراسي</label>
+          <input id="etec-academic-year" value={academicYear} onChange={e => setAcademicYear(e.target.value)} placeholder="مثال: 1448هـ" className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-bold text-slate-700">ملف PDF لتقرير هيئة التقويم</label>
-          <label className="flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-500 bg-white px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
-            <Upload className="h-4 w-4" />
+          <span className="mb-1 block text-xs font-bold text-slate-700">ملف PDF لتقرير هيئة التقويم</span>
+          <label htmlFor="etec-pdf-upload" className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-500 bg-white px-3 text-xs font-bold text-teal-800 hover:bg-teal-50 focus-within:ring-2 focus-within:ring-teal-600">
+            <Upload className="h-4 w-4 shrink-0" />
             <span className="truncate">{pdfFileName || "رفع ملف PDF التقرير"}</span>
-            <input type="file" accept="application/pdf" onChange={handlePdfPick} className="hidden" />
+            <input id="etec-pdf-upload" type="file" accept="application/pdf" onChange={handlePdfPick} className="sr-only" />
           </label>
         </div>
       </div>
 
       <div className="mt-3">
-        <label className="mb-1 block text-xs font-bold text-slate-700">أو الصق ملخص/نص تقرير التقويم الخارجي مباشرة</label>
+        <label htmlFor="etec-report-text" className="mb-1 block text-xs font-bold text-slate-700">أو الصق ملخص/نص تقرير التقويم الخارجي مباشرة</label>
         <textarea
+          id="etec-report-text"
           value={reportText}
           onChange={e => setReportText(e.target.value)}
           rows={3}

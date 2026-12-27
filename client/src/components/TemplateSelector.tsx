@@ -30,8 +30,6 @@ export const FONT_OPTIONS = [
   { id: "Cairo", name: "القاهرة" },
   { id: "Tajawal", name: "تجوال" },
   { id: "Noto Kufi Arabic", name: "نوتو كوفي" },
-  { id: "Amiri", name: "أميري" },
-  { id: "Almarai", name: "المراعي" },
 ];
 
 interface TemplateSelectorProps {
@@ -49,7 +47,7 @@ export default function TemplateSelector({
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-      <button onClick={() => setExpanded(!expanded)} className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50 transition-colors">
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="w-full min-h-11 flex items-center justify-between px-4 py-3 hover:bg-gray-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600">
         <div className="flex items-center gap-2">
           <Palette className="w-4 h-4 text-gray-500" />
           <span className="text-sm font-semibold text-gray-800" style={{ fontFamily: "'Tajawal', sans-serif" }}>تخصيص التصميم</span>
@@ -65,8 +63,8 @@ export default function TemplateSelector({
             </label>
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {THEMES.map((theme) => (
-                <button key={theme.id} onClick={() => onThemeChange(theme)}
-                  className={`relative flex flex-col items-center gap-1.5 p-2.5 rounded-lg border-2 transition-all ${selectedTheme.id === theme.id ? "border-gray-900 bg-gray-50 shadow-sm" : "border-transparent hover:border-gray-200 hover:bg-gray-50"}`}>
+                <button key={theme.id} type="button" aria-pressed={selectedTheme.id === theme.id} onClick={() => onThemeChange(theme)}
+                  className={`relative min-h-11 flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-lg border-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${selectedTheme.id === theme.id ? "border-gray-900 bg-gray-50 shadow-sm" : "border-transparent hover:border-gray-200 hover:bg-gray-50"}`}>
                   <div className="flex gap-0.5">
                     <div className="w-5 h-5 rounded-full" style={{ backgroundColor: theme.primaryColor }} />
                     <div className="w-5 h-5 rounded-full" style={{ backgroundColor: theme.secondaryColor }} />
@@ -86,10 +84,10 @@ export default function TemplateSelector({
               <label className="text-xs font-medium text-gray-600 mb-2 block flex items-center gap-1.5">
                 <Type className="w-3.5 h-3.5" /> نوع الخط
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 {FONT_OPTIONS.map((font) => (
-                  <button key={font.id} onClick={() => onFontChange(font.id)}
-                    className={`p-2 rounded-lg border-2 text-center transition-all ${selectedFont === font.id ? "border-gray-900 bg-gray-50" : "border-transparent hover:border-gray-200 hover:bg-gray-50"}`}>
+                  <button key={font.id} type="button" aria-pressed={selectedFont === font.id} onClick={() => onFontChange(font.id)}
+                    className={`min-h-11 p-2 rounded-lg border-2 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${selectedFont === font.id ? "border-gray-900 bg-gray-50" : "border-transparent hover:border-gray-200 hover:bg-gray-50"}`}>
                     <span className="text-sm block" style={{ fontFamily: `'${font.id}', sans-serif` }}>{font.name}</span>
                   </button>
                 ))}

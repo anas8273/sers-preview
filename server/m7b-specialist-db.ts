@@ -30,6 +30,7 @@ import {
   type RoleDiscoveryItem,
 } from "../shared/school-modules-contracts";
 import { evaluateAiDataPolicy } from "./ai-data-policy";
+import { isAssignmentWritableNow } from "./assignment-db";
 import { getDb } from "./db";
 import { registerRoleDiscoveryProvider } from "./role-discovery-service";
 import {
@@ -95,7 +96,7 @@ async function assertGiftedScopeInTx(
     return { org, member };
   }
 
-  const nowMs = Date.now();
+  const now = new Date();
   const assignments = await tx
     .select()
     .from(workAssignments)
@@ -105,9 +106,7 @@ async function assertGiftedScopeInTx(
         eq(workAssignments.assigneeUserId, actorUserId),
       ),
     );
-  const activeAssignments = assignments.filter(
-    a => a.status === "active" && a.startsAt.getTime() <= nowMs && a.endsAt.getTime() >= nowMs,
-  );
+  const activeAssignments = assignments.filter(a => isAssignmentWritableNow(a, now));
 
   if (activeAssignments.length > 0) {
     const allowed = activeAssignments.some(a =>
@@ -1580,12 +1579,10 @@ export async function getPdplPrincipalAggregateForUser(
             eq(workAssignments.assigneeUserId, actorUserId),
           ),
         );
-      const nowMs = Date.now();
+      const now = new Date();
       const hasSpecialistAssign = assignments.some(
         a =>
-          a.status === "active" &&
-          a.startsAt.getTime() <= nowMs &&
-          a.endsAt.getTime() >= nowMs &&
+          isAssignmentWritableNow(a, now) &&
           allSpecialistPacks.has(a.rolePackId),
       );
       if (!hasSpecialistAssign) {

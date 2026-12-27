@@ -6,7 +6,7 @@
 import {
   GraduationCap, Building2, ClipboardList, Users, Heart,
   Megaphone, FlaskConical, BookOpen, Baby, Accessibility,
-  Briefcase, Search as SearchIcon,
+  Briefcase, Search as SearchIcon, Award,
 } from 'lucide-react';
 import type { JobType, Criterion, FormField } from './pe-types';
 import { STANDARDS } from '@/lib/standards-data';
@@ -14,6 +14,7 @@ import {
   PRINCIPAL_STANDARDS, VICE_PRINCIPAL_STANDARDS, COUNSELOR_STANDARDS,
   HEALTH_COUNSELOR_STANDARDS, ACTIVITY_LEADER_STANDARDS, LAB_TECHNICIAN_STANDARDS,
   KINDERGARTEN_STANDARDS, SUPERVISOR_STANDARDS, SPECIAL_ED_STANDARDS,
+  GIFTED_TEACHER_STANDARDS,
 } from '@/lib/all-jobs-standards';
 
 // ─── Criterion Builders ──────────────────────────────────
@@ -93,6 +94,7 @@ const LAB_TECHNICIAN_CRITERIA = buildStandardsCriteria(LAB_TECHNICIAN_STANDARDS)
 const KINDERGARTEN_CRITERIA = buildStandardsCriteria(KINDERGARTEN_STANDARDS);
 const SUPERVISOR_CRITERIA = buildStandardsCriteria(SUPERVISOR_STANDARDS);
 const SPECIAL_ED_CRITERIA = buildStandardsCriteria(SPECIAL_ED_STANDARDS);
+const GIFTED_CRITERIA = buildStandardsCriteria(GIFTED_TEACHER_STANDARDS);
 
 const LIBRARIAN_CRITERIA = makeSimpleCriteria('l', [
   { id: '1', title: 'تنظيم مصادر التعلم', desc: 'تنظيم وفهرسة المصادر', subTitle: 'سجل المصادر' },
@@ -118,10 +120,11 @@ export const JOB_TYPES: JobType[] = [
   { id: 'health_counselor', title: 'معلم/ة مسند له توجيه صحي', icon: Heart, emoji: '🏥', criteria: HEALTH_COUNSELOR_CRITERIA, hasStandards: true, color: '#DC2626', desc: 'معايير التوعية الصحية والإسعافات الأولية والبيئة المدرسية' },
   { id: 'activity_leader', title: 'معلم/ة مسند له نشاط (رائد/ة نشاط)', icon: Megaphone, emoji: '🏆', criteria: ACTIVITY_LEADER_CRITERIA, hasStandards: true, color: '#F59E0B', desc: 'معايير تخطيط وتنفيذ الأنشطة الطلابية والبرامج اللاصفية' },
   { id: 'lab_technician', title: 'محضر/ة مختبر', icon: FlaskConical, emoji: '🧪', criteria: LAB_TECHNICIAN_CRITERIA, hasStandards: true, color: '#8B5CF6', desc: 'معايير إعداد وتجهيز المختبرات وتطبيق معايير السلامة' },
-  { id: 'supervisor', title: 'مشرف/ة تربوي/ة (التشكيلات الإشرافية)', icon: SearchIcon, emoji: '🔍', criteria: SUPERVISOR_CRITERIA, hasStandards: true, color: '#CA8A04', desc: 'معايير الإشراف التربوي والمتابعة الميدانية وتطوير الأداء' },
+  { id: 'supervisor', title: 'مشرف/ة تربوي/ة (التشكيلات الإشرافية)', icon: SearchIcon, emoji: '🔍', criteria: SUPERVISOR_CRITERIA, hasStandards: false, color: '#CA8A04', desc: 'تنظيم استرشادي للتشكيلات الإشرافية (50% أهداف + 50% جدارات — لا يُحسب كدرجة موزونة آلية)' },
   { id: 'kindergarten', title: 'معلمة رياض أطفال', icon: Baby, emoji: '🧒', criteria: KINDERGARTEN_CRITERIA, hasStandards: true, color: '#EC4899', desc: 'معايير رعاية الطفولة المبكرة والتعلم باللعب والتنمية الشاملة' },
   { id: 'librarian', title: 'أمين/ة مصادر تعلم', icon: BookOpen, emoji: '📚', criteria: LIBRARIAN_CRITERIA, hasStandards: false, color: '#9333EA', desc: 'معايير إدارة مصادر التعلم وتنظيم المكتبة وخدمة المستفيدين' },
-  { id: 'special_ed', title: 'معلم/ة تربية خاصة', icon: Accessibility, emoji: '♿', criteria: SPECIAL_ED_CRITERIA, hasStandards: true, color: '#F97316', desc: 'معايير التربية الخاصة والخطط الفردية والتقييم والتشخيص والدمج' },
+  { id: 'special_ed', title: 'معلم/ة تربية خاصة', icon: Accessibility, emoji: '♿', criteria: SPECIAL_ED_CRITERIA, hasStandards: true, color: '#F97316', desc: 'معايير التربية الخاصة والخطط الفردية والتكييفات والإدارة الصفية والدمج' },
+  { id: 'gifted', title: 'معلم/ة الموهوبين', icon: Award, emoji: '🌟', criteria: GIFTED_CRITERIA, hasStandards: true, color: '#0284C7', desc: 'معايير تعليم الموهوبين وفق نموذج المعلم الرسمي مع شواهد رعاية الموهبة والإثراء' },
   { id: 'admin_assistant', title: 'مساعد/ة إداري/ة', icon: Briefcase, emoji: '🗂️', criteria: ADMIN_ASSISTANT_CRITERIA, hasStandards: false, color: '#6B7280', desc: 'معايير الدعم الإداري والتنظيم المكتبي والمتابعة اليومية' },
 ];
 

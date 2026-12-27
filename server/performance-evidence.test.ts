@@ -476,7 +476,7 @@ describe("Admin Dashboard", () => {
   });
 
   it("admin can review a portfolio", async () => {
-    const userCtx = createAuthContext("user");
+    const userCtx = createAuthContext("user", 1);
     const userCaller = appRouter.createCaller(userCtx);
     const portfolio = await userCaller.portfolio.create({
       jobId: "teacher",
@@ -486,8 +486,10 @@ describe("Admin Dashboard", () => {
       themeId: "official",
       completionPercentage: 0,
     });
+    await userCaller.portfolio.submit({ id: portfolio.id });
 
-    const adminCtx = createAuthContext("admin");
+    // Distinct reviewer admin userId (R7.2 self-approval & draft-approval guards)
+    const adminCtx = createAuthContext("admin", 2);
     const adminCaller = appRouter.createCaller(adminCtx);
     const result = await adminCaller.admin.review({
       portfolioId: portfolio.id,

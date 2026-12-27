@@ -113,10 +113,11 @@ jobs:
           "import('./server/db.ts').then(async (m) => { await m.seedDefaultTemplates(); process.exit(0); })"
       - name: Template/barcode integration suite
         run: pnpm exec vitest run server/copy-templates-barcode.test.ts
-      # Real-DB legacy ownership, rollback, and concurrency behavior is enforced
-      # independently by mysql-legacy.yml. The older performance-evidence suite
-      # assumes a silent no-op for forbidden deletes, while the hardened contract
-      # correctly returns FORBIDDEN; running it here would assert obsolete behavior.
+      # Hardened performance-evidence CRUD, multi-user isolation, FORBIDDEN update/delete
+      # ownership preservation, PDF templates, and share-link checks on disposable MySQL 8.4.
+      # (Legacy rollback/concurrency checks also continue to run in mysql-legacy.yml.)
+      - name: Performance evidence CRUD and ownership isolation suite
+        run: pnpm exec vitest run server/performance-evidence.test.ts
       - name: Existing template DB suite with isolated fixtures
         run: pnpm exec vitest run server/templates-themes.test.ts
       - name: Build browser application

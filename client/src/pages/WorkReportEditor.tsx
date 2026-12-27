@@ -1,5 +1,9 @@
 import { privateLocalStorage as localStorage } from "@/lib/private-browser-storage";
-import { ReportDraftSession, type ReportDraftContent } from "@/lib/report-draft-session";
+import {
+  computeDraftConflictDiff,
+  ReportDraftSession,
+  type ReportDraftContent,
+} from "@/lib/report-draft-session";
 import {
   REPORT_FONT_FAMILIES,
   REPORT_IDENTITY_FIELDS,
@@ -255,6 +259,30 @@ function ReportEditor({ workId }: { workId: number }) {
   const [confirmRestoreHistoryId, setConfirmRestoreHistoryId] = useState<string | null>(null);
   const [confirmRestoreVersionId, setConfirmRestoreVersionId] = useState<number | null>(null);
   const [versionRestoreNotice, setVersionRestoreNotice] = useState<string | undefined>();
+  const [partialRestoreInfo, setPartialRestoreInfo] = useState<{
+    versionNumber: number;
+    originalEvidenceCount: number;
+    restoredEvidenceCount: number;
+    partialRestoreNoticeAr?: string;
+    missingAssets: Array<{
+      assetId: number;
+      title: string;
+      kind: string;
+      mimeType: string | null;
+      role: string;
+      caption: string | null;
+      canRelink: boolean;
+      reasonAr: string;
+    }>;
+  } | null>(null);
+  const [relinkingAssetId, setRelinkingAssetId] = useState<number | null>(null);
+  const [conflictServerSnapshot, setConflictServerSnapshot] = useState<{
+    revision: number;
+    updatedAt: string;
+    content: ReportDraftContent;
+  } | null>(null);
+  const [conflictLoading, setConflictLoading] = useState(false);
+  const [conflictMessage, setConflictMessage] = useState<string | undefined>();
   const [showLegacyImport, setShowLegacyImport] = useState(false);
   const legacyImportTriggerRef = useRef<HTMLButtonElement | null>(null);
   const templateSelectRef = useRef<HTMLSelectElement | null>(null);
@@ -299,6 +327,7 @@ function ReportEditor({ workId }: { workId: number }) {
   const switchTemplateMutation = trpc.domain.reportDraft.switchTemplate.useMutation();
   const rollbackTemplateMutation = trpc.domain.reportDraft.rollbackTemplate.useMutation();
   const restoreVersionMutation = trpc.domain.reportDraft.restoreVersion.useMutation();
+  const linkAssetMutation = trpc.domain.asset.linkToWork.useMutation();
   const createVersionMutation = trpc.domain.reportDraft.createVersion.useMutation();
   const requestReviewMutation = trpc.domain.review.request.useMutation();
 
@@ -349,6 +378,17 @@ function ReportEditor({ workId }: { workId: number }) {
     versionPending.current = false;
     setCreatingVersion(false);
     conflict.current = Boolean(unsaved && unsaved.baseRevision !== session.revision);
+    if (conflict.current) {
+      setConflictServerSnapshot({
+        revision: data.draft.revision,
+        updatedAt: data.draft.updatedAt,
+        content: confirmed,
+      });
+      setConflictMessage(undefined);
+    } else {
+      setConflictServerSnapshot(null);
+      setConflictMessage(undefined);
+    }
     if (backup && !unsaved) updateBackup();
     setDraft(session.content);
     setRevision(session.revision);
@@ -357,6 +397,47 @@ function ReportEditor({ workId }: { workId: number }) {
     setCreatedVersion(undefined);
     setSaveState(conflict.current ? "conflict" : session.dirty ? (navigator.onLine ? "dirty" : "offline") : "saved");
   }, [workId, updateBackup]);
+
+  const inspectServerConflict = useCallback(async (session: ReportDraftSession) => {
+    setConflictLoading(true);
+    setConflictMessage(undefined);
+    const editSeqBeforeFetch = session.editSeq;
+    try {
+      const refreshed = await reportQuery.refetch();
+      if (!isCurrent(session) || !refreshed.isSuccess || !refreshed.data) return;
+      const serverData = refreshed.data;
+      const contract = {
+        templateId: serverData.draft.templateId,
+        schemaVersion: serverData.draft.schemaVersion,
+        fieldDefinitions: serverData.draft.fieldDefinitions ? [...serverData.draft.fieldDefinitions] : undefined,
+      };
+      const serverContent = contentOf({
+        ...serverData.draft,
+        fieldDefinitions: contract.fieldDefinitions,
+        fields: editorFieldValues(contract, serverData.draft.fields),
+        reportIdentity: safeNormalizeIdentity(serverData.draft.reportIdentity),
+      });
+      // If the server already holds our exact local edits (e.g. lost ack on disconnect) and no newer edits arrived, reconcile cleanly without duplication.
+      if (session.editSeq === editSeqBeforeFetch && sameContent(serverContent, session.content)) {
+        session.adoptServerContent(serverData.draft.revision, serverContent, editSeqBeforeFetch);
+        backupRevision.current = serverData.draft.revision;
+        conflict.current = false;
+        setConflictServerSnapshot(null);
+        setRevision(serverData.draft.revision);
+        setLastSavedAt(serverData.draft.updatedAt);
+        updateBackup();
+        setSaveState("saved");
+        return;
+      }
+      setConflictServerSnapshot({
+        revision: serverData.draft.revision,
+        updatedAt: serverData.draft.updatedAt,
+        content: serverContent,
+      });
+    } finally {
+      if (isCurrent(session)) setConflictLoading(false);
+    }
+  }, [isCurrent, reportQuery, updateBackup]);
 
   useEffect(() => {
     autoFilledInitRef.current = false;
@@ -521,6 +602,7 @@ function ReportEditor({ workId }: { workId: number }) {
         conflict.current = true;
         setSaveState("conflict");
         setPendingTargetTemplateId(null);
+        void inspectServerConflict(session);
         return;
       }
       setTemplateSwitchError(error instanceof Error ? error.message : "تعذر تبديل القالب.");
@@ -559,6 +641,7 @@ function ReportEditor({ workId }: { workId: number }) {
       if (code === "CONFLICT") {
         conflict.current = true;
         setSaveState("conflict");
+        void inspectServerConflict(session);
         return;
       }
       setTemplateError(error instanceof Error ? error.message : "تعذر التراجع عن القالب.");
@@ -570,7 +653,7 @@ function ReportEditor({ workId }: { workId: number }) {
     if (!session || !isCurrent(session) || conflict.current || assignmentBlocked) return;
     if (!navigator.onLine) { setSaveState("offline"); return; }
     try {
-      return await session.flush(async (content, expectedRevision) => {
+      const rev = await session.flush(async (content, expectedRevision) => {
         if (!isCurrent(session) || !navigator.onLine) throw new Error("Report session unavailable");
         setSaveState("saving");
         const fieldDefinitions = content.fieldDefinitions?.map(field => ({
@@ -595,25 +678,39 @@ function ReportEditor({ workId }: { workId: number }) {
           evidenceAssetIds: content.evidenceAssetIds,
           reportIdentity: safeNormalizeIdentity(content.reportIdentity),
         });
-      }, receipt => {
+      }, (receipt, meta) => {
         if (!isCurrent(session)) return;
         backupRevision.current = receipt.revision;
         setRevision(receipt.revision);
         setLastSavedAt(receipt.updatedAt);
-        if (session.dirty) {
+        if (meta.stillDirty || session.dirty) {
           updateBackup({ content: session.content, baseRevision: receipt.revision });
+          if (!navigator.onLine) {
+            setSaveState("offline");
+          }
         } else {
           updateBackup();
           setSaveState("saved");
         }
+      }, {
+        shouldContinue: () => isCurrent(session) && navigator.onLine && !conflict.current,
       });
+      if (isCurrent(session) && session.dirty && !conflict.current) {
+        updateBackup({ content: session.content, baseRevision: session.revision });
+        setSaveState(navigator.onLine ? "dirty" : "offline");
+      }
+      return rev;
     } catch (error) {
       if (isCurrent(session)) {
-        conflict.current = (error as { data?: { code?: string } })?.data?.code === "CONFLICT";
-        setSaveState(conflict.current ? "conflict" : navigator.onLine ? "error" : "offline");
+        const isConflict = (error as { data?: { code?: string } })?.data?.code === "CONFLICT";
+        conflict.current = isConflict;
+        setSaveState(isConflict ? "conflict" : navigator.onLine ? "error" : "offline");
+        if (isConflict) {
+          void inspectServerConflict(session);
+        }
       }
     }
-  }, [assignmentBlocked, isCurrent, workId, writeDraft, updateBackup]);
+  }, [assignmentBlocked, inspectServerConflict, isCurrent, workId, writeDraft, updateBackup]);
 
   useEffect(() => {
     if (saveState !== "dirty") return;
@@ -634,11 +731,69 @@ function ReportEditor({ workId }: { workId: number }) {
 
   const reloadFromServer = async () => {
     const session = sessionRef.current;
+    if (!session || !isCurrent(session)) return;
+    const editSeqBeforeRefetch = session.editSeq;
     const result = await reportQuery.refetch();
-    if (session && isCurrent(session) && result.isSuccess) {
-      updateBackup();
-      applyServerDraft(result.data, false);
+    if (!isCurrent(session) || !result.isSuccess || !result.data) return;
+    // A40: Never silently wipe newer edits typed while refetching the server copy.
+    if (session.editSeq !== editSeqBeforeRefetch) {
+      const contract = {
+        templateId: result.data.draft.templateId,
+        schemaVersion: result.data.draft.schemaVersion,
+        fieldDefinitions: result.data.draft.fieldDefinitions ? [...result.data.draft.fieldDefinitions] : undefined,
+      };
+      setConflictServerSnapshot({
+        revision: result.data.draft.revision,
+        updatedAt: result.data.draft.updatedAt,
+        content: contentOf({
+          ...result.data.draft,
+          fieldDefinitions: contract.fieldDefinitions,
+          fields: editorFieldValues(contract, result.data.draft.fields),
+          reportIdentity: safeNormalizeIdentity(result.data.draft.reportIdentity),
+        }),
+      });
+      setConflictMessage("أضفت تعديلات محلية أحدث أثناء جلب نسخة الخادم؛ تم الحفاظ على تعديلاتك وتحديث الفروقات للمراجعة.");
+      return;
     }
+    updateBackup();
+    applyServerDraft(result.data, false);
+  };
+
+  const keepLocalEditsOverServer = async () => {
+    const session = sessionRef.current;
+    if (!session || !isCurrent(session) || assignmentBlocked) return;
+    if (!navigator.onLine) {
+      setConflictMessage("الاتصال غير متاح حاليًا؛ تعديلاتك المحلية محفوظة على الجهاز ويمكنك حفظها فور عودة الاتصال.");
+      return;
+    }
+    setConflictMessage(undefined);
+    let latestServer = conflictServerSnapshot;
+    if (!latestServer) {
+      const refreshed = await reportQuery.refetch();
+      if (!isCurrent(session) || !refreshed.isSuccess || !refreshed.data) return;
+      const contract = {
+        templateId: refreshed.data.draft.templateId,
+        schemaVersion: refreshed.data.draft.schemaVersion,
+        fieldDefinitions: refreshed.data.draft.fieldDefinitions ? [...refreshed.data.draft.fieldDefinitions] : undefined,
+      };
+      latestServer = {
+        revision: refreshed.data.draft.revision,
+        updatedAt: refreshed.data.draft.updatedAt,
+        content: contentOf({
+          ...refreshed.data.draft,
+          fieldDefinitions: contract.fieldDefinitions,
+          fields: editorFieldValues(contract, refreshed.data.draft.fields),
+          reportIdentity: safeNormalizeIdentity(refreshed.data.draft.reportIdentity),
+        }),
+      };
+    }
+    session.rebaseOntoServer(latestServer.revision, latestServer.content);
+    backupRevision.current = latestServer.revision;
+    conflict.current = false;
+    setConflictServerSnapshot(null);
+    updateBackup({ content: session.content, baseRevision: latestServer.revision });
+    setSaveState("dirty");
+    await saveDraft();
   };
 
   const copyLocalEdits = async () => {
@@ -692,6 +847,7 @@ function ReportEditor({ workId }: { workId: number }) {
       if (isCurrent(session) && (error as { data?: { code?: string } })?.data?.code === "CONFLICT") {
         conflict.current = true;
         setSaveState("conflict");
+        void inspectServerConflict(session);
       }
     } finally {
       if (isCurrent(session)) {
@@ -725,7 +881,20 @@ function ReportEditor({ workId }: { workId: number }) {
       if (isCurrent(session) && refreshed.isSuccess) {
         updateBackup();
         applyServerDraft(refreshed.data, false);
-        setVersionRestoreNotice(`تمت استعادة النسخة ${result.restoredFromVersionNumber} كمسودة قابلة للتعديل دون تعديل النسخ السابقة.`);
+        setVersionRestoreNotice(
+          `تمت استعادة النسخة ${result.restoredFromVersionNumber} كمسودة قابلة للتعديل مع الحفاظ على هويتها التاريخية دون تعديل النسخ السابقة.`,
+        );
+        if (result.partialRestore) {
+          setPartialRestoreInfo({
+            versionNumber: result.restoredFromVersionNumber,
+            originalEvidenceCount: result.originalEvidenceCount,
+            restoredEvidenceCount: result.restoredEvidenceCount,
+            partialRestoreNoticeAr: result.partialRestoreNoticeAr,
+            missingAssets: result.missingAssets,
+          });
+        } else {
+          setPartialRestoreInfo(null);
+        }
       }
       await utils.domain.reportDraft.templateHistory.invalidate({ workItemId: workId });
     } catch (error) {
@@ -734,9 +903,60 @@ function ReportEditor({ workId }: { workId: number }) {
       if (code === "CONFLICT") {
         conflict.current = true;
         setSaveState("conflict");
+        void inspectServerConflict(session);
         return;
       }
       setTemplateError(error instanceof Error ? error.message : "تعذر استعادة النسخة.");
+    }
+  };
+
+  const handleRelinkRestoredAsset = async (item: {
+    assetId: number;
+    title: string;
+    role: string;
+    caption: string | null;
+    canRelink: boolean;
+  }) => {
+    const session = sessionRef.current;
+    if (!session || !isCurrent(session) || assignmentBlocked || !item.canRelink) return;
+    setRelinkingAssetId(item.assetId);
+    setTemplateError(undefined);
+    try {
+      const safeRole =
+        item.role === "execution_proof" && item.caption?.trim()
+          ? "execution_proof"
+          : item.role === "supporting_material"
+            ? "supporting_material"
+            : "evidence";
+      await linkAssetMutation.mutateAsync({
+        workItemId: workId,
+        assetId: item.assetId,
+        role: safeRole,
+        ...(item.caption?.trim() ? { caption: item.caption.trim() } : {}),
+      });
+      await utils.domain.work.get.invalidate({ id: workId });
+      if (!isCurrent(session)) return;
+      editDraft(current => ({
+        evidenceAssetIds: current.evidenceAssetIds.includes(item.assetId)
+          ? current.evidenceAssetIds
+          : [...current.evidenceAssetIds, item.assetId],
+      }));
+      setPartialRestoreInfo(prev => {
+        if (!prev) return null;
+        const remaining = prev.missingAssets.filter(m => m.assetId !== item.assetId);
+        if (remaining.length === 0) return null;
+        return {
+          ...prev,
+          restoredEvidenceCount: prev.restoredEvidenceCount + 1,
+          missingAssets: remaining,
+        };
+      });
+    } catch (error) {
+      if (isCurrent(session)) {
+        setTemplateError(error instanceof Error ? error.message : "تعذر إعادة ربط المرفق المأذون.");
+      }
+    } finally {
+      if (isCurrent(session)) setRelinkingAssetId(null);
     }
   };
 
@@ -773,6 +993,13 @@ function ReportEditor({ workId }: { workId: number }) {
       .filter((asset): asset is (typeof linkedAssets)[number] => asset !== undefined);
   }, [evidenceAssetIds, linkedAssets]);
   const fieldDefinitions = editorFields(draft);
+  const conflictDiffs = useMemo(
+    () =>
+      conflictServerSnapshot
+        ? computeDraftConflictDiff(draft, conflictServerSnapshot.content, fieldDefinitions)
+        : [],
+    [conflictServerSnapshot, draft, fieldDefinitions],
+  );
   const preflight = useMemo(
     () => evaluateReportPreflight({
       title: workQuery.data?.title ?? "",
@@ -883,33 +1110,72 @@ function ReportEditor({ workId }: { workId: number }) {
           )}
 
           {saveState === "conflict" && (
-            <div role="alert" className="mt-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
-                <div>
-                  <p className="font-bold">تختلف مراجعة الخادم عن مسودتك المحلية.</p>
-                  <p className="mt-1 text-xs leading-6 text-amber-900">انسخ تعديلاتك المحلية أولًا لتفادي فقدان أي نص، ثم اعتمد نسخة الخادم الأحدث.</p>
-                  {copiedLocalEdits && <p role="status" className="mt-1 text-xs font-bold text-emerald-800">تم نسخ تعديلاتك المحلية إلى الحافظة.</p>}
-                  {copyLocalError && <p role="alert" className="mt-1 text-xs font-bold text-red-700">تعذّر النسخ التلقائي. يمكنك تحديد النص يدويًا من الحقول أدناه قبل اعتماد نسخة الخادم.</p>}
+            <div role="alert" className="mt-5 space-y-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <p className="font-bold">
+                      تعارض تعديلات: مراجعة الخادم ({conflictServerSnapshot ? `#${conflictServerSnapshot.revision}` : "أحدث"}) تختلف عن مسودتك المحلية.
+                    </p>
+                    <p className="mt-1 text-xs leading-6 text-amber-900">
+                      تعديلاتك المحلية محفوظة ولن تُمسح تلقائيًا. راجع الفروقات أدناه ثم اختر إما حفظ نسختك المحلية فوق أحدث مراجعة، أو اعتماد نسخة الخادم.
+                    </p>
+                    {conflictLoading && <p role="status" className="mt-1 text-xs font-semibold text-amber-800">جارٍ مقارنة المسودة المحلية مع نسخة الخادم...</p>}
+                    {conflictMessage && <p role="status" className="mt-1 text-xs font-bold text-amber-900">{conflictMessage}</p>}
+                    {copiedLocalEdits && <p role="status" className="mt-1 text-xs font-bold text-emerald-800">تم نسخ تعديلاتك المحلية إلى الحافظة.</p>}
+                    {copyLocalError && <p role="alert" className="mt-1 text-xs font-bold text-red-700">تعذّر النسخ التلقائي. يمكنك تحديد النص يدويًا من الحقول أدناه قبل اعتماد نسخة الخادم.</p>}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={assignmentBlocked || conflictLoading}
+                    onClick={() => void keepLocalEditsOverServer()}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-800 px-4 py-2 text-xs font-bold text-white hover:bg-teal-900 disabled:opacity-50"
+                  >
+                    <Save className="h-4 w-4" />الاحتفاظ بتعديلاتي وحفظها
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void copyLocalEdits()}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-amber-400 bg-white px-4 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100"
+                  >
+                    {copiedLocalEdits ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                    نسخ تعديلاتي المحلية
+                  </button>
+                  <button
+                    type="button"
+                    disabled={conflictLoading}
+                    onClick={() => void reloadFromServer()}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-900 px-4 py-2 text-xs font-bold text-white hover:bg-amber-950 disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-4 w-4" />اعتماد نسخة الخادم
+                  </button>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void copyLocalEdits()}
-                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-amber-400 bg-white px-4 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100"
-                >
-                  {copiedLocalEdits ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  نسخ تعديلاتي المحلية
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void reloadFromServer()}
-                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-900 px-4 py-2 text-xs font-bold text-white hover:bg-amber-950"
-                >
-                  <RefreshCw className="h-4 w-4" />اعتماد نسخة الخادم
-                </button>
-              </div>
+              {conflictDiffs.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-amber-200 bg-white">
+                  <table className="w-full text-right text-xs">
+                    <thead className="border-b border-amber-100 bg-amber-50/70 text-amber-950">
+                      <tr>
+                        <th className="px-3 py-2 font-bold">الحقل</th>
+                        <th className="px-3 py-2 font-bold">مسودتك المحلية الأحدث</th>
+                        <th className="px-3 py-2 font-bold">نسخة الخادم (#{conflictServerSnapshot?.revision})</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {conflictDiffs.map(entry => (
+                        <tr key={entry.key}>
+                          <td className="px-3 py-2 font-bold text-slate-900">{entry.labelAr}</td>
+                          <td className="px-3 py-2 whitespace-pre-wrap text-teal-900">{entry.localValue}</td>
+                          <td className="px-3 py-2 whitespace-pre-wrap text-slate-700">{entry.serverValue}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -1357,6 +1623,35 @@ function ReportEditor({ workId }: { workId: number }) {
                     {createVersionMutation.error && <p role="alert" className="mt-3 text-xs text-red-700">{createVersionMutation.error.message}</p>}
                     {createdVersion && <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">تم إنشاء النسخة {createdVersion.versionNumber} من مراجعة التقرير {createdVersion.revision}.</p>}
                     {versionRestoreNotice && <p role="status" className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">{versionRestoreNotice}</p>}
+                    {partialRestoreInfo && (
+                      <div role="alert" className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                        <p className="font-bold">
+                          {partialRestoreInfo.partialRestoreNoticeAr ??
+                            `استُعيد ${partialRestoreInfo.restoredEvidenceCount} من ${partialRestoreInfo.originalEvidenceCount} مرفقات من النسخة ${partialRestoreInfo.versionNumber}.`}
+                        </p>
+                        <ul className="space-y-1.5">
+                          {partialRestoreInfo.missingAssets.map(item => (
+                            <li key={item.assetId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2">
+                              <div>
+                                <p className="font-bold text-slate-900">{item.title}</p>
+                                <p className="text-[11px] text-slate-600">{item.reasonAr}</p>
+                              </div>
+                              {item.canRelink && (
+                                <button
+                                  type="button"
+                                  disabled={assignmentBlocked || relinkingAssetId === item.assetId}
+                                  onClick={() => void handleRelinkRestoredAsset(item)}
+                                  className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                                >
+                                  {relinkingAssetId === item.assetId && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                  إعادة ربط المرفق المأذون
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                     {(versionsQuery.data?.length ?? 0) > 0 && (
                       <div className="mt-5 border-t border-slate-100 pt-4">

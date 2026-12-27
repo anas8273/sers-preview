@@ -68,7 +68,7 @@ export interface OfficialA4Theme {
 export const OFFICIAL_A4_THEMES: ReadonlyArray<OfficialA4Theme> = [
   {
     id: "moe-teal",
-    label: "أخضر وزارة التعليم",
+    label: "أخضر زمردي مدرسي",
     primary: "#0D6E6E",
     primaryDark: "#0B4F4F",
     softBg: "#F0FDFA",
@@ -122,6 +122,68 @@ export const OFFICIAL_A4_THEMES: ReadonlyArray<OfficialA4Theme> = [
   },
 ] as const;
 
+export type OfficialFormSourceCategory =
+  | "official_issuer"
+  | "school_convention"
+  | "sers_enhancement"
+  | "licensed_upgrade";
+
+export type OfficialDocumentIntent =
+  | "activity_implementation_card"
+  | "activity_narrative_report"
+  | "photo_coverage_evidence"
+  | "niepd_pd_lesson_report"
+  | "niepd_pd_activity_attendance_card"
+  | "teaching_strategy_report"
+  | "plc_minutes"
+  | "lesson_study"
+  | "action_research"
+  | "generic_meeting_minutes"
+  | "official_correspondence"
+  | "classroom_visit_observation"
+  | "operational_record"
+  | "counseling_health_safety"
+  | "cover_divider";
+
+export type OfficialFormOutputFormat = "a4_print_pdf" | "native_docx" | "cloud_draft_v2";
+
+export interface OfficialFormPhotoSlotSpec {
+  slotIndex: number;
+  role: "primary" | "secondary_optional" | "grid_evidence";
+  labelAr: string;
+  required: boolean;
+}
+
+export interface OfficialFormFieldRequirementSource {
+  sourceRule:
+    | "official_issuer_rule"
+    | "moe_brand_v1_4"
+    | "school_operational_convention"
+    | "sers_product_rule";
+  sourceNoteAr: string;
+  requiredMetaKeys: readonly string[];
+  optionalMetaKeys: readonly string[];
+  requiredContentKeys: readonly string[];
+  optionalContentKeys: readonly string[];
+}
+
+export interface OfficialFormProfile {
+  formCode: string;
+  version: string;
+  documentIntent: OfficialDocumentIntent;
+  sourceCategory: OfficialFormSourceCategory;
+  sourceAuthorityAr: string;
+  arabicAliases: readonly string[];
+  requiredVsOptionalSource: OfficialFormFieldRequirementSource;
+  allowedLayouts: readonly OfficialFormLayout[];
+  incompatibleThemes: readonly OfficialA4ThemeId[];
+  incompatibilityReasonAr?: string;
+  recommendedAlternativeThemeId: OfficialA4ThemeId;
+  outputFormats: readonly OfficialFormOutputFormat[];
+  photoSlotSpecs: readonly OfficialFormPhotoSlotSpec[];
+  evidenceLinkTypes: readonly string[];
+}
+
 export interface OfficialFormField {
   key: string;
   label: string;
@@ -151,6 +213,9 @@ export interface OfficialFormDefinition {
   photoSlots: 0 | 2 | 4 | 6;
   supportsQr: true;
   cloudTemplateId?: string;
+  version?: string;
+  sourceCategory?: OfficialFormSourceCategory;
+  documentIntent?: OfficialDocumentIntent;
 }
 
 export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
@@ -161,7 +226,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "تقرير تنفيذ برنامج / نشاط مدرسي",
     category: "reports",
     roles: ["teacher", "principal", "vice-principal", "activity", "counselor"],
-    description: "نموذج رسمي موحّد لتوثيق تنفيذ البرامج والفعاليات المدرسية في صفحة A4 واحدة مع شواهد مصوّرة ورمز QR.",
+    description: "نموذج مدرسي موحّد لتوثيق تنفيذ البرامج والفعاليات المدرسية في صفحة A4 واحدة مع شواهد مصوّرة ورمز QR.",
     defaultLayout: "photo-grid-2",
     photoSlots: 2,
     supportsQr: true,
@@ -190,10 +255,10 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
   {
     slug: "program-coverage-1photo",
     code: "MOE-RPT-02",
-    title: "تغطية برنامج / فعالية (صورة رئيسية واحدة)",
+    title: "تغطية برنامج / فعالية (صورة رئيسية + مساندة اختيارية)",
     category: "reports",
     roles: ["teacher", "activity", "principal"],
-    description: "نموذج تغطية مختصر وعالي التركيز لفعالية مدرسية بصورة شاهد رئيسية وبيانات موجزة في صفحة A4 واحدة.",
+    description: "نموذج تغطية مختصر لفعالية مدرسية يبرز صورة شاهد رئيسية واحدة (الخانة 1) مع خانة صورة مساندة اختيارية (الخانة 2) تُحفظ وتُصدَّر بالكامل عند إرفاق صورتين دون إسقاط صامت.",
     defaultLayout: "compact-1page",
     photoSlots: 2,
     supportsQr: true,
@@ -244,7 +309,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "ملحق شواهد مصوّرة (6 صور منظّمة A4)",
     category: "reports",
     roles: ["teacher", "principal", "vice-principal", "activity", "counselor"],
-    description: "صفحة ملحق رسمية لعرض 6 صور شواهد متناسقة بترتيب 2×3 مع وصف كل صورة ورابط QR للألبوم الكامل.",
+    description: "صفحة ملحق مدرسية منظمة لعرض 6 صور شواهد متناسقة بترتيب 2×3 مع وصف كل صورة ورابط QR للألبوم الكامل.",
     defaultLayout: "photo-appendix-6",
     photoSlots: 6,
     supportsQr: true,
@@ -299,7 +364,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "تقرير إنجاز أسبوعي / فصلي",
     category: "reports",
     roles: ["teacher", "principal", "vice-principal", "counselor", "activity"],
-    description: "ملخص دوري رسمي لأهم المنجزات التعليمية والإدارية والتحديات وخطط التحسين للفترة القادمة.",
+    description: "ملخص دوري مدرسي منظم لأهم المنجزات التعليمية والإدارية والتحديات وخطط التحسين للفترة القادمة.",
     defaultLayout: "compact-1page",
     photoSlots: 2,
     supportsQr: true,
@@ -327,7 +392,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "تقرير التواصل والتفاعل مع أولياء الأمور",
     category: "reports",
     roles: ["teacher", "counselor", "principal", "vice-principal"],
-    description: "توثيق رسمي لمجالس الآباء/الأمهات وقنوات التواصل الأسري وأثرها في رفع التحصيل والانضباط (شاهد أداء وظيفي أساسي).",
+    description: "توثيق مدرسي منظم لمجالس الآباء/الأمهات وقنوات التواصل الأسري وأثرها في رفع التحصيل والانضباط (شاهد أداء وظيفي أساسي).",
     defaultLayout: "photo-grid-2",
     photoSlots: 2,
     supportsQr: true,
@@ -381,7 +446,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "تقرير تطبيق استراتيجية تدريس حديثة",
     category: "teaching",
     roles: ["teacher"],
-    description: "إيجاز رسمي لتوثيق تطبيق استراتيجية تعلم نشط (التعلم التعاوني، الصف المقلوب، KWL، العصف الذهني) مع قياس الأثر.",
+    description: "إيجاز مدرسي منظم لتوثيق تطبيق استراتيجية تعلم نشط (التعلم التعاوني، الصف المقلوب، KWL، العصف الذهني) مع قياس الأثر.",
     defaultLayout: "photo-grid-2",
     photoSlots: 2,
     supportsQr: true,
@@ -410,7 +475,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "تقرير تبادل الزيارات الصفية بين المعلمين",
     category: "teaching",
     roles: ["teacher", "principal", "vice-principal"],
-    description: "استمارة رسمية لتوثيق الزيارات الصفية التبادلية ونقل الخبرات التدريسية وممارسات إدارة الصف.",
+    description: "استمارة مدرسية منظمة لتوثيق الزيارات الصفية التبادلية ونقل الخبرات التدريسية وممارسات إدارة الصف.",
     defaultLayout: "compact-1page",
     photoSlots: 2,
     supportsQr: true,
@@ -440,7 +505,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "محضر جلسة مجتمع تعلم مهني (PLC)",
     category: "teaching",
     roles: ["teacher", "principal", "vice-principal"],
-    description: "محضر رسمي لجلسات مجتمعات التعلم المهنية يركّز على تحليل بيانات نافس ونواتج التعلم والتدخلات التدريسية.",
+    description: "محضر مدرسي منظم لجلسات مجتمعات التعلم المهنية يركّز على تحليل بيانات نافس ونواتج التعلم والتدخلات التدريسية.",
     defaultLayout: "compact-1page",
     photoSlots: 2,
     supportsQr: true,
@@ -554,7 +619,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "تقرير تنفيذ ورشة عمل / برنامج تدريبي",
     category: "teaching",
     roles: ["teacher", "principal", "vice-principal"],
-    description: "نموذج رسمي لتوثيق الورش التدريبية واللقاءات المهنية داخل المدرسة مع المحاور وعدد الساعات والمتدربين.",
+    description: "نموذج مدرسي منظم لتوثيق الورش التدريبية واللقاءات المهنية داخل المدرسة مع المحاور وعدد الساعات والمتدربين.",
     defaultLayout: "photo-grid-2",
     photoSlots: 2,
     supportsQr: true,
@@ -608,7 +673,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "سجل وتحليل الانضباط المدرسي والغياب",
     category: "records",
     roles: ["vice-principal", "principal", "counselor"],
-    description: "تقرير أسبوعي/شهري رسمي لنسب الحضور والانضباط والتأخر الصباحي والإجراءات النظامية المتخذة.",
+    description: "تقرير أسبوعي/شهري مدرسي منظم لنسب الحضور والانضباط والتأخر الصباحي والإجراءات التنظيمية المتخذة.",
     defaultLayout: "compact-1page",
     photoSlots: 0,
     supportsQr: true,
@@ -663,7 +728,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "استمارة إحالة سلوكية / إرشادية (مرمّزة PDPL)",
     category: "counseling-safety",
     roles: ["counselor", "teacher", "vice-principal", "principal"],
-    description: "استمارة إحالة رسمية متوافقة مع نظام حماية البيانات الشخصية السعودي (PDPL) باستخدام الرمز الطلابي دون كشف بيانات حساسة.",
+    description: "استمارة إحالة مدرسية متوافقة مع نظام حماية البيانات الشخصية السعودي (PDPL) باستخدام الرمز الطلابي دون كشف بيانات حساسة.",
     defaultLayout: "compact-1page",
     photoSlots: 0,
     supportsQr: true,
@@ -719,7 +784,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "تقرير خطة الإخلاء الفرضي والأمن والسلامة",
     category: "counseling-safety",
     roles: ["principal", "vice-principal", "health"],
-    description: "توثيق رسمي لتنفيذ تجارب الإخلاء الوهمي وفحص طفايات الحريق ومخارج الطوارئ وزمن الإخلاء الفعلي.",
+    description: "توثيق مدرسي منظم لتنفيذ تجارب الإخلاء الوهمي وفحص طفايات الحريق ومخارج الطوارئ وزمن الإخلاء الفعلي.",
     defaultLayout: "photo-grid-2",
     photoSlots: 2,
     supportsQr: true,
@@ -771,10 +836,10 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
   {
     slug: "school-committee-meeting-minutes",
     code: "MOE-ADM-02",
-    title: "محضر اجتماع مجلس / لجنة مدرسية رسمي",
+    title: "محضر اجتماع مجلس / لجنة مدرسية",
     category: "leadership-admin",
     roles: ["principal", "vice-principal", "counselor", "activity"],
-    description: "محضر رسمي لاجتماعات لجنة التميز، لجنة التوجيه الطلابي، أو مجلس المدرسة مع جدول الأعمال والقرارات والتكليفات.",
+    description: "محضر مدرسي منظم لاجتماعات لجنة التميز، لجنة التوجيه الطلابي، أو مجلس المدرسة مع جدول الأعمال والقرارات والتكليفات.",
     defaultLayout: "compact-1page",
     photoSlots: 0,
     supportsQr: true,
@@ -827,7 +892,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "سجل تنفيذ التجارب وعهدة المختبر المدرسي",
     category: "specialist",
     roles: ["lab-lrc", "teacher"],
-    description: "سجل رسمي لتوثيق التجارب العملية المنفّذة في مختبرات العلوم ومتابعة سلامة المواد والأدوات والعهدة.",
+    description: "سجل مدرسي منظم لتوثيق التجارب العملية المنفّذة في مختبرات العلوم ومتابعة سلامة المواد والأدوات والعهدة.",
     defaultLayout: "photo-grid-2",
     photoSlots: 2,
     supportsQr: true,
@@ -837,6 +902,8 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
       { key: "experimentTitle", label: "عنوان التجربة", placeholder: "الكشف عن الأحماض والقواعد" },
       { key: "teacherAndGrade", label: "المعلم والصف", placeholder: "أ. ... — الثاني المتوسط" },
       { key: "date", label: "تاريخ التنفيذ", placeholder: "1447/07/16 هـ" },
+      { key: "requiredGroups", label: "عدد المجموعات المطلوبة (اختياري)", placeholder: "مثال: 6 مجموعات طلابية" },
+      { key: "usableKits", label: "عدد الأطقم الصالحة للاستخدام (اختياري)", placeholder: "مثال: 6 أطقم سليمة (كفاية 100%)" },
     ],
     contentFields: [
       { key: "materials", label: "الأدوات والمواد المستخدمة وحالة العهدة", placeholder: "أنابيب اختبار، ورق تباع الشمس، محاليل قياسية — أُعيدت الأدوات سليمة بالكامل.", rows: 3 },
@@ -906,7 +973,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
     title: "بطاقة ملخص الخطة التربوية الفردية (IEP)",
     category: "specialist",
     roles: ["special-ed", "counselor"],
-    description: "ملخص تنفيذي رسمي للخطة التربوية الفردية (مستوى الأداء الحالي، الأهداف قصيرة المدى، التكييفات، ومعايير الإتقان) برمز PDPL.",
+    description: "ملخص تنفيذي مدرسي منظم للخطة التربوية الفردية (مستوى الأداء الحالي، الأهداف قصيرة المدى، التكييفات، ومعايير الإتقان) برمز PDPL.",
     defaultLayout: "compact-1page",
     photoSlots: 0,
     supportsQr: true,
@@ -959,10 +1026,10 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
   {
     slug: "official-portfolio-cover",
     code: "MOE-CVR-01",
-    title: "غلاف رسمي لملف الإنجاز / السجل المدرسي",
+    title: "غلاف تنظيمي لملف الإنجاز / السجل المدرسي",
     category: "covers-letters",
     roles: ["teacher", "principal", "vice-principal", "counselor", "activity", "health", "lab-lrc", "kg", "special-ed"],
-    description: "غلاف A4 فخم بهوية وزارة التعليم السعودية لملفات الإنجاز والسجلات الرسمية وملفات الشواهد.",
+    description: "غلاف A4 تنظيمي مطوّر ضمن سيرس لملفات الإنجاز والسجلات المدرسية وملفات الشواهد (دون انتحال شعار أو اعتماد حكومي).",
     defaultLayout: "cover",
     photoSlots: 0,
     supportsQr: true,
@@ -986,7 +1053,7 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
   {
     slug: "official-divider-index",
     code: "MOE-CVR-02",
-    title: "فاصل قسم وفهرس محتويات رسمي",
+    title: "فاصل قسم وفهرس محتويات مدرسي",
     category: "covers-letters",
     roles: ["teacher", "principal", "vice-principal", "counselor", "activity"],
     description: "صفحة فهرس وفاصل تنظيمي أنيق للأقسام والشواهد مع ترقيم واضح ورمز QR للأرشيف الرقمي.",
@@ -1024,6 +1091,8 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
       { key: "recipientRole", label: "الصفة / الصف", placeholder: "معلم اللغة العربية / ولي أمر" },
       { key: "occasion", label: "مناسبة التكريم", placeholder: "التميّز في تطبيق استراتيجيات التعلم النشط" },
       { key: "date", label: "التاريخ", placeholder: "1447/08/15 هـ" },
+      { key: "letterNo", label: "الرقم (اختياري)", placeholder: "مثال: 48/215" },
+      { key: "attachments", label: "المشفوعات (اختياري)", placeholder: "لا يوجد / شهادة مرفقة" },
     ],
     contentFields: [
       { key: "letterBody", label: "نص خطاب الشكر والتقدير", placeholder: "تتقدم إدارة المدرسة بخالص الشكر وعظيم التقدير لجهودكم المتميزة وعطائكم الملموس الذي أسهم في الارتقاء بمستوى طلابنا وتحقيق أهداف المدرسة، سائلين الله لكم دوام التوفيق والسداد.", rows: 5 },
@@ -1048,6 +1117,8 @@ export const OFFICIAL_FORMS_CATALOG: readonly OfficialFormDefinition[] = [
       { key: "studentLabel", label: "الطالب والصف", placeholder: "الطالب ... — الصف الخامس" },
       { key: "subject", label: "الموضوع", placeholder: "إشعار تميّز / دعوة لمتابعة خطة دعم" },
       { key: "date", label: "التاريخ", placeholder: "1447/08/16 هـ" },
+      { key: "letterNo", label: "الرقم (اختياري)", placeholder: "مثال: 48/216" },
+      { key: "attachments", label: "المشفوعات (اختياري)", placeholder: "لا يوجد / خطة دعم مرفقة" },
     ],
     contentFields: [
       { key: "message", label: "نص الإشعار", placeholder: "السلام عليكم ورحمة الله وبركاته، انطلاقاً من مبدأ الشراكة الفاعلة بين الأسرة والمدرسة نود إشعاركم بـ...", rows: 4 },
@@ -1064,6 +1135,883 @@ export function getOfficialFormBySlug(slug: string): OfficialFormDefinition | un
   return OFFICIAL_FORMS_CATALOG.find(item => item.slug === slug);
 }
 
+export function getOfficialFormByCode(code: string): OfficialFormDefinition | undefined {
+  const normalized = code.trim().toUpperCase();
+  return OFFICIAL_FORMS_CATALOG.find(item => item.code.toUpperCase() === normalized);
+}
+
 export function getOfficialA4Theme(themeId: string): OfficialA4Theme {
   return OFFICIAL_A4_THEMES.find(theme => theme.id === themeId) ?? OFFICIAL_A4_THEMES[0];
+}
+
+export const OFFICIAL_A4_THEME_IDS: readonly OfficialA4ThemeId[] = OFFICIAL_A4_THEMES.map(
+  theme => theme.id,
+);
+
+export function isOfficialA4ThemeId(value: string): value is OfficialA4ThemeId {
+  return OFFICIAL_A4_THEMES.some(theme => theme.id === value);
+}
+
+export function getCanonicalOfficialFormTemplateId(form: Pick<OfficialFormDefinition, "code">): string {
+  return `official-form:${form.code}`;
+}
+
+export function getOfficialFormTemplateVersionId(
+  form: Pick<OfficialFormDefinition, "code" | "version">,
+): string {
+  const ver = form.version?.trim() || "1.0.0";
+  return `${getCanonicalOfficialFormTemplateId(form)}@${ver}`;
+}
+
+/**
+ * V03 historical naming hygiene: Saudi Ministry of Education unified from
+ * «وزارة التربية والتعليم» to «وزارة التعليم» in 2015 (1436 AH).
+ */
+export const OBSOLETE_MINISTRY_NAME_RE = /وزارة\s+التربي[ةه]\s+والتعليم/;
+
+export function hasObsoleteMinistryName(text: string): boolean {
+  return OBSOLETE_MINISTRY_NAME_RE.test(String(text ?? "").normalize("NFKC"));
+}
+
+export function assertNoObsoleteMinistryName(text: string, fieldLabel = "النص"): string {
+  if (hasObsoleteMinistryName(text)) {
+    throw new Error(
+      `تم رصد التسمية القديمة الملغاة «وزارة التربية والتعليم» في ${fieldLabel}؛ يرجى استخدام التسمية الرسمية المعتمدة «وزارة التعليم».`,
+    );
+  }
+  return text;
+}
+
+/**
+ * Distinct document-family blueprints verified against primary MoE/NIEPD/Drive references (A22):
+ * - School Student Activity Implementation Card (بطاقة تنفيذ نشاط / برنامج مدرسي)
+ * - Narrative Activity / Program Report (تقرير نشاط سردي)
+ * - NIEPD PD Applied Lesson Report (template6.pdf Form 4 p.8)
+ * - NIEPD PD Activity Attendance Accreditation Card (template2.pdf Form 6-2 p.12)
+ * - Teaching Strategy Report / PLC Minutes / Lesson Study / Action Research / Generic Meeting Minutes
+ */
+export interface OfficialDocumentFamilyCompatibility {
+  availabilityStatus: "native_catalog_form" | "external_issuer_guidance_only";
+  isOfficialIssuerTemplateBundled: boolean;
+  issuerNameAr?: string;
+  pdplSafeGuidanceAr: string;
+  suggestedWorkaroundFormCode?: string;
+  disallowedPersonalDataAr?: readonly string[];
+}
+
+export interface OfficialDocumentFamilySpec {
+  intent: OfficialDocumentIntent;
+  labelAr: string;
+  sourceCategory: OfficialFormSourceCategory;
+  sourceReferenceAr: string;
+  distinctFromIntents: readonly OfficialDocumentIntent[];
+  requiredSectionsAr: readonly string[];
+  requiredFieldsAr: readonly string[];
+  optionalFieldsAr: readonly string[];
+  forbiddenCrossFamilyFieldsAr: readonly string[];
+  canonicalFormCodes: readonly string[];
+  cloudTemplateId: string;
+  arabicAliases: readonly string[];
+  compatibility?: OfficialDocumentFamilyCompatibility;
+}
+
+export const OFFICIAL_DOCUMENT_FAMILY_SPECS: Readonly<
+  Record<
+    | "activity_implementation_card"
+    | "activity_narrative_report"
+    | "photo_coverage_evidence"
+    | "niepd_pd_lesson_report"
+    | "niepd_pd_activity_attendance_card"
+    | "teaching_strategy_report"
+    | "plc_minutes"
+    | "lesson_study"
+    | "action_research"
+    | "generic_meeting_minutes",
+    OfficialDocumentFamilySpec
+  >
+> = {
+  activity_implementation_card: {
+    intent: "activity_implementation_card",
+    labelAr: "بطاقة تنفيذ نشاط / برنامج مدرسي",
+    sourceCategory: "official_issuer",
+    sourceReferenceAr: "نموذج بطاقة تنفيذ نشاط طلابي مدرسي (15 حقلًا تشغيليًا: المجال، التواريخ، الجلسات، المستفيدون، ذوو الإعاقة، أولياء الأمور، الشركاء، الأدوار، المخرجات، التواقيع الثلاثة)؛ مستقل عن نماذج التغطية المصوّرة المختصرة (MOE-RPT-02/03/04).",
+    distinctFromIntents: [
+      "activity_narrative_report",
+      "photo_coverage_evidence",
+      "niepd_pd_activity_attendance_card",
+      "niepd_pd_lesson_report",
+      "teaching_strategy_report",
+    ],
+    requiredSectionsAr: [
+      "بيانات النشاط والمجال والمدة والجلسات",
+      "المستهدفون والمستفيدون (بما يشمل الفئات الخاصة وأولياء الأمور عند الانطباق)",
+      "الشركاء وتوزيع الأدوار والتنفيذ الفعلي",
+      "المخرجات والشواهد والتواقيع الثلاثة",
+    ],
+    requiredFieldsAr: [
+      "المجال",
+      "تاريخ البداية والنهاية",
+      "عدد الجلسات",
+      "العدد المستهدف",
+      "المستفيدون",
+      "الشركاء والأدوار",
+      "آلية التنفيذ والمخرجات",
+      "التواقيع المعتمدة",
+    ],
+    optionalFieldsAr: ["عدد ذوي الإعاقة", "عدد أولياء الأمور", "أيقونات منصة مدرستي", "رابط الشاهد QR"],
+    forbiddenCrossFamilyFieldsAr: ["السجل المدني للمعلم (NIEPD)", "نقاط التطوير المهني المعتمدة", "تقييم لجنة التميز للدرس التطبيقي"],
+    canonicalFormCodes: ["MOE-RPT-01"],
+    cloudTemplateId: "program-report",
+    arabicAliases: [
+      "بطاقة تنفيذ نشاط",
+      "بطاقة نشاط",
+      "بطاقة برنامج",
+      "بطاقة تنفيذ برنامج",
+      "بطاقة تنفيذ نشاط طلابي",
+      "بطاقة نشاط مدرسي",
+    ],
+    compatibility: {
+      availabilityStatus: "native_catalog_form",
+      isOfficialIssuerTemplateBundled: false,
+      pdplSafeGuidanceAr:
+        "يرتبط هذا الغرض بنموذج تقرير تنفيذ البرنامج التشغيلي (MOE-RPT-01) ذي التواقيع الثلاثة والمجال والمستفيدين، ويُفصل صراحةً عن نماذج التغطية المصوّرة المختصرة (MOE-RPT-02/03/04).",
+    },
+  },
+  photo_coverage_evidence: {
+    intent: "photo_coverage_evidence",
+    labelAr: "تغطية فعالية مصوّرة / ملحق شواهد مرئية",
+    sourceCategory: "school_convention",
+    sourceReferenceAr: "نماذج تغطية مصوّرة وملحقات شواهد مرئية (4 حقول سياقية + 1 إلى 6 صور شواهد ورمز QR في صفحة A4 واحدة)، مستقلة تمامًا عن بطاقة تنفيذ النشاط ذات الـ 15 حقلًا تشغيليًا.",
+    distinctFromIntents: [
+      "activity_implementation_card",
+      "activity_narrative_report",
+      "niepd_pd_lesson_report",
+      "niepd_pd_activity_attendance_card",
+    ],
+    requiredSectionsAr: [
+      "البيانات السياقية المختصرة للفعالية (4 حقول)",
+      "نبذة توثيقية موجزة",
+      "شبكة الشواهد المصوّرة (1–6 صور) ورمز QR",
+    ],
+    requiredFieldsAr: ["عنوان التغطية / الملحق", "التاريخ", "الفئة المستهدفة / المرجع", "المنفذ / صاحب الملف"],
+    optionalFieldsAr: ["صورة مساندة اختيارية (MOE-RPT-02)", "تسميات الشواهد المصورة", "رابط الألبوم QR"],
+    forbiddenCrossFamilyFieldsAr: [
+      "السجل المدني للمعلم (NIEPD)",
+      "نقاط التطوير المهني المعتمدة",
+      "حقول بطاقة النشاط التفصيلية الـ 15",
+    ],
+    canonicalFormCodes: ["MOE-RPT-02", "MOE-RPT-03", "MOE-RPT-04"],
+    cloudTemplateId: "program-report",
+    arabicAliases: [
+      "تغطية فعالية",
+      "تغطية مصورة",
+      "تغطية برنامج مصورة",
+      "ملحق شواهد مصورة",
+      "ملحق صور",
+      "توثيق مصور",
+    ],
+    compatibility: {
+      availabilityStatus: "native_catalog_form",
+      isOfficialIssuerTemplateBundled: false,
+      pdplSafeGuidanceAr:
+        "نماذج التغطية المصوّرة (MOE-RPT-02 / MOE-RPT-03 / MOE-RPT-04) مخصصة للتوثيق المرئي السريع مع مراعاة عدم تصوير وجوه الطلاب دون موافقة ولي الأمر (PDPL).",
+    },
+  },
+  activity_narrative_report: {
+    intent: "activity_narrative_report",
+    labelAr: "تقرير نشاط / برنامج سردي",
+    sourceCategory: "school_convention",
+    sourceReferenceAr: "تقرير سردي لتوثيق النشاط أو البرنامج (الغرض، المنهجية، التنفيذ الفعلي، النتائج والملاحظات، التوصيات، المرفقات والشواهد)",
+    distinctFromIntents: [
+      "activity_implementation_card",
+      "photo_coverage_evidence",
+      "niepd_pd_lesson_report",
+      "niepd_pd_activity_attendance_card",
+      "teaching_strategy_report",
+    ],
+    requiredSectionsAr: [
+      "الغرض والأهداف",
+      "منهجية وآلية التنفيذ الفعلي",
+      "النتائج والمخرجات ومؤشرات الأثر",
+      "التوصيات والمرفقات والشواهد",
+    ],
+    requiredFieldsAr: ["عنوان النشاط/البرنامج", "تاريخ التنفيذ الفعلي", "الأهداف", "آلية التنفيذ", "النتائج والتوصيات"],
+    optionalFieldsAr: ["الشواهد المصورة", "رابط المرفقات QR", "المبادرات المساندة"],
+    forbiddenCrossFamilyFieldsAr: ["السجل المدني للمعلم (NIEPD)", "نقاط التطوير المهني"],
+    canonicalFormCodes: ["MOE-RPT-01", "MOE-RPT-05", "MOE-RPT-06", "MOE-RPT-07", "MOE-RPT-08"],
+    cloudTemplateId: "program-report",
+    arabicAliases: [
+      "تقرير نشاط",
+      "تقرير نشاط سردي",
+      "تقرير تنفيذ نشاط",
+      "تقرير برنامج",
+      "تقرير تنفيذ برنامج",
+      "تقرير فعالية",
+    ],
+    compatibility: {
+      availabilityStatus: "native_catalog_form",
+      isOfficialIssuerTemplateBundled: false,
+      pdplSafeGuidanceAr:
+        "نماذج التقارير السردية المدرسية (MOE-RPT-01 / 05 / 06 / 07 / 08) مهيأة للتوثيق التربوي مع الالتزام بالحد الأدنى من البيانات الشخصية.",
+    },
+  },
+  niepd_pd_lesson_report: {
+    intent: "niepd_pd_lesson_report",
+    labelAr: "نموذج تقرير درس تطبيقي (المعهد الوطني للتطوير المهني التعليمي NIEPD — نموذج 4)",
+    sourceCategory: "official_issuer",
+    sourceReferenceAr: "دليل التطوير المهني التعليمي — المعهد الوطني للتطوير المهني التعليمي (NIEPD template6.pdf، نموذج 4، ص 8)؛ نموذج جهة مصدرة مستقلة لا يُستبدل باستمارة تبادل الزيارات المدرسية.",
+    distinctFromIntents: [
+      "activity_implementation_card",
+      "activity_narrative_report",
+      "photo_coverage_evidence",
+      "niepd_pd_activity_attendance_card",
+      "teaching_strategy_report",
+      "classroom_visit_observation",
+    ],
+    requiredSectionsAr: [
+      "بيانات المعلم والدرس التطبيقي (بضوابط PDPL)",
+      "تفاصيل التنفيذ وأساليب التقويم",
+      "تقييم لجنة التميز واعتماد المشرف المختص لاحتساب التطوير المهني",
+    ],
+    requiredFieldsAr: ["موضوع الدرس التطبيقي", "تاريخ التنفيذ", "عدد الحاضرين", "تقييم لجنة التميز", "اعتماد المشرف"],
+    optionalFieldsAr: ["ساعات التطوير المهني", "مرئيات الحضور"],
+    forbiddenCrossFamilyFieldsAr: ["أيقونات نشاط طلابي مدرسي", "تغطية فعالية طلابية عامة"],
+    canonicalFormCodes: [],
+    cloudTemplateId: "visit-report",
+    arabicAliases: [
+      "درس تطبيقي",
+      "تقرير درس تطبيقي",
+      "نموذج 4 تطوير مهني",
+      "تقرير درس تطبيقي niepd",
+      "template6",
+    ],
+    compatibility: {
+      availabilityStatus: "external_issuer_guidance_only",
+      isOfficialIssuerTemplateBundled: false,
+      issuerNameAr: "المعهد الوطني للتطوير المهني التعليمي (NIEPD)",
+      pdplSafeGuidanceAr:
+        "نموذج 4 (تقرير درس تطبيقي) نموذج جهة مصدرة مستقلة تابع للمعهد الوطني للتطوير المهني التعليمي (NIEPD) ولا يُقدَّم كقالب رسمي صادر من المعهد داخل كتالوج سيرس (33 نموذجًا مدرسيًا). يمكن استخدام استمارة تبادل الزيارات المدرسية (MOE-TCH-02) للتوثيق الداخلي التحضيري فقط مع الامتناع التام عن إدخال السجل المدني أو الجوال الشخصي (ضوابط PDPL)، على أن يتم الاعتماد الرسمي عبر نموذج المعهد المعتمد.",
+      suggestedWorkaroundFormCode: "MOE-TCH-02",
+      disallowedPersonalDataAr: ["رقم الهوية / السجل المدني", "رقم الجوال الشخصي", "البريد الإلكتروني الشخصي"],
+    },
+  },
+  niepd_pd_activity_attendance_card: {
+    intent: "niepd_pd_activity_attendance_card",
+    labelAr: "بطاقة اعتماد حضور نشاط للتطوير المهني (NIEPD — نموذج 6-2)",
+    sourceCategory: "official_issuer",
+    sourceReferenceAr: "دليل التطوير المهني التعليمي — المعهد الوطني للتطوير المهني التعليمي (NIEPD template2.pdf، نموذج 6-2، ص 12)؛ نموذج جهة مصدرة مستقلة لا يُستبدل بتقرير ورشة مدرسية عامة.",
+    distinctFromIntents: [
+      "activity_implementation_card",
+      "activity_narrative_report",
+      "photo_coverage_evidence",
+      "niepd_pd_lesson_report",
+    ],
+    requiredSectionsAr: [
+      "بيانات النشاط المهني (مؤتمر / ندوة / ملتقى / ورشة)",
+      "الجهة المنظمة والساعات المعتمدة",
+      "اعتماد حضور التطوير المهني",
+    ],
+    requiredFieldsAr: ["مسمى النشاط المهني", "الجهة المنفذة", "تاريخ الحضور", "الساعات المهنية", "جهة الاعتماد"],
+    optionalFieldsAr: ["رقم الشهادة", "ملاحظات التوظيف المهني"],
+    forbiddenCrossFamilyFieldsAr: ["عدد الطلاب المستفيدين من نشاط طلابي", "أولياء الأمور في فعالية مدرسية"],
+    canonicalFormCodes: [],
+    cloudTemplateId: "workshop-report",
+    arabicAliases: [
+      "بطاقة اعتماد حضور نشاط",
+      "اعتماد حضور نشاط مهني",
+      "نموذج 6-2",
+      "بطاقة حضور تطوير مهني",
+      "template2",
+    ],
+    compatibility: {
+      availabilityStatus: "external_issuer_guidance_only",
+      isOfficialIssuerTemplateBundled: false,
+      issuerNameAr: "المعهد الوطني للتطوير المهني التعليمي (NIEPD)",
+      pdplSafeGuidanceAr:
+        "نموذج 6-2 (بطاقة اعتماد حضور نشاط للتطوير المهني) نموذج جهة مصدرة مستقلة تابع للمعهد الوطني للتطوير المهني التعليمي (NIEPD) ولا يُقدَّم كقالب رسمي صادر من المعهد داخل كتالوج سيرس. يمكن استخدام تقرير ورشة العمل المدرسية (MOE-TCH-07) لتوثيق الأثر الداخلي فقط مع عدم إدخال السجل المدني أو البيانات الشخصية الحساسة (ضوابط PDPL)، على أن يتم رفع الاعتماد الرسمي عبر بوابة التطوير المهني المعتمدة.",
+      suggestedWorkaroundFormCode: "MOE-TCH-07",
+      disallowedPersonalDataAr: ["رقم الهوية / السجل المدني", "رقم الجوال الشخصي", "توقيع رقمي منسوب للمعهد"],
+    },
+  },
+  teaching_strategy_report: {
+    intent: "teaching_strategy_report",
+    labelAr: "تقرير تطبيق استراتيجية تدريس",
+    sourceCategory: "school_convention",
+    sourceReferenceAr: "تقرير توثيق استراتيجية تدريس (الغرض، الخطوات المتمايزة، تفاعل الطلاب، شواهد التطبيق الصفي)",
+    distinctFromIntents: [
+      "activity_implementation_card",
+      "activity_narrative_report",
+      "niepd_pd_lesson_report",
+      "plc_minutes",
+    ],
+    requiredSectionsAr: [
+      "اسم الاستراتيجية وبيانات الدرس والصف",
+      "الغرض التعليمي والخطوات المتمايزة للتطبيق",
+      "تفاعل الطلاب ومؤشرات الأثر والشواهد",
+    ],
+    requiredFieldsAr: ["اسم الاستراتيجية", "المادة والصف", "عنوان الدرس", "خطوات التطبيق", "أثر التفاعل"],
+    optionalFieldsAr: ["الشواهد المصورة", "تكييفات التمايز"],
+    forbiddenCrossFamilyFieldsAr: ["السجل المدني للمعلم (NIEPD)", "ميزانية نشاط مدرسي"],
+    canonicalFormCodes: ["MOE-TCH-01"],
+    cloudTemplateId: "strategy-report",
+    arabicAliases: [
+      "تقرير تطبيق استراتيجية",
+      "تقرير استراتيجية",
+      "تطبيق استراتيجية تدريس",
+      "استراتيجية القراءة الموجهة",
+      "استراتيجية التعلم النشط",
+    ],
+  },
+  plc_minutes: {
+    intent: "plc_minutes",
+    labelAr: "محضر مجتمع تعلم مهني (PLC)",
+    sourceCategory: "school_convention",
+    sourceReferenceAr: "بروتوكول مجتمعات التعلم المهنية (السؤال المحوري، تحليل بيانات الطلاب/نافس، التدخلات التدريسية، موعد المتابعة)",
+    distinctFromIntents: ["lesson_study", "action_research", "generic_meeting_minutes"],
+    requiredSectionsAr: [
+      "بيانات مجتمع التعلم والمشاركين",
+      "تحليل بيانات الطلاب ومؤشرات نافس",
+      "التدخلات التدريسية المتفق عليها والمتابعة",
+    ],
+    requiredFieldsAr: ["اسم المجتمع", "تاريخ الجلسة", "المهارة المستهدفة", "بيانات الطلاب", "التدخلات التدريسية"],
+    optionalFieldsAr: ["شواهد مصورة", "رابط أرشيف PLC"],
+    forbiddenCrossFamilyFieldsAr: ["بنود ميزانية إدارية عامة"],
+    canonicalFormCodes: ["MOE-TCH-03"],
+    cloudTemplateId: "plc-minutes",
+    arabicAliases: [
+      "محضر مجتمع تعلم مهني",
+      "مجتمع تعلم مهني",
+      "محضر plc",
+      "جلسة مجتمع تعلم",
+    ],
+  },
+  lesson_study: {
+    intent: "lesson_study",
+    labelAr: "تقرير بحث الدرس (Lesson Study)",
+    sourceCategory: "school_convention",
+    sourceReferenceAr: "دورة بحث الدرس التشاركية (الهدف البحثي، تصميم الدرس والفرضيات، ملاحظة تعلم الطلاب، تعديلات الدورة القادمة)",
+    distinctFromIntents: ["plc_minutes", "action_research", "generic_meeting_minutes"],
+    requiredSectionsAr: [
+      "فريق بحث الدرس والهدف البحثي",
+      "تصميم الدرس والفرضيات التدريسية",
+      "نتائج الملاحظة الصفية وتعديلات الدورة القادمة",
+    ],
+    requiredFieldsAr: ["موضوع بحث الدرس", "المادة والصف", "الهدف البحثي", "تصميم الدرس", "ملاحظات تعلم الطلاب"],
+    optionalFieldsAr: ["شواهد مصورة", "مقترحات الدورة التالية"],
+    forbiddenCrossFamilyFieldsAr: ["رقم قرار إداري عام"],
+    canonicalFormCodes: ["MOE-TCH-04"],
+    cloudTemplateId: "lesson-study",
+    arabicAliases: [
+      "بحث الدرس",
+      "تقرير بحث الدرس",
+      "دورة بحث الدرس",
+      "lesson study",
+    ],
+  },
+  action_research: {
+    intent: "action_research",
+    labelAr: "ملخص بحث إجرائي تربوي",
+    sourceCategory: "school_convention",
+    sourceReferenceAr: "منهجية البحث الإجرائي المدرسي (تحديد المشكلة وأدلتها، أسئلة البحث، خطة التدخل، أدوات القياس القبلي/البعدي، النتائج)",
+    distinctFromIntents: ["plc_minutes", "lesson_study", "generic_meeting_minutes"],
+    requiredSectionsAr: [
+      "تحديد المشكلة التربوية وأسئلة البحث",
+      "خطة الإجراء والتدخل التربوي وأدوات القياس",
+      "النتائج وتفسير الأثر والتوصيات",
+    ],
+    requiredFieldsAr: ["عنوان البحث", "المشكلة التربوية", "خطة التدخل", "أدوات القياس", "النتائج"],
+    optionalFieldsAr: ["ملاحق القياس القبلي والبعدي"],
+    forbiddenCrossFamilyFieldsAr: ["جدول أعمال اجتماع إداري"],
+    canonicalFormCodes: ["MOE-TCH-05"],
+    cloudTemplateId: "action-research",
+    arabicAliases: [
+      "بحث إجرائي",
+      "ملخص بحث إجرائي",
+      "تقرير بحث إجرائي",
+      "action research",
+    ],
+  },
+  generic_meeting_minutes: {
+    intent: "generic_meeting_minutes",
+    labelAr: "محضر اجتماع مجلس / لجنة مدرسية",
+    sourceCategory: "school_convention",
+    sourceReferenceAr: "محضر اجتماع إداري ومدرسي (جدول الأعمال، القرارات، المكلفون بالتنفيذ، بنود المتابعة)",
+    distinctFromIntents: ["plc_minutes", "lesson_study", "action_research"],
+    requiredSectionsAr: [
+      "بيانات اللجنة ورقم الاجتماع والتاريخ",
+      "جدول الأعمال والمناقشات",
+      "القرارات والمكلفون وبنود المتابعة والتواقيع",
+    ],
+    requiredFieldsAr: ["اسم اللجنة", "رقم الاجتماع", "التاريخ", "جدول الأعمال", "القرارات والمتابعة"],
+    optionalFieldsAr: ["رابط المرفقات QR"],
+    forbiddenCrossFamilyFieldsAr: ["فرضيات بحث الدرس", "أدوات قياس بحث إجرائي"],
+    canonicalFormCodes: ["MOE-ADM-02"],
+    cloudTemplateId: "meeting-report",
+    arabicAliases: [
+      "محضر اجتماع",
+      "محضر لجنة",
+      "محضر مجلس المدرسة",
+      "محضر اجتماع لجنة",
+    ],
+  },
+};
+
+const CORRESPONDENCE_FORM_CODES = new Set(["MOE-ADM-03", "MOE-LTR-01", "MOE-LTR-02"]);
+
+function defaultPhotoSlotSpecsForForm(form: OfficialFormDefinition): readonly OfficialFormPhotoSlotSpec[] {
+  if (form.code === "MOE-RPT-02") {
+    return [
+      {
+        slotIndex: 1,
+        role: "primary",
+        labelAr: "صورة الشاهد الرئيسية للفعالية (الخانة الأساسية)",
+        required: true,
+      },
+      {
+        slotIndex: 2,
+        role: "secondary_optional",
+        labelAr: "صورة شاهد مساندة اختيارية (تُحفظ وتُصدَّر بالكامل عند اختيار صورتين ولا تُسقط صمتًا)",
+        required: false,
+      },
+    ];
+  }
+  return Array.from({ length: form.photoSlots }, (_, idx) => ({
+    slotIndex: idx + 1,
+    role: "grid_evidence" as const,
+    labelAr: `شاهد مصوّر رقم ${idx + 1}`,
+    required: false,
+  }));
+}
+
+function inferIntentForForm(form: OfficialFormDefinition): OfficialDocumentIntent {
+  if (form.code === "MOE-RPT-01") {
+    return "activity_implementation_card";
+  }
+  if (
+    form.code === "MOE-RPT-05" ||
+    form.code === "MOE-RPT-06" ||
+    form.code === "MOE-RPT-07" ||
+    form.code === "MOE-RPT-08"
+  ) {
+    return "activity_narrative_report";
+  }
+  if (form.code === "MOE-RPT-02" || form.code === "MOE-RPT-03" || form.code === "MOE-RPT-04") {
+    return "photo_coverage_evidence";
+  }
+  if (form.code === "MOE-TCH-03") return "plc_minutes";
+  if (form.code === "MOE-TCH-04") return "lesson_study";
+  if (form.code === "MOE-TCH-05") return "action_research";
+  if (form.code === "MOE-TCH-01") return "teaching_strategy_report";
+  if (form.code === "MOE-TCH-02" || form.code === "MOE-TCH-06") return "classroom_visit_observation";
+  if (form.code === "MOE-ADM-02") return "generic_meeting_minutes";
+  if (CORRESPONDENCE_FORM_CODES.has(form.code)) return "official_correspondence";
+  if (form.code === "MOE-CVR-01" || form.code === "MOE-CVR-02") return "cover_divider";
+  if (form.category === "counseling-safety" || form.code === "MOE-KG-01" || form.code === "MOE-SPD-01" || form.code === "MOE-GFT-01") {
+    return "counseling_health_safety";
+  }
+  return "operational_record";
+}
+
+function allowedLayoutsForForm(form: OfficialFormDefinition): readonly OfficialFormLayout[] {
+  if (form.defaultLayout === "cover") return ["cover"];
+  if (CORRESPONDENCE_FORM_CODES.has(form.code)) return ["compact-1page"];
+  if (form.photoSlots === 0) return ["compact-1page"];
+  if (form.photoSlots === 2) return ["compact-1page", "photo-grid-2"];
+  if (form.photoSlots === 4) return ["photo-grid-4", "photo-grid-2"];
+  return ["photo-appendix-6", "photo-grid-4"];
+}
+
+export const OFFICIAL_FORM_PROFILES: Readonly<Record<string, OfficialFormProfile>> = Object.fromEntries(
+  OFFICIAL_FORMS_CATALOG.map(form => {
+    const isCorrespondence = CORRESPONDENCE_FORM_CODES.has(form.code);
+    const documentIntent = inferIntentForForm(form);
+    const sourceCategory: OfficialFormSourceCategory = isCorrespondence
+      ? "official_issuer"
+      : form.category === "covers-letters"
+        ? "sers_enhancement"
+        : "school_convention";
+    const requiredMetaKeys = form.metaFields.slice(0, Math.min(2, form.metaFields.length)).map(f => f.key);
+    const optionalMetaKeys = form.metaFields.slice(Math.min(2, form.metaFields.length)).map(f => f.key);
+    const requiredContentKeys = form.contentFields.slice(0, 1).map(f => f.key);
+    const optionalContentKeys = form.contentFields.slice(1).map(f => f.key);
+
+    const profile: OfficialFormProfile = {
+      formCode: form.code,
+      version: form.version ?? "1.0.0",
+      documentIntent,
+      sourceCategory,
+      sourceAuthorityAr: isCorrespondence
+        ? "مقيد بضوابط دليل هوية وزارة التعليم v1.4 (قالب المراسلات والخطابات الرسمية ص 57)"
+        : sourceCategory === "sers_enhancement"
+          ? "قالب تنظيمي مطوّر ضمن سيرس SERS بهوية متزنة قابلة للتخصيص"
+          : "نموذج توثيق مدرسي معتمد عرفيًا ومهيكل وفق دليل هوية وزارة التعليم v1.4",
+      arabicAliases: [
+        form.title,
+        form.code,
+        ...(documentIntent in OFFICIAL_DOCUMENT_FAMILY_SPECS
+          ? OFFICIAL_DOCUMENT_FAMILY_SPECS[documentIntent as keyof typeof OFFICIAL_DOCUMENT_FAMILY_SPECS].arabicAliases
+          : []),
+      ],
+      requiredVsOptionalSource: {
+        sourceRule: isCorrespondence
+          ? "moe_brand_v1_4"
+          : sourceCategory === "sers_enhancement"
+            ? "sers_product_rule"
+            : "school_operational_convention",
+        sourceNoteAr: isCorrespondence
+          ? "الحقول الإلزامية مشتقة من متطلبات الخطابات والقرارات الرسمية في دليل الهوية v1.4"
+          : "الحقول الأساسية إلزامية لإثبات السياق المدرسي، بينما الحقول الإضافية اختيارية حسب توفر البيانات",
+        requiredMetaKeys,
+        optionalMetaKeys,
+        requiredContentKeys,
+        optionalContentKeys,
+      },
+      allowedLayouts: allowedLayoutsForForm(form),
+      incompatibleThemes: isCorrespondence ? (["modern-violet"] as const) : ([] as const),
+      ...(isCorrespondence
+        ? {
+            incompatibilityReasonAr:
+              "الخطابات والقرارات الرسمية المقيدة بقالب المراسلات (دليل الهوية v1.4 ص 57) لا تجيز الثيم الزخرفي «بنفسجي عصري» في التصدير الرسمي المعتاد؛ اختر ثيمًا رسميًا معتمدًا مثل «أخضر زمردي مدرسي» أو «رمادي كلاسيكي» أو «كحلي ملكي».",
+          }
+        : {}),
+      recommendedAlternativeThemeId: "moe-teal",
+      outputFormats: ["a4_print_pdf", "native_docx", "cloud_draft_v2"],
+      photoSlotSpecs: defaultPhotoSlotSpecsForForm(form),
+      evidenceLinkTypes:
+        form.photoSlots > 0
+          ? ["photo_evidence", "qr_external_link", "cloud_work_asset"]
+          : ["qr_external_link", "cloud_work_asset"],
+    };
+    return [form.code, profile];
+  }),
+);
+
+export function getOfficialFormProfile(
+  formOrCode: OfficialFormDefinition | string,
+): OfficialFormProfile {
+  const code = typeof formOrCode === "string" ? formOrCode.trim().toUpperCase() : formOrCode.code;
+  const profile = OFFICIAL_FORM_PROFILES[code];
+  if (profile) return profile;
+  const fallbackForm = getOfficialFormByCode(code) ?? OFFICIAL_FORMS_CATALOG[0];
+  return OFFICIAL_FORM_PROFILES[fallbackForm.code];
+}
+
+export interface FormThemeCompatibilityResult {
+  allowed: boolean;
+  guardedRefusal: boolean;
+  isolatedSyntheticBypass: boolean;
+  formCode: string;
+  requestedThemeId: OfficialA4ThemeId;
+  recommendedThemeId: OfficialA4ThemeId;
+  permittedThemes: readonly OfficialA4ThemeId[];
+  reasonAr?: string;
+}
+
+export function evaluateFormThemeCompatibility(
+  formOrCode: OfficialFormDefinition | string,
+  themeId: OfficialA4ThemeId,
+  options: { isolatedSyntheticMode?: boolean } = {},
+): FormThemeCompatibilityResult {
+  const profile = getOfficialFormProfile(formOrCode);
+  const isIncompatible = profile.incompatibleThemes.includes(themeId);
+  const permittedThemes = OFFICIAL_A4_THEME_IDS.filter(
+    id => !profile.incompatibleThemes.includes(id),
+  );
+  if (!isIncompatible) {
+    return {
+      allowed: true,
+      guardedRefusal: false,
+      isolatedSyntheticBypass: false,
+      formCode: profile.formCode,
+      requestedThemeId: themeId,
+      recommendedThemeId: themeId,
+      permittedThemes,
+    };
+  }
+  if (options.isolatedSyntheticMode) {
+    return {
+      allowed: true,
+      guardedRefusal: false,
+      isolatedSyntheticBypass: true,
+      formCode: profile.formCode,
+      requestedThemeId: themeId,
+      recommendedThemeId: profile.recommendedAlternativeThemeId,
+      permittedThemes,
+      reasonAr: profile.incompatibilityReasonAr,
+    };
+  }
+  return {
+    allowed: false,
+    guardedRefusal: true,
+    isolatedSyntheticBypass: false,
+    formCode: profile.formCode,
+    requestedThemeId: themeId,
+    recommendedThemeId: profile.recommendedAlternativeThemeId,
+    permittedThemes,
+    reasonAr:
+      profile.incompatibilityReasonAr ??
+      "الثيم المختار غير متوافق مع ضوابط هذا النموذج الرسمي؛ يرجى اختيار بديل معتمد.",
+  };
+}
+
+export interface FormPhotoSlotEvaluation {
+  formCode: string;
+  capacity: number;
+  uploadedCount: number;
+  acceptedCount: number;
+  overflowCount: number;
+  hasSecondaryInSingleFocusForm: boolean;
+  requiresPreExportNotice: boolean;
+  noticeAr?: string;
+  slotAssignments: Array<{
+    slotIndex: number;
+    role: OfficialFormPhotoSlotSpec["role"];
+    labelAr: string;
+    filled: boolean;
+  }>;
+}
+
+export function evaluateFormPhotoSlots(
+  form: OfficialFormDefinition,
+  uploadedCount: number,
+): FormPhotoSlotEvaluation {
+  const profile = getOfficialFormProfile(form);
+  const safeUploaded = Math.max(0, Math.floor(uploadedCount));
+  const acceptedCount = Math.min(safeUploaded, form.photoSlots);
+  const overflowCount = Math.max(0, safeUploaded - form.photoSlots);
+  const hasSecondaryInSingleFocusForm = form.code === "MOE-RPT-02" && safeUploaded >= 2;
+
+  const slotAssignments = profile.photoSlotSpecs.map(spec => ({
+    slotIndex: spec.slotIndex,
+    role: spec.role,
+    labelAr: spec.labelAr,
+    filled: spec.slotIndex <= acceptedCount,
+  }));
+
+  let noticeAr: string | undefined;
+  if (overflowCount > 0) {
+    noticeAr = `عدد الصور المختارة (${safeUploaded}) يتجاوز سعة النموذج (${form.photoSlots})؛ لن يتم إسقاط الصور صمتًا، بل يرجى تقليصها أو التبديل لنموذج بسعة أكبر قبل التصدير.`;
+  } else if (hasSecondaryInSingleFocusForm) {
+    noticeAr =
+      "يركّز هذا النموذج (MOE-RPT-02) على صورة شاهد رئيسية واحدة (الخانة 1)، وقد أُدرجت الصورة الثانية بوضوح في خانة الشاهد المساند الاختياري (الخانة 2) وستُحفظ وتُصدَّر بالكامل دون إسقاط صامت.";
+  }
+
+  return {
+    formCode: form.code,
+    capacity: form.photoSlots,
+    uploadedCount: safeUploaded,
+    acceptedCount,
+    overflowCount,
+    hasSecondaryInSingleFocusForm,
+    requiresPreExportNotice: overflowCount > 0 || hasSecondaryInSingleFocusForm,
+    noticeAr,
+    slotAssignments,
+  };
+}
+
+export interface ResolvedDocumentIntentResult {
+  intent: OfficialDocumentIntent;
+  matchedAlias: string | null;
+  needsClarification: boolean;
+  clarificationPromptAr?: string;
+  suggestedFormCodes: readonly string[];
+  cloudTemplateId: string;
+  familySpec?: OfficialDocumentFamilySpec;
+  compatibility?: OfficialDocumentFamilyCompatibility;
+  guidanceNoticeAr?: string;
+}
+
+function normalizeArabicQuery(input: string): string {
+  return input
+    .normalize("NFKC")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Deterministic Arabic title/alias intent router (A22 / P4.2):
+ * Keeps NIEPD PD forms (template2/template6), school activity implementation cards,
+ * narrative activity reports, teaching strategy reports, PLC minutes, Lesson Study,
+ * Action Research, and generic meeting minutes strictly separated.
+ */
+export function resolveOfficialDocumentIntent(arabicQuery: string): ResolvedDocumentIntentResult {
+  const q = normalizeArabicQuery(arabicQuery);
+
+  // 1. NIEPD PD forms first so they are never confused with student activity cards
+  if (
+    q.includes("درس تطبيقي") ||
+    q.includes("template6") ||
+    q.includes("نموذج 4") ||
+    (q.includes("تطوير مهني") && q.includes("درس"))
+  ) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.niepd_pd_lesson_report;
+    return {
+      intent: spec.intent,
+      matchedAlias: "تقرير درس تطبيقي (NIEPD)",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+      compatibility: spec.compatibility,
+      guidanceNoticeAr: spec.compatibility?.pdplSafeGuidanceAr,
+    };
+  }
+
+  if (
+    q.includes("اعتماد حضور نشاط") ||
+    q.includes("حضور تطوير مهني") ||
+    q.includes("template2") ||
+    q.includes("نموذج 6-2") ||
+    q.includes("نموذج 6 2")
+  ) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.niepd_pd_activity_attendance_card;
+    return {
+      intent: spec.intent,
+      matchedAlias: "بطاقة اعتماد حضور نشاط (NIEPD)",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+      compatibility: spec.compatibility,
+      guidanceNoticeAr: spec.compatibility?.pdplSafeGuidanceAr,
+    };
+  }
+
+  // 2. Distinct professional collaboration & inquiry records (never collapsed into generic meetings)
+  if (q.includes("مجتمع تعلم") || q.includes("plc")) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.plc_minutes;
+    return {
+      intent: spec.intent,
+      matchedAlias: "محضر مجتمع تعلم مهني",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+    };
+  }
+
+  if (q.includes("بحث الدرس") || q.includes("lesson study")) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.lesson_study;
+    return {
+      intent: spec.intent,
+      matchedAlias: "تقرير بحث الدرس",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+    };
+  }
+
+  if (q.includes("بحث اجرائي") || q.includes("action research")) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.action_research;
+    return {
+      intent: spec.intent,
+      matchedAlias: "ملخص بحث إجرائي",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+    };
+  }
+
+  // 3. Teaching strategy report
+  if (q.includes("استراتيجي")) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.teaching_strategy_report;
+    return {
+      intent: spec.intent,
+      matchedAlias: "تقرير تطبيق استراتيجية تدريس",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+    };
+  }
+
+  // 4. Generic meeting minutes
+  if (q.includes("محضر اجتماع") || q.includes("محضر لجنه") || q.includes("مجلس المدرسه")) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.generic_meeting_minutes;
+    return {
+      intent: spec.intent,
+      matchedAlias: "محضر اجتماع مجلس / لجنة",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+    };
+  }
+
+  // 5. Photo coverage / visual evidence appendix vs School Activity Implementation Card vs Narrative Report
+  if (
+    q.includes("تغطيه") ||
+    q.includes("ملحق شواهد") ||
+    q.includes("ملحق صور") ||
+    q.includes("توثيق مصور")
+  ) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.photo_coverage_evidence;
+    return {
+      intent: spec.intent,
+      matchedAlias: "تغطية فعالية مصوّرة / ملحق شواهد",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+      compatibility: spec.compatibility,
+      guidanceNoticeAr: spec.compatibility?.pdplSafeGuidanceAr,
+    };
+  }
+
+  if (q.includes("بطاقه") && (q.includes("نشاط") || q.includes("برنامج") || q.includes("تنفيذ"))) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.activity_implementation_card;
+    return {
+      intent: spec.intent,
+      matchedAlias: "بطاقة تنفيذ نشاط / برنامج",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+      compatibility: spec.compatibility,
+      guidanceNoticeAr: spec.compatibility?.pdplSafeGuidanceAr,
+    };
+  }
+
+  if (q.includes("تقرير") && (q.includes("نشاط") || q.includes("برنامج") || q.includes("فعاليه") || q.includes("سردي"))) {
+    const spec = OFFICIAL_DOCUMENT_FAMILY_SPECS.activity_narrative_report;
+    return {
+      intent: spec.intent,
+      matchedAlias: "تقرير نشاط / برنامج سردي",
+      needsClarification: false,
+      suggestedFormCodes: spec.canonicalFormCodes,
+      cloudTemplateId: spec.cloudTemplateId,
+      familySpec: spec,
+      compatibility: spec.compatibility,
+      guidanceNoticeAr: spec.compatibility?.pdplSafeGuidanceAr,
+    };
+  }
+
+  // 6. Official correspondence / decisions
+  if (q.includes("قرار تكليف") || q.includes("خطاب شكر") || q.includes("اشعار ولي") || q.includes("خطاب رسمي")) {
+    return {
+      intent: "official_correspondence",
+      matchedAlias: "خطاب / قرار رسمي",
+      needsClarification: false,
+      suggestedFormCodes: ["MOE-ADM-03", "MOE-LTR-01", "MOE-LTR-02"],
+      cloudTemplateId: "official-form:MOE-ADM-03",
+    };
+  }
+
+  // 7. Ambiguous event title (e.g. «أسبوع القراءة») -> ask one concise neutral question (P4.2)
+  return {
+    intent: "activity_narrative_report",
+    matchedAlias: null,
+    needsClarification: true,
+    clarificationPromptAr: "ما المطلوب؟ خطة، أم بطاقة نشاط، أم تقرير عن التنفيذ؟",
+    suggestedFormCodes: ["MOE-RPT-01", "MOE-RPT-02", "MOE-RPT-03"],
+    cloudTemplateId: "program-report",
+    familySpec: OFFICIAL_DOCUMENT_FAMILY_SPECS.activity_narrative_report,
+  };
 }

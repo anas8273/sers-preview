@@ -3,6 +3,12 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { AUTH_SESSION_TTL_MS, isOAuthConfigured } from "./_core/env";
 import { sdk } from "./_core/sdk";
 import { authenticateStandaloneUser, registerStandaloneUser } from "./auth-standalone";
+import {
+  consumePasswordReset,
+  FORGOT_PASSWORD_GENERIC_MESSAGE_AR,
+  requestPasswordReset,
+  SmtpTransportError,
+} from "./password-reset-service";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, adminProcedure, router } from "./_core/trpc";
 import { invokeLLM, type Message } from "./_core/llm";
@@ -15,6 +21,11 @@ import { notifyOwner } from "./_core/notification";
 import { z } from "zod";
 import { nanoid } from "nanoid";
 import { createHash, timingSafeEqual } from "node:crypto";
+import {
+  classifyEvidenceContentBatch,
+  classifyEvidenceContentInputSchema,
+  executeContentEvidenceClassification,
+} from "./ai-evidence-classification-service";
 import { hashProtectedOutputPassword, verifyProtectedOutputPassword } from "./output-password";
 import { createPublicOutputRateLimiter } from "./public-output-rate-limit";
 import { TRPCError } from "@trpc/server";
@@ -167,10 +178,56 @@ export const appRouter = router({
       }),
     forgotPassword: publicProcedure
       .input(z.object({ email: z.string().trim().email().max(320) }))
-      .mutation(async () => ({
-        success: true as const,
-        message: "إذا كان البريد الإلكتروني مسجلاً لدينا، فسيتم تزويدك بتعليمات إعادة التعيين عبر مدير النظام أو البريد المعتمد.",
-      })),
+      .mutation(async ({ ctx, input }) => {
+        const originHeader =
+          typeof ctx.req?.headers?.origin === "string" ? ctx.req.headers.origin : undefined;
+        const hostHeader =
+          typeof ctx.req?.headers?.host === "string" ? ctx.req.headers.host : undefined;
+        const protocol = ctx.req?.protocol === "https" ? "https" : "http";
+        const candidateOrigin = originHeader || (hostHeader ? `${protocol}://${hostHeader}` : undefined);
+        try {
+          return await requestPasswordReset({
+            email: input.email,
+            publicOrigin: candidateOrigin,
+          });
+        } catch (err) {
+          if (err instanceof SmtpTransportError) {
+            console.warn("[Auth] Password reset SMTP transport failed", err.message);
+            return {
+              success: true as const,
+              message: FORGOT_PASSWORD_GENERIC_MESSAGE_AR,
+            };
+          }
+          throw err;
+        }
+      }),
+    resetPassword: publicProcedure
+      .input(z.object({
+        token: z.string().trim().min(16).max(256),
+        newPassword: z.string().min(6).max(128),
+      }))
+      .mutation(async ({ input }) => {
+        const result = await consumePasswordReset({
+          token: input.token,
+          newPassword: input.newPassword,
+        });
+        if (!result.success) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: result.error,
+          });
+        }
+        await recordAudit({
+          actorUserId: result.userId,
+          action: "auth.standalone.password_reset",
+          resourceType: "user",
+          resourceId: result.userId,
+        });
+        return {
+          success: true as const,
+          message: "تم تحديث كلمة المرور بنجاح؛ يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.",
+        };
+      }),
     browserStorageKey: protectedProcedure.query(async ({ ctx }) => {
       ctx.res.setHeader("Cache-Control", "private, no-store");
       ctx.res.setHeader("Vary", "Cookie");
@@ -789,6 +846,40 @@ export const appRouter = router({
       const classification = validateClassification(candidate, input);
       return { classification, success: classification !== null };
     }),
+    /**
+     * Content-grounded evidence classification (F07 / A24 / A52 / V05 / NEW-AI-001..004):
+     * Delegates to bounded multi-format extractor (PDF, DOCX, PPTX, XLSX, TXT/MD/CSV up to 100k chars),
+     * resolves exact subEvidenceId & indicatorIndex, surfaces provenance excerpt/page/cell + alternatives + injection guard.
+     */
+    classifyEvidenceContent: protectedProcedure
+      .input(classifyEvidenceContentInputSchema)
+      .mutation(async ({ ctx, input }) => {
+        return executeContentEvidenceClassification(ctx.user.id, input);
+      }),
+    /**
+     * Rate-limited, idempotent multi-file batch classification backed by runAiBatchQueue (A27).
+     */
+    classifyEvidenceContentBatch: protectedProcedure
+      .input(
+        z.object({
+          items: z
+            .array(
+              z.object({
+                id: z.string().trim().min(1).max(120),
+                idempotencyKey: z.string().trim().min(1).max(300),
+                payload: classifyEvidenceContentInputSchema,
+              }),
+            )
+            .min(1)
+            .max(10),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        return classifyEvidenceContentBatch({
+          userId: ctx.user.id,
+          items: input.items,
+        });
+      }),
     suggestEvidence: aiProcedure("suggestEvidence", aiInputs.suggestEvidence).mutation(async ({ input }) => {
       const response = await invokeLLM({ maxTokens: AI_MAX_OUTPUT_TOKENS, messages: [
         { role: "system", content: `${AI_DRAFT_RULES} قدم من 3 إلى 5 اقتراحات لأنشطة مستقبلية أو مواد مساعدة؛ لا تصغها كإثبات تنفيذ. كل اقتراح في سطر يبدأ بـ •.` },

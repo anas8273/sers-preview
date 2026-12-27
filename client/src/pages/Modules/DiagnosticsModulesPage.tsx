@@ -159,7 +159,7 @@ th { background: #f0fdfa; color: #115e59; font-weight: 700; }
 td:nth-child(2) { text-align: right; font-weight: 600; min-width: 140px; }
 .footer { margin-top: 16px; display: flex; justify-content: space-between; font-size: 11px; color: #475569; }
 </style></head><body>
-<h1>سجل المتابعة اليومي للمعلم (وزارة التعليم — متوافق مع ADJ-02)</h1>
+<h1>سجل المتابعة اليومي للمعلم (وزارة التعليم)</h1>
 <div class="meta">
   <span>المادة: <strong>${esc(fuSubject)}</strong></span>
   <span>الصف / الفصل: <strong>${esc(fuClassRoom)}</strong></span>
@@ -207,7 +207,9 @@ td:nth-child(2) { text-align: right; font-weight: 600; min-width: 140px; }
 
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
-  const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+  // X005 / A14: Require explicit school selection when user belongs to multiple schools (never blindly auto-select orgs[0])
+  const needsSchoolSelection = orgs.length > 1 && selectedOrgId === undefined;
+  const activeOrgId = selectedOrgId ?? (orgs.length === 1 ? orgs[0]?.id : undefined);
 
   const orgMembersQuery = trpc.account.members.useQuery(
     { organizationId: activeOrgId ?? 0 },
@@ -592,6 +594,7 @@ td:nth-child(2) { text-align: right; font-weight: 600; min-width: 140px; }
                   onChange={e => setSelectedOrgId(Number(e.target.value) || undefined)}
                   className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold"
                 >
+                  {orgs.length > 1 && <option value="">اختر المدرسة أولًا...</option>}
                   {orgs.map(o => (
                     <option key={o.id} value={o.id}>
                       {o.name}
@@ -601,6 +604,16 @@ td:nth-child(2) { text-align: right; font-weight: 600; min-width: 140px; }
               </label>
             )}
           </div>
+          {needsSchoolSelection && (
+            <section
+              role="status"
+              aria-label="يلزم اختيار المدرسة"
+              className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs leading-6 text-amber-950"
+            >
+              <p className="font-bold">لديك عضوية نشطة في أكثر من مدرسة — يرجى اختيار المدرسة صراحةً أولًا</p>
+              <p className="mt-1">لا يتم اختيار أول مدرسة تلقائيًا لمنع تداخل السجلات بين المدارس.</p>
+            </section>
+          )}
 
           <nav role="tablist" className="mb-6 flex flex-wrap gap-2" aria-label="أقسام التشخيص والاختبارات">
             {tabItems.map(tab => {
@@ -1351,11 +1364,11 @@ td:nth-child(2) { text-align: right; font-weight: 600; min-width: 140px; }
                 <div>
                   <h2 className="text-base font-black text-slate-900">مولّد سجل المتابعة اليومي للمعلم (وزارة التعليم)</h2>
                   <p className="text-xs text-slate-500">
-                    متوافق مع ADJ-02: يولّد كشف متابعة صفي جاهز للطباعة A4 أفقياً وتصدير CSV (الحضور، المشاركة، الواجبات، المهام الأدائية) محلياً دون سحب بيانات من نظام نور.
+                    يولّد كشف متابعة صفي جاهز للطباعة A4 أفقياً وتصدير CSV (الحضور، المشاركة، الواجبات، المهام الأدائية) محلياً دون سحب بيانات من نظام نور.
                   </p>
                 </div>
                 <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
-                  ADJ-02 متوافق
+                  كشف متابعة صفي جاهز للطباعة
                 </span>
               </div>
 

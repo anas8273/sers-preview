@@ -13,10 +13,8 @@ import {
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { HIJRI_SCHOOL_CALENDAR_TRIGGERS } from "@shared/hijri-school-triggers";
-import {
-  getRoleStandardPackStatus,
-  UNVERIFIED_ROLE_STANDARDS_NOTE_AR,
-} from "@shared/role-standards-catalog";
+import { getVersionedRoleStandardStatus } from "@shared/role-standards-catalog";
+import { stripInternalAuditCodes } from "@shared/catalog-status";
 import { SELF_EVALUATION_FRAMEWORK_META } from "@shared/self-evaluation";
 import type {
   PrincipalControlEntry,
@@ -203,9 +201,9 @@ export default function RoleDiscoveryHubPanel({
               <Compass className="h-3.5 w-3.5" />
               ما أحتاج إنجازه اليوم
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 border border-amber-200">
-              <ShieldAlert className="h-3 w-3" />
-              {UNVERIFIED_ROLE_STANDARDS_NOTE_AR}
+            <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-900 border border-teal-200">
+              <ShieldCheck className="h-3 w-3" />
+              المرجعية الموزونة وفق الدليل الإرشادي (الإصدار الثاني)، والأدوار المساندة استرشادية
             </span>
           </div>
           <h2
@@ -285,14 +283,14 @@ export default function RoleDiscoveryHubPanel({
               <button
                 type="button"
                 onClick={() => navigate("/work")}
-                className="min-h-10 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                className="min-h-11 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800"
               >
                 العمل في أعمالي
               </button>
               <button
                 type="button"
                 onClick={() => navigate("/account")}
-                className="min-h-10 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                className="min-h-11 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
               >
                 الحساب والمدرسة
               </button>
@@ -310,7 +308,7 @@ export default function RoleDiscoveryHubPanel({
               <h3 className="text-sm font-bold text-slate-900">مداخل قيادة المدرسة الستة</h3>
             </div>
             <span className="text-[11px] text-slate-600">
-              {SELF_EVALUATION_FRAMEWORK_META.titleAr} (O009)
+              {stripInternalAuditCodes(SELF_EVALUATION_FRAMEWORK_META.titleAr)}
             </span>
           </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -360,7 +358,7 @@ export default function RoleDiscoveryHubPanel({
               role="tab"
               aria-selected={selectedGroupKey === "all"}
               onClick={() => setSelectedGroupKey("all")}
-              className={`min-h-10 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+              className={`min-h-11 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                 selectedGroupKey === "all"
                   ? "bg-teal-700 text-white"
                   : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -378,7 +376,7 @@ export default function RoleDiscoveryHubPanel({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSelectedGroupKey(key)}
-                  className={`min-h-10 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                  className={`min-h-11 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                     active
                       ? "bg-teal-700 text-white"
                       : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -394,7 +392,15 @@ export default function RoleDiscoveryHubPanel({
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {visibleGroups.map(group => {
               const key = `${group.rolePackId}:${group.assignmentId ?? "base"}`;
-              const stdStatus = group.standardsStatus ?? getRoleStandardPackStatus(group.rolePackId);
+              const versionedStatus = getVersionedRoleStandardStatus(group.rolePackId);
+              const isOfficial =
+                group.standardsStatus?.referenceStatus === "official" ||
+                versionedStatus.officialScoringEnabled;
+              const statusNote = stripInternalAuditCodes(
+                isOfficial
+                  ? versionedStatus.sourceNoteAr
+                  : group.standardsStatus?.sourceNoteAr ?? versionedStatus.sourceNoteAr,
+              );
               const itemsToShow = compactOnHome ? group.items.slice(0, 4) : group.items;
               return (
                 <div
@@ -405,19 +411,17 @@ export default function RoleDiscoveryHubPanel({
                     <div>
                       <h3 className="text-sm font-bold text-slate-950">{group.titleAr}</h3>
                       <p className="mt-0.5 text-[11px] text-slate-500">
-                        {stdStatus.referenceStatus === "official"
-                          ? `مرجع رسمي: ${stdStatus.sourceNoteAr}`
-                          : stdStatus.sourceNoteAr}
+                        {isOfficial ? `مرجع رسمي: ${statusNote}` : statusNote}
                       </p>
                     </div>
                     <span
                       className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                        stdStatus.referenceStatus === "official"
+                        isOfficial
                           ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                           : "border-amber-200 bg-amber-50 text-amber-800"
                       }`}
                     >
-                      {stdStatus.referenceStatus === "official" ? "مرجع رسمي" : "O009 استرشادي"}
+                      {isOfficial ? "مرجع رسمي (الإصدار الثاني)" : "تنظيم استرشادي"}
                     </span>
                   </div>
 

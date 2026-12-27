@@ -93,8 +93,9 @@ suite("public and protected WorkVersion outputs against real MySQL", () => {
   }
 
   async function createReportVersion(approved: boolean) {
+    const versionSeq = ++sequence;
     const work = await createWorkItemForUser(ownerId, {
-      title: `تقرير مشاركة ${sequence + 1}`,
+      title: `تقرير مشاركة ${versionSeq}`,
       type: "report",
       ownerType: "organization",
       organizationId,
@@ -102,14 +103,14 @@ suite("public and protected WorkVersion outputs against real MySQL", () => {
     const selected = await createAssetForUser(ownerId, {
       title: "شاهد مختار",
       kind: "link",
-      externalUrl: "https://private-source.example/selected",
+      externalUrl: `https://private-source.example.edu/selected-${versionSeq}`,
       ownerType: "organization",
       organizationId,
     });
     const unselected = await createAssetForUser(ownerId, {
       title: "شاهد غير مختار",
       kind: "link",
-      externalUrl: "https://private-source.example/unselected",
+      externalUrl: `https://private-source.example.edu/unselected-${versionSeq}`,
       ownerType: "organization",
       organizationId,
     });

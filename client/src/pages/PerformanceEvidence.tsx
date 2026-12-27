@@ -7,18 +7,79 @@ import React from 'react';
  */
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { Link, useLocation } from "wouter";
+import AppSidebar from "@/components/AppSidebar";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { LegacyUploadNotice, LEGACY_UPLOAD_MESSAGE } from "@/components/LegacyUploadNotice";
-import { TEACHER_PERFORMANCE_MODEL, teacherPerformanceEstimate } from "@shared/teacher-performance-model";
-import { getRoleStandardPackStatus } from "@shared/role-standards-catalog";
-import { hasPortfolioEvidence, criterionEvidenceCoverage } from "@/lib/performance-evidence-coverage";
+import {
+  evaluateModelPerformanceEstimate,
+  MOE_GUIDE_ED2_VERSION,
+  resolveOfficialModelKeyFromRole,
+  TEACHER_PERFORMANCE_MODEL,
+} from "@shared/teacher-performance-model";
+import { getVersionedRoleStandardStatus } from "@shared/role-standards-catalog";
+import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
+import { hasPortfolioEvidence, criterionEvidenceCoverage, isSupportingOrUnappliedEvidence } from "@/lib/performance-evidence-coverage";
+import { CANONICAL_EVIDENCE_STATE_META, validateEvidenceForExecution } from "@shared/performance-evidence-coverage";
+import { validateEvidenceFileBeforeUpload } from "@/components/PrivateEvidenceUpload";
+import {
+  MATURITY_FACT_META,
+  buildCoupledAiContext,
+  buildPerformanceWorkspaceScopeKey,
+  computeSeparateCoverageMetrics,
+  confirmPostUseExecution,
+  createAsyncSelectionGuard,
+  deriveEvidenceMaturityFacts,
+  evaluateModelVersionLock,
+  findDeviceOnlyExportBlockers,
+  formatGregorianToHijriRiyadh,
+  invalidateApprovalOnSubstantiveEdit,
+  prepareCriteriaDataForCloudSave,
+  resolveExplicitWorkspaceScope,
+  resolveExportableImageState,
+  resolveOfficialCriterionById,
+  resolveThemeFromDraft,
+  unlinkEvidenceAssociation,
+  validateEvidenceDate,
+  type ExtendedEvidenceItem,
+  type PinnedThemeSnapshot,
+  type WorkspaceScopeContext,
+} from "@/components/performance-evidence/evidence-lifecycle";
+import {
+  computeEvidenceSyncDiff,
+  executePerformanceEvidenceOutboxStep,
+  executeSyncOutbox,
+  getOutboxStorageKey,
+  mergeOutboxOperations,
+  type SyncOutboxEntry,
+  type SyncedEvidenceSnapshot,
+} from "@/components/performance-evidence/evidence-sync-outbox";
+import {
+  buildSelectiveExportSnapshot,
+  buildStudioDocxPayloadFromSnapshot,
+  renderSelectiveExportHtml,
+} from "@/components/performance-evidence/evidence-selective-export";
+import { EvidenceInboxPanel } from "@/components/performance-evidence/EvidenceInboxPanel";
+import { EvidenceDraftEntry } from "@/components/performance-evidence/EvidenceDraftEntry";
+import { CriterionPracticeOutline } from "@/components/performance-evidence/CriterionPracticeOutline";
 import { getEvidenceRemoteUrl } from "@/lib/evidence-upload-state";
 import { safeExternalHttpUrl } from "@/lib/safe-url";
 import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
 import { mergeUpdatedReportIdentity, toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
 import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
 import { aiFailureMessage } from "@/lib/ai-feedback";
+import {
+  acceptFieldDiffProposal,
+  buildContentClassificationPayload,
+  createFieldDiffProposals,
+  mapContentReplyToReviewProposal,
+  rejectFieldDiffProposal,
+  resolveStrictlyCoupledEvidence,
+  resolveTruthfulAiBadge,
+  runClientClassificationBatch,
+  undoFieldDiffProposal,
+  type FieldDiffProposal,
+} from "@/lib/ai-classification-client";
 import { EvidenceClassificationReview, type EvidenceReviewProposal } from "@/components/EvidenceClassificationReview";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { usePortfolio } from "@/hooks/usePortfolio";
@@ -29,15 +90,16 @@ const A4_WIDTH_PX = 793.7; // 210mm in px
 import { saveFileToIDB, getFileFromIDB, deleteFileFromIDB } from "@/hooks/useIndexedDB";
 import { getLoginUrl } from "@/const";
 import { generateQRDataURL } from "@/lib/qr-utils";
-import { exportToPDF, exportMultipleReportsToPDF, printElement } from "@/lib/pdf-export";
-// تم حذف تصدير Word لأن التنسيق مدمر - الاكتفاء بـ PDF
+import { exportToPDF, printElement } from "@/lib/pdf-export";
+// تصدير Word الأصلي عبر الخادم (trpc.studio.exportDocx) مع دعم العربية RTL وتضمين الصور الكاملة
 import { getMoeLogoDataUrl, getMoeLogoUrl, getMoeDotsUrl, getMoeLogoFilter } from "@/components/MoeLogo";
 import { validateCoverBackgroundFile } from "@/lib/cover-background";
 import { STANDARDS, type Standard, type Indicator } from "@/lib/standards-data";
 import {
   PRINCIPAL_STANDARDS, VICE_PRINCIPAL_STANDARDS, COUNSELOR_STANDARDS,
   HEALTH_COUNSELOR_STANDARDS, ACTIVITY_LEADER_STANDARDS, LAB_TECHNICIAN_STANDARDS,
-  KINDERGARTEN_STANDARDS, SUPERVISOR_STANDARDS, SPECIAL_ED_STANDARDS, getStandardsForJob,
+  KINDERGARTEN_STANDARDS, SUPERVISOR_STANDARDS, SPECIAL_ED_STANDARDS,
+  GIFTED_TEACHER_STANDARDS, getStandardsForJob,
 } from "@/lib/all-jobs-standards";
 import {
   ArrowLeft, ArrowRight, Sparkles, Upload, Plus, Trash2, Save,
@@ -82,12 +144,7 @@ type EvidencePriority = "essential" | "supporting" | "additional";
 interface FormField { id: string; label: string; type: "text" | "textarea" | "date" | "number" | "select"; placeholder?: string; required?: boolean; options?: string[]; }
 interface SubEvidence { id: string; title: string; description: string; type: "report" | "upload" | "both"; isCustom?: boolean; isSubItem?: boolean; parentTitle?: string; formFields?: FormField[]; }
 interface Criterion { id: string; title: string; maxScore: number; description: string; subEvidences: SubEvidence[]; }
-interface EvidenceItem {
-  id: string; subEvidenceId: string; type: EvidenceType; text: string; link: string;
-  fileData: string | null; fileName: string; displayAs: "image" | "qr"; formData?: Record<string, string>;
-  comment?: string; priority?: EvidencePriority; keywords?: string[]; showBarcode?: boolean;
-  uploadedUrl?: string; // رابط S3 العام للملف المرفوع - يُستخدم في QR Code
-}
+type EvidenceItem = ExtendedEvidenceItem;
 interface PendingEvidenceProposal extends EvidenceReviewProposal { evidence: EvidenceItem; }
 interface CriterionData { score: number; notes: string; evidences: EvidenceItem[]; customSubEvidences: SubEvidence[]; }
 
@@ -166,6 +223,7 @@ const LIBRARIAN_CRITERIA = makeSimpleCriteria("l", [
 ]);
 
 const SPECIAL_ED_CRITERIA = buildStandardsCriteria(SPECIAL_ED_STANDARDS);
+const GIFTED_CRITERIA = buildStandardsCriteria(GIFTED_TEACHER_STANDARDS);
 
 const ADMIN_ASSISTANT_CRITERIA = makeSimpleCriteria("a", [
   { id: "1", title: "الأعمال الإدارية", desc: "تنفيذ الأعمال الإدارية", subTitle: "سجل المهام" },
@@ -188,8 +246,59 @@ const JOB_TYPES = [
   { id: "kindergarten", title: "معلمة رياض أطفال", icon: Baby, emoji: "🧒", criteria: KINDERGARTEN_CRITERIA, hasStandards: true, color: "#EC4899", desc: "معايير رعاية الطفولة المبكرة والتعلم باللعب والتنمية الشاملة" },
   { id: "librarian", title: "أمين/ة مصادر تعلم", icon: BookOpen, emoji: "📚", criteria: LIBRARIAN_CRITERIA, hasStandards: false, color: "#9333EA", desc: "معايير إدارة مصادر التعلم وتنظيم المكتبة وخدمة المستفيدين" },
   { id: "special_ed", title: "معلم/ة تربية خاصة", icon: Accessibility, emoji: "♿", criteria: SPECIAL_ED_CRITERIA, hasStandards: true, color: "#F97316", desc: "معايير التربية الخاصة والخطط الفردية والتقييم والتشخيص والدمج" },
+  { id: "gifted", title: "معلم/ة ومنسق/ة الموهوبين", icon: Sparkles, emoji: "✨", criteria: GIFTED_CRITERIA, hasStandards: true, color: "#0D9488", desc: "معايير المعلم الرسمية مع شواهد رعاية الموهوبين والبرامج الإثرائية" },
   { id: "admin_assistant", title: "مساعد/ة إداري/ة", icon: Briefcase, emoji: "🗂️", criteria: ADMIN_ASSISTANT_CRITERIA, hasStandards: false, color: "#6B7280", desc: "معايير الدعم الإداري والتنظيم المكتبي والمتابعة اليومية" },
 ];
+
+const ONBOARDING_ROLE_BINDING_KEY = "sers_onboarding_role_binding_v1";
+
+function resolveJobFromOnboardingRole(rawRole: string | null | undefined): (typeof JOB_TYPES)[number] | undefined {
+  if (!rawRole) return undefined;
+  const norm = rawRole.trim().toLowerCase();
+  const map: Record<string, string> = {
+    teacher: "teacher",
+    "teacher-general": "teacher",
+    "teacher-distinguished": "teacher",
+    principal: "principal",
+    "school-principal": "principal",
+    vice_principal: "vice_principal",
+    "vice-principal": "vice_principal",
+    "deputy-academic": "vice_principal",
+    "deputy-student": "vice_principal",
+    "deputy-school": "vice_principal",
+    "deputy-school-affairs": "vice_principal",
+    counselor: "counselor",
+    "counselor-student": "counselor",
+    student_advisor: "counselor",
+    health_counselor: "health_counselor",
+    "counselor-health": "health_counselor",
+    health_advisor: "health_counselor",
+    activity_leader: "activity_leader",
+    "activity-leader": "activity_leader",
+    activity_coord: "activity_leader",
+    lab_technician: "lab_technician",
+    "lab-technician": "lab_technician",
+    lab_tech: "lab_technician",
+    kindergarten: "kindergarten",
+    "kindergarten-teacher": "kindergarten",
+    kg_teacher: "kindergarten",
+    special_ed: "special_ed",
+    "special-ed-teacher": "special_ed",
+    sped_teacher: "special_ed",
+    gifted: "gifted",
+    "gifted-teacher": "gifted",
+    "gifted-coordinator": "gifted",
+    gifted_coord: "gifted",
+    supervisor: "supervisor",
+    "reviewer-supervisor": "supervisor",
+    librarian: "librarian",
+    "lrc-librarian": "librarian",
+    admin_assistant: "admin_assistant",
+    "admin-assistant": "admin_assistant",
+  };
+  const jobId = map[norm] ?? norm;
+  return JOB_TYPES.find(j => j.id === jobId);
+}
 
 // ===== أنماط التنسيق المختلفة =====
 // layoutType يحدد شكل التقرير بالكامل (ليس فقط الألوان)
@@ -388,31 +497,55 @@ const OFFLINE_DRAFT_KEY = "performance-evidence-draft";
 // ===== حفظ واستعادة الـ state من localStorage (يبقى حتى بعد إغلاق المتصفح) =====
 function serializeState(data: {
   step: string; jobId: string; themeId: string;
+  pinnedThemeSnapshot?: PinnedThemeSnapshot | null;
+  workspaceScope?: WorkspaceScopeContext;
   criteriaData: Record<string, CriterionData>; personalInfo: any;
   customCriteria: Criterion[]; currentCriterionIndex: number;
   activeTab: string; expandedSubEvidence: string | null;
   coreWorkId?: number | null;
   syncedEvidenceAssetIds?: Record<string, number>;
+  syncedEvidenceSnapshots?: Record<string, SyncedEvidenceSnapshot>;
 }) {
   try {
-    // حفظ الصور الصغيرة فقط لتجنب تجاوز حد localStorage
-    // مراجع idb:// تُحفظ كما هي (حجمها صغير جداً)
+    // R74-E05 & R74-E06: Unified 100,000-char inline limit matching handleFileUpload.
+    // Preserve idb:// references and safe URLs intact; NEVER inject local-only `_hadFile`
+    // into criteriaData (keeps legacyEvidenceItemSchema.strict() 100% clean).
     const cleanCriteria: Record<string, any> = {};
+    const unpersistedLocalFiles: Array<{ criterionId: string; evidenceId: string; fileName: string }> = [];
     for (const [key, val] of Object.entries(data.criteriaData)) {
       cleanCriteria[key] = {
         ...val,
         evidences: val.evidences.map(ev => {
-          // إذا كان الملف محفوظ في IndexedDB، نحفظ المرجع فقط
-          const isIdbRef = ev.fileData?.startsWith('idb://');
+          const { _hadFile: _stripHadFile, ...restEv } = ev as any;
+          const rawData = typeof restEv.fileData === "string" ? restEv.fileData : null;
+          const isIdbRef = Boolean(rawData && rawData.startsWith("idb://"));
+          const isRemoteOrRelative = Boolean(
+            rawData && (/^https?:\/\//i.test(rawData) || rawData.startsWith("/api/")),
+          );
+          const fitsInline = Boolean(rawData && rawData.length < 100000);
+          let nextFileData: string | null = null;
+          if (isIdbRef || isRemoteOrRelative || fitsInline) {
+            nextFileData = rawData;
+          } else if (rawData) {
+            unpersistedLocalFiles.push({
+              criterionId: key,
+              evidenceId: restEv.id,
+              fileName: restEv.fileName || "مرفق محلي",
+            });
+          }
           return {
-            ...ev,
-            fileData: isIdbRef ? ev.fileData : (ev.fileData && ev.fileData.length < 100000 ? ev.fileData : null),
-            _hadFile: !!ev.fileData,
+            ...restEv,
+            fileData: nextFileData,
           };
         }),
       };
     }
-    return JSON.stringify({ ...data, criteriaData: cleanCriteria, timestamp: Date.now() });
+    return JSON.stringify({
+      ...data,
+      criteriaData: cleanCriteria,
+      ...(unpersistedLocalFiles.length > 0 ? { unpersistedLocalFiles } : {}),
+      timestamp: Date.now(),
+    });
   } catch { throw new Error("تعذر تجهيز النسخة المحلية"); }
 }
 
@@ -445,13 +578,21 @@ function clearStorageState() {
 export default function PerformanceEvidence() {
   const [, navigate] = useLocation();
   const { user, isAuthenticated, loading: authLoading } = useAuth();
-  const portfolio = usePortfolio(isAuthenticated);
   const { isOnline, isSyncing, pendingCount, saveOfflineData, getOfflineData } = useOfflineSync();
   const [step, setStep] = useState<"select" | "dashboard" | "criterion-detail" | "final-review" | "preview">("select");
   const [selectedJob, setSelectedJob] = useState<typeof JOB_TYPES[0] | null>(null);
+  const [keywordInputByEvId, setKeywordInputByEvId] = useState<Record<string, string>>({});
+  const [showKeywordInputForEvId, setShowKeywordInputForEvId] = useState<string | null>(null);
+  const [draftConflictMessage, setDraftConflictMessage] = useState<string | null>(null);
+  const [localStorageFailureFiles, setLocalStorageFailureFiles] = useState<string[]>([]);
+  const [idbPreviewCache, setIdbPreviewCache] = useState<Record<string, string>>({});
+  const cloudHydratedRef = useRef(false);
   const [selectedTheme, setSelectedTheme] = useState<ThemeConfig>(DEFAULT_THEME);
+  // A50: تثبيت لقطة القالب داخل المسودة وفصل فشل الجلب عن حذف القالب
+  const [pinnedThemeSnapshot, setPinnedThemeSnapshot] = useState<ThemeConfig | null>(null);
+  const [savedThemeIdFromDraft, setSavedThemeIdFromDraft] = useState<string | null>(null);
   // جلب القوالب من قاعدة البيانات
-  const { data: dbTemplates } = trpc.templates.list.useQuery(undefined, { staleTime: 60000 });
+  const { data: dbTemplates, isError: templatesFetchFailed } = trpc.templates.list.useQuery(undefined, { staleTime: 60000 });
   // تحويل قوالب DB إلى ThemeConfig مع إزالة التكرار
   const allThemes = useMemo(() => {
     const themes: ThemeConfig[] = [...BUILTIN_THEMES];
@@ -502,9 +643,37 @@ export default function PerformanceEvidence() {
   const [portfolioId, setPortfolioId] = useState<number | null>(null);
   const [coreWorkId, setCoreWorkId] = useState<number | null>(null);
   const [syncedEvidenceAssetIds, setSyncedEvidenceAssetIds] = useState<Record<string, number>>({});
+  const [syncedEvidenceSnapshots, setSyncedEvidenceSnapshots] = useState<Record<string, SyncedEvidenceSnapshot>>({});
+  const [syncOutbox, setSyncOutbox] = useState<SyncOutboxEntry[]>([]);
+  const [isRetryingOutboxId, setIsRetryingOutboxId] = useState<string | null>(null);
+  const [lastSyncSummary, setLastSyncSummary] = useState<{
+    synced: number;
+    failed: number;
+    deviceOnly: number;
+    messageAr: string;
+  } | null>(null);
+  // X005: نطاق العمل الصريح (شخصي معزول افتراضيًا — لا يختار orgs[0] تلقائيًا أبدًا)
+  const [workspaceScope, setWorkspaceScope] = useState<WorkspaceScopeContext>({
+    mode: "personal",
+    organizationId: null,
+    organizationName: "",
+    academicYear: "",
+    academicTerm: "",
+    assignmentLabel: "",
+  });
   const [currentCriterionIndex, setCurrentCriterionIndex] = useState(0);
   const [expandedSubEvidence, setExpandedSubEvidence] = useState<string | null>(null);
+  const [selectedEvidenceId, setSelectedEvidenceId] = useState<string | null>(null);
+  const aiSelectionGuardRef = useRef(createAsyncSelectionGuard());
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [postUseConfirmTarget, setPostUseConfirmTarget] = useState<{
+    criterionId: string;
+    evidence: EvidenceItem;
+  } | null>(null);
+  const [postUseDate, setPostUseDate] = useState("");
+  const [postUseNote, setPostUseNote] = useState("");
+  const [postUseGroup, setPostUseGroup] = useState("");
   const [activeTab, setActiveTab] = useState("criteria");
   const [stateRestored, setStateRestored] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
@@ -537,8 +706,14 @@ export default function PerformanceEvidence() {
   const suggestMutation = trpc.ai.suggest.useMutation();
   const fillFormMutation = trpc.ai.fillFormFields.useMutation();
   const improveMutation = trpc.ai.improveText.useMutation();
-  const classifyMutation = trpc.ai.classifyEvidence.useMutation();
+  const classifyContentMutation = trpc.ai.classifyEvidenceContent.useMutation();
   const aiAccess = trpc.aiAccess.status.useQuery(undefined, { retry: false, staleTime: 30_000 });
+  const truthfulAiBadge = useMemo(() => resolveTruthfulAiBadge(aiAccess.data), [aiAccess.data]);
+  const pendingFilesRef = useRef<Map<string, File>>(new Map());
+  const batchAbortRef = useRef<AbortController | null>(null);
+  const [fieldDiffsByEvidence, setFieldDiffsByEvidence] = useState<
+    Record<string, Record<string, FieldDiffProposal>>
+  >({});
 
   // User themes (moved to top level to follow Rules of Hooks)
   const userThemesQuery = trpc.userThemes.list.useQuery(undefined, { staleTime: 60000, enabled: isAuthenticated });
@@ -549,26 +724,65 @@ export default function PerformanceEvidence() {
     enabled: isAuthenticated,
     retry: false,
   });
-  const didAutoFillRef = useRef(false);
+  const activeRoleVersionedStatus = useMemo(
+    () => (selectedJob ? getVersionedRoleStandardStatus(selectedJob.id) : null),
+    [selectedJob],
+  );
+  const activeRolePackId = activeRoleVersionedStatus?.canonicalRolePackId ?? selectedJob?.id ?? "teacher-general";
+  const activeOfficialModelKey = useMemo(
+    () => resolveOfficialModelKeyFromRole(selectedJob?.id),
+    [selectedJob?.id],
+  );
+  const activePackIdForMatrix = useMemo(() => {
+    if (!activeOfficialModelKey) return TEACHER_PERFORMANCE_MODEL.packId;
+    const map: Record<string, string> = {
+      teacher: "saudi-teacher-performance-11",
+      activity_leader: "saudi-activity-leader-performance-15",
+      health_counselor: "saudi-health-counselor-performance-14",
+      kindergarten: "saudi-kindergarten-performance-19",
+      lab_technician: "saudi-lab-technician-performance-13",
+      counselor: "saudi-counselor-performance-13",
+      vice_principal: "saudi-vice-principal-performance-19",
+      principal: "saudi-principal-performance-19",
+    };
+    return (map[activeOfficialModelKey] ?? TEACHER_PERFORMANCE_MODEL.packId) as typeof TEACHER_PERFORMANCE_MODEL.packId;
+  }, [activeOfficialModelKey]);
+
   const coverageMatrixQuery = trpc.domain.standards.coverageMatrix.useQuery(
-    { packId: TEACHER_PERFORMANCE_MODEL.packId },
-    { enabled: isAuthenticated && (!selectedJob || selectedJob.id === "teacher"), retry: false },
+    {
+      packId: activePackIdForMatrix,
+      ...(workspaceScope.mode === "school" && workspaceScope.organizationId
+        ? { organizationId: workspaceScope.organizationId }
+        : {}),
+    },
+    { enabled: isAuthenticated && Boolean(!selectedJob || activeOfficialModelKey), retry: false },
   );
   const standardsListQuery = trpc.domain.standards.list.useQuery(
     { activeOnly: true },
-    { enabled: isAuthenticated && selectedJob?.id === "teacher", retry: false },
+    { enabled: isAuthenticated && Boolean(activeOfficialModelKey), retry: false },
   );
-  const perfEvidenceQuery = trpc.domain.performanceEvidence.get.useQuery(undefined, {
-    enabled: isAuthenticated,
-    retry: false,
-  });
+  const perfEvidenceQuery = trpc.domain.performanceEvidence.get.useQuery(
+    {
+      ...(workspaceScope.mode === "school" && workspaceScope.organizationId
+        ? { organizationId: workspaceScope.organizationId }
+        : {}),
+      rolePackId: activeRolePackId,
+    },
+    {
+      enabled: isAuthenticated,
+      retry: false,
+    },
+  );
   const savePerfEvidenceMutation = trpc.domain.performanceEvidence.save.useMutation();
   const createCoreWorkMutation = trpc.domain.work.create.useMutation();
   const saveCoreDraftMutation = trpc.domain.reportDraft.save.useMutation();
   const createAssetRefMutation = trpc.domain.asset.createReference.useMutation();
   const linkAssetToWorkMutation = trpc.domain.asset.linkToWork.useMutation();
+  const unlinkAssetFromWorkMutation = trpc.domain.asset.unlinkFromWork.useMutation();
   const seedOfficialPacksMutation = trpc.domain.standards.seedOfficialPacks.useMutation();
   const linkAssetToStandardMutation = trpc.domain.standards.linkAsset.useMutation();
+  const unlinkAssetFromStandardMutation = trpc.domain.standards.unlinkAsset.useMutation();
+  const exportDocxMutation = trpc.studio.exportDocx.useMutation();
   const reusableGrantsQuery = trpc.shareGrant.listReusableForPersonal.useQuery(undefined, {
     enabled: isAuthenticated,
     retry: false,
@@ -633,6 +847,29 @@ export default function PerformanceEvidence() {
     performanceModelVersion: "",
   });
 
+  // A38 / X005: Bind usePortfolio strictly to (scope, organizationId, academicYear, jobId)
+  // so switching School A -> School B or changing year/role NEVER overwrites the previous portfolio!
+  const portfolioContext = useMemo(
+    () => ({
+      scope:
+        workspaceScope.mode === "school" && workspaceScope.organizationId
+          ? ("organization" as const)
+          : ("personal" as const),
+      organizationId:
+        workspaceScope.mode === "school" ? (workspaceScope.organizationId ?? null) : null,
+      academicYearId: workspaceScope.academicYear || personalInfo.year || null,
+      jobId: selectedJob?.id ?? null,
+    }),
+    [
+      workspaceScope.mode,
+      workspaceScope.organizationId,
+      workspaceScope.academicYear,
+      personalInfo.year,
+      selectedJob?.id,
+    ],
+  );
+  const portfolio = usePortfolio(isAuthenticated, portfolioContext);
+
   const [criteriaData, setCriteriaData] = useState<Record<string, CriterionData>>({});
   const criteriaDataRef = useRef(criteriaData);
   criteriaDataRef.current = criteriaData;
@@ -648,14 +885,43 @@ export default function PerformanceEvidence() {
   };
 
   const handleSelectJob = (job: typeof JOB_TYPES[0]) => {
+    const versioned = getVersionedRoleStandardStatus(job.id);
     setSelectedJob(job);
     setCustomCriteria([]);
     setCoreWorkId(null);
     setSyncedEvidenceAssetIds({});
+    setSyncedEvidenceSnapshots({});
+    setSyncOutbox([]);
+    setSelectedEvidenceId(null);
+    setExpandedSubEvidence(null);
+    setDraftConflictMessage(null);
     initCriteriaData(job.criteria);
-    setPersonalInfo(prev => ({ ...prev, performanceModelVersion: job.id === "teacher" ? TEACHER_PERFORMANCE_MODEL.version : "" }));
+    setPersonalInfo(prev => ({
+      ...prev,
+      performanceModelVersion: versioned.officialScoringEnabled ? MOE_GUIDE_ED2_VERSION : "",
+    }));
     setStep("dashboard");
   };
+
+  // Helper لتثبيت لقطة القالب عند اختياره صراحة (A50)
+  const applyAndPinTheme = useCallback((theme: ThemeConfig) => {
+    const pinned: ThemeConfig = { ...theme };
+    setSelectedTheme(pinned);
+    setPinnedThemeSnapshot(pinned);
+    setSavedThemeIdFromDraft(pinned.id);
+  }, []);
+
+  const themeResolution = useMemo(
+    () =>
+      resolveThemeFromDraft<ThemeConfig>({
+        savedThemeSnapshot: pinnedThemeSnapshot,
+        savedThemeId: savedThemeIdFromDraft ?? selectedTheme.id,
+        liveThemes: allThemes,
+        themesFetchFailed: templatesFetchFailed,
+        fallbackTheme: DEFAULT_THEME,
+      }),
+    [pinnedThemeSnapshot, savedThemeIdFromDraft, selectedTheme.id, allThemes, templatesFetchFailed],
+  );
 
   // Referenced local files are retained until explicit removal; age alone is not a deletion policy.
 
@@ -680,34 +946,81 @@ export default function PerformanceEvidence() {
         if (saved.syncedEvidenceAssetIds && typeof saved.syncedEvidenceAssetIds === "object") {
           setSyncedEvidenceAssetIds(saved.syncedEvidenceAssetIds);
         }
+        if (saved.syncedEvidenceSnapshots && typeof saved.syncedEvidenceSnapshots === "object") {
+          setSyncedEvidenceSnapshots(saved.syncedEvidenceSnapshots);
+        }
+        if (saved.workspaceScope && typeof saved.workspaceScope === "object") {
+          setWorkspaceScope(prev => ({ ...prev, ...saved.workspaceScope }));
+        }
+        // A37: NEVER stamp current Ed.2 version onto historical/unversioned ratings that already carry scores!
+        const savedHasScores = saved.criteriaData
+          ? Object.values(saved.criteriaData).some((d: any) => typeof d?.score === "number" && d.score > 0)
+          : false;
+        const isOfficialRole = getVersionedRoleStandardStatus(job.id).officialScoringEnabled;
         if (saved.personalInfo) {
+          const restoredVersion = typeof saved.personalInfo.performanceModelVersion === "string"
+            ? saved.personalInfo.performanceModelVersion
+            : "";
           setPersonalInfo({
             ...saved.personalInfo,
             performanceModelVersion:
-              job.id === "teacher"
-                ? saved.personalInfo.performanceModelVersion || TEACHER_PERFORMANCE_MODEL.version
-                : saved.personalInfo.performanceModelVersion ?? "",
+              restoredVersion
+                ? restoredVersion
+                : isOfficialRole && !savedHasScores
+                  ? MOE_GUIDE_ED2_VERSION
+                  : "",
           });
-        } else if (job.id === "teacher") {
-          setPersonalInfo(prev => ({ ...prev, performanceModelVersion: TEACHER_PERFORMANCE_MODEL.version }));
+        } else if (isOfficialRole && !savedHasScores) {
+          setPersonalInfo(prev => ({ ...prev, performanceModelVersion: MOE_GUIDE_ED2_VERSION }));
         }
         if (saved.customCriteria) setCustomCriteria(saved.customCriteria);
-        if (saved.themeId) {
-          // محاولة استعادة القالب من allThemes (قوالب DB) أو الافتراضي
+        // A50: Restore pinned theme snapshot first so fetch errors or deleted themes NEVER break the draft
+        if (saved.pinnedThemeSnapshot && typeof saved.pinnedThemeSnapshot === "object") {
+          setPinnedThemeSnapshot(saved.pinnedThemeSnapshot as ThemeConfig);
+          setSelectedTheme(saved.pinnedThemeSnapshot as ThemeConfig);
+          setSavedThemeIdFromDraft(saved.themeId || saved.pinnedThemeSnapshot.id || null);
+        } else if (saved.themeId) {
+          setSavedThemeIdFromDraft(saved.themeId);
           const theme = allThemes.find(t => t.id === saved.themeId);
-          if (theme) setSelectedTheme(theme);
-          else if (saved.themeId === DEFAULT_THEME.id) setSelectedTheme(DEFAULT_THEME);
+          if (theme) {
+            setSelectedTheme(theme);
+            setPinnedThemeSnapshot(theme);
+          } else if (saved.themeId === DEFAULT_THEME.id) {
+            setSelectedTheme(DEFAULT_THEME);
+          }
         }
-        // استعادة criteriaData - دمج مع البيانات الافتراضية
+        // استعادة criteriaData - دمج مع البيانات الافتراضية وتنظيف أي حقل _hadFile محلي قديم (R74-E06)
         if (saved.criteriaData) {
           const allCrit = [...job.criteria, ...(saved.customCriteria || [])];
           const merged: Record<string, CriterionData> = {};
           allCrit.forEach(c => {
-            merged[c.id] = saved.criteriaData[c.id] || { score: 0, notes: "", evidences: [], customSubEvidences: [] };
+            const rawEntry = saved.criteriaData[c.id];
+            if (rawEntry && Array.isArray(rawEntry.evidences)) {
+              merged[c.id] = {
+                ...rawEntry,
+                evidences: rawEntry.evidences.map((ev: any) => {
+                  if (!ev || typeof ev !== "object") return ev;
+                  const { _hadFile: _stripHadFile, ...cleanEv } = ev;
+                  return cleanEv;
+                }),
+              };
+            } else {
+              merged[c.id] = { score: 0, notes: "", evidences: [], customSubEvidences: [] };
+            }
           });
           setCriteriaData(merged);
         } else {
           initCriteriaData(job.criteria);
+        }
+        if (Array.isArray(saved.unpersistedLocalFiles) && saved.unpersistedLocalFiles.length > 0) {
+          const names = saved.unpersistedLocalFiles
+            .map((f: any) => String(f?.fileName || "مرفق"))
+            .filter(Boolean);
+          setLocalStorageFailureFiles(names);
+          toast.warning("تعذر حفظ بعض المرفقات المحلية على هذا الجهاز بسبب محدودية التخزين", {
+            description: `الملفات المتأثرة: ${names.join("، ")}. أعد إرفاقها أو ارفعها للسحابة.`,
+            duration: 8000,
+          });
         }
         // إظهار رسالة استعادة
         const wasPendingUpload = localStorage.getItem(STORAGE_PENDING_UPLOAD);
@@ -721,67 +1034,359 @@ export default function PerformanceEvidence() {
           toast.success("تم استعادة بياناتك السابقة تلقائياً", { duration: 3000 });
         }
       }
+    } else if (typeof window !== "undefined") {
+      // A03: Honor role selected in RoleOnboardingModal when no prior draft exists
+      try {
+        const rawBinding = window.sessionStorage.getItem(ONBOARDING_ROLE_BINDING_KEY);
+        if (rawBinding) {
+          const parsed = JSON.parse(rawBinding) as { roleId?: string; canonicalRolePackId?: string };
+          const matchedJob =
+            resolveJobFromOnboardingRole(parsed?.canonicalRolePackId) ??
+            resolveJobFromOnboardingRole(parsed?.roleId);
+          if (matchedJob) {
+            const versioned = getVersionedRoleStandardStatus(matchedJob.id);
+            setSelectedJob(matchedJob);
+            initCriteriaData(matchedJob.criteria);
+            setPersonalInfo(prev => ({
+              ...prev,
+              performanceModelVersion: versioned.officialScoringEnabled ? MOE_GUIDE_ED2_VERSION : "",
+            }));
+            setStep("dashboard");
+          }
+        }
+      } catch {
+        // ignore malformed sessionStorage binding
+      }
     }
     setStateRestored(true);
   }, [stateRestored]);
 
+  // X005 & A56: NEVER auto-fill school metadata from orgs[0] in personal mode,
+  // and ONLY auto-fill ONCE per newly selected school scope so intentionally blank or cleared
+  // fields on restored drafts are NEVER overwritten back!
+  const autoFilledOrgScopeRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!stateRestored || didAutoFillRef.current) return;
-    if (isAuthenticated && orgsQuery.isLoading) return;
-    didAutoFillRef.current = true;
-    const primaryOrg = Array.isArray(orgsQuery.data) ? orgsQuery.data[0] : undefined;
-    const patch = resolveAutoFillIdentity({
-      org: primaryOrg ?? null,
-      current: {
-        schoolName: personalInfo.school,
-        reportPreparer: personalInfo.name,
-        schoolPrincipal: personalInfo.evaluator,
-      },
-    });
-    if (!patch.schoolName && !patch.reportPreparer && !patch.schoolPrincipal) return;
-    setPersonalInfo(prev => ({
-      ...prev,
-      ...(prev.school.trim() ? {} : patch.schoolName ? { school: patch.schoolName } : {}),
-      ...(prev.name.trim() ? {} : patch.reportPreparer ? { name: patch.reportPreparer } : {}),
-      ...(prev.evaluator.trim() ? {} : patch.schoolPrincipal ? { evaluator: patch.schoolPrincipal } : {}),
-    }));
-  }, [stateRestored, isAuthenticated, orgsQuery.data, orgsQuery.isLoading, personalInfo.school, personalInfo.name, personalInfo.evaluator]);
-
-  // Hydrate authenticated teacher ratings from domain.performanceEvidence.get when server holds saved ratings
-  useEffect(() => {
-    const serverData = perfEvidenceQuery.data;
-    if (!isAuthenticated || !serverData || !serverData.ratings || Object.keys(serverData.ratings).length === 0) {
+    if (!stateRestored) return;
+    if (workspaceScope.mode !== "school" || !workspaceScope.organizationId) {
+      autoFilledOrgScopeRef.current = null;
       return;
     }
-    const teacherJob = JOB_TYPES.find(j => j.id === "teacher");
-    if (!teacherJob) return;
-    if (!selectedJob) {
-      setSelectedJob(teacherJob);
-      setStep("dashboard");
-      setPersonalInfo(prev => ({
+    if (isAuthenticated && orgsQuery.isLoading) return;
+    const scopeToken = `school:${workspaceScope.organizationId}`;
+    if (autoFilledOrgScopeRef.current === scopeToken) return;
+    const orgList = Array.isArray(orgsQuery.data) ? orgsQuery.data : [];
+    const explicitlySelectedOrg = orgList.find(o => o.id === workspaceScope.organizationId);
+    if (!explicitlySelectedOrg) return;
+    autoFilledOrgScopeRef.current = scopeToken;
+    setPersonalInfo(prev => {
+      const patch = resolveAutoFillIdentity({
+        org: explicitlySelectedOrg,
+        current: {
+          schoolName: prev.school,
+          reportPreparer: prev.name,
+          schoolPrincipal: prev.evaluator,
+        },
+      });
+      if (!patch.schoolName && !patch.reportPreparer && !patch.schoolPrincipal) return prev;
+      return {
         ...prev,
-        performanceModelVersion: TEACHER_PERFORMANCE_MODEL.version,
-      }));
+        ...(prev.school.trim() ? {} : patch.schoolName ? { school: patch.schoolName } : {}),
+        ...(prev.name.trim() ? {} : patch.reportPreparer ? { name: patch.reportPreparer } : {}),
+        ...(prev.evaluator.trim() ? {} : patch.schoolPrincipal ? { evaluator: patch.schoolPrincipal } : {}),
+      };
+    });
+  }, [stateRestored, isAuthenticated, orgsQuery.data, orgsQuery.isLoading, workspaceScope.mode, workspaceScope.organizationId]);
+
+  // A04 & A08 & A38: عزل صندوق المزامنة حسب المدرسة + السنة + الفصل + الوظيفة + scopeEpochRef لمنع كتابة حفظ قديم بعد التبديل
+  const activeScopeKey = buildPerformanceWorkspaceScopeKey({
+    mode: workspaceScope.mode,
+    organizationId: workspaceScope.organizationId,
+    jobId: selectedJob?.id,
+    academicYear: workspaceScope.academicYear || personalInfo.year,
+    academicTerm: workspaceScope.academicTerm || personalInfo.semester,
+  });
+  const activeScopeKeyRef = useRef(activeScopeKey);
+  const scopeEpochRef = useRef(0);
+  if (activeScopeKeyRef.current !== activeScopeKey) {
+    activeScopeKeyRef.current = activeScopeKey;
+    scopeEpochRef.current += 1;
+  }
+  const outboxStorageKey = getOutboxStorageKey(user?.id, activeScopeKey);
+  useEffect(() => {
+    if (!selectedJob) return;
+    try {
+      const raw = localStorage.getItem(outboxStorageKey);
+      if (!raw) {
+        setSyncOutbox([]);
+        return;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        setSyncOutbox(parsed.filter((item): item is SyncOutboxEntry => Boolean(item && typeof item.outboxId === "string")));
+      }
+    } catch {
+      setSyncOutbox([]);
     }
-    if (!selectedJob || selectedJob.id === "teacher") {
-      setCriteriaData(prev => {
-        const next = { ...prev };
-        let changed = false;
-        for (const c of teacherJob.criteria) {
-          const existing = next[c.id] ?? { score: 0, notes: "", evidences: [], customSubEvidences: [] };
-          const serverScore = serverData.ratings[c.id]?.score;
-          if (typeof serverScore === "number" && existing.score === 0) {
-            next[c.id] = { ...existing, score: serverScore };
-            changed = true;
-          } else if (!next[c.id]) {
-            next[c.id] = existing;
+  }, [outboxStorageKey, selectedJob]);
+
+  // R74-E05: Clean-device cloud hydration from saved `portfolio.portfolioList` when local storage has no draft
+  useEffect(() => {
+    if (!stateRestored || !isAuthenticated || cloudHydratedRef.current) return;
+    if (portfolio.portfolioListLoading) return;
+    const savedPortfolios = Array.isArray(portfolio.portfolioList) ? portfolio.portfolioList : [];
+    if (savedPortfolios.length === 0) return;
+
+    const hasAnyLocalEvidence = Object.values(criteriaData).some(
+      c => (c?.evidences?.length ?? 0) > 0,
+    );
+    if (selectedJob && hasAnyLocalEvidence) {
+      cloudHydratedRef.current = true;
+      return;
+    }
+
+    const matchingCloud =
+      (selectedJob
+        ? savedPortfolios.find((p: any) => p.jobId === selectedJob.id)
+        : savedPortfolios[0]) ?? null;
+    if (!matchingCloud) return;
+
+    const cloudJob = JOB_TYPES.find(j => j.id === matchingCloud.jobId);
+    if (!cloudJob) return;
+
+    cloudHydratedRef.current = true;
+    const cloudCustom = Array.isArray(matchingCloud.customCriteria)
+      ? (matchingCloud.customCriteria as Criterion[])
+      : [];
+    const cloudCriteriaData =
+      matchingCloud.criteriaData && typeof matchingCloud.criteriaData === "object"
+        ? (matchingCloud.criteriaData as Record<string, any>)
+        : {};
+    const allCrit = [...cloudJob.criteria, ...cloudCustom];
+    const hydrated: Record<string, CriterionData> = {};
+    allCrit.forEach(c => {
+      const entry = cloudCriteriaData[c.id];
+      if (entry && Array.isArray(entry.evidences)) {
+        hydrated[c.id] = {
+          score: typeof entry.score === "number" ? entry.score : 0,
+          notes: typeof entry.notes === "string" ? entry.notes : "",
+          customSubEvidences: Array.isArray(entry.customSubEvidences) ? entry.customSubEvidences : [],
+          evidences: entry.evidences.map((ev: any) => {
+            if (!ev || typeof ev !== "object") return ev;
+            const { _hadFile: _stripHadFile, ...cleanEv } = ev;
+            return cleanEv;
+          }),
+        };
+      } else {
+        hydrated[c.id] = { score: 0, notes: "", evidences: [], customSubEvidences: [] };
+      }
+    });
+
+    setSelectedJob(cloudJob);
+    setCustomCriteria(cloudCustom);
+    setCriteriaData(hydrated);
+    if (matchingCloud.personalInfo && typeof matchingCloud.personalInfo === "object") {
+      setPersonalInfo(prev => ({ ...prev, ...(matchingCloud.personalInfo as Record<string, string>) }));
+    }
+    if (typeof matchingCloud.themeId === "string") {
+      const matchedTheme = allThemes.find(t => t.id === matchingCloud.themeId);
+      if (matchedTheme) {
+        setSelectedTheme(matchedTheme);
+        setPinnedThemeSnapshot(matchedTheme);
+      }
+    }
+    portfolio.loadPortfolio(matchingCloud.id, {
+      scope: workspaceScope.mode === "school" ? "organization" : "personal",
+      organizationId: workspaceScope.organizationId,
+      academicYearId: (matchingCloud.personalInfo as any)?.year || workspaceScope.academicYear || null,
+      jobId: cloudJob.id,
+    });
+    setStep("dashboard");
+    toast.success("تمت استعادة ملف شواهدك ومرفقاتك المحفوظة من السحابة.");
+  }, [
+    stateRestored,
+    isAuthenticated,
+    portfolio.portfolioListLoading,
+    portfolio.portfolioList,
+    selectedJob,
+    criteriaData,
+    allThemes,
+    workspaceScope.mode,
+    workspaceScope.organizationId,
+    workspaceScope.academicYear,
+  ]);
+
+  // R74-E05: Resolve local idb:// thumbnails into memory cache so all 5 images stay visible after reload
+  useEffect(() => {
+    const idbIds: string[] = [];
+    for (const cData of Object.values(criteriaData)) {
+      for (const ev of cData?.evidences ?? []) {
+        if (ev.type === "image" && ev.fileData?.startsWith("idb://")) {
+          const id = ev.fileData.slice(6);
+          if (id && !idbPreviewCache[id]) {
+            idbIds.push(id);
           }
         }
-        return changed ? next : prev;
-      });
-      if (typeof serverData.workItemId === "number" && !coreWorkId) {
-        setCoreWorkId(serverData.workItemId);
       }
+    }
+    if (idbIds.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      idbIds.map(async id => {
+        try {
+          const stored = await getFileFromIDB(id);
+          return stored?.data ? ([id, stored.data] as const) : null;
+        } catch {
+          return null;
+        }
+      }),
+    ).then(entries => {
+      if (cancelled) return;
+      const valid = entries.filter((x): x is readonly [string, string] => x !== null);
+      if (valid.length > 0) {
+        setIdbPreviewCache(prev => {
+          const next = { ...prev };
+          for (const [id, data] of valid) next[id] = data;
+          return next;
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [criteriaData, idbPreviewCache]);
+
+  // Hydrate authenticated performance ratings & reviewer decisions from domain.performanceEvidence.get across ALL verified roles
+  // A37: Read real `version`, `isHistoricalReadOnly`, and `archivedHistoricalRatings` without restamping!
+  useEffect(() => {
+    const serverData = perfEvidenceQuery.data as
+      | {
+          ratings?: Record<string, { score?: number }>;
+          archivedHistoricalRatings?: Record<string, { score?: number }> | null;
+          workItemId?: number | null;
+          version?: string | null;
+          isHistoricalReadOnly?: boolean;
+          standardsVersion?: string | null;
+          modelVersion?: string | null;
+          reviewDecisions?: Array<{
+            assetId: number;
+            standardKey: string;
+            verificationStatus: "pending_review" | "verified" | "rejected_relevance";
+            verificationNote: string | null;
+            verifiedByName: string | null;
+            verifiedAt: string | null;
+            assetVersion: number;
+          }>;
+        }
+      | undefined;
+    if (!isAuthenticated || !serverData) return;
+    const effectiveRatings =
+      serverData.isHistoricalReadOnly && serverData.archivedHistoricalRatings
+        ? serverData.archivedHistoricalRatings
+        : serverData.ratings;
+    const decisions = serverData.reviewDecisions ?? [];
+    if ((!effectiveRatings || Object.keys(effectiveRatings).length === 0) && decisions.length === 0) {
+      return;
+    }
+    const targetJob = selectedJob ?? JOB_TYPES.find(j => j.id === "teacher");
+    if (!targetJob) return;
+    const serverVersion = (
+      serverData.version ??
+      serverData.standardsVersion ??
+      serverData.modelVersion ??
+      ""
+    ).trim();
+    if (!selectedJob && effectiveRatings && Object.keys(effectiveRatings).length > 0) {
+      setSelectedJob(targetJob);
+      setStep("dashboard");
+    }
+    if (serverData.isHistoricalReadOnly && serverVersion) {
+      setPersonalInfo(prev =>
+        prev.performanceModelVersion === serverVersion
+          ? prev
+          : { ...prev, performanceModelVersion: serverVersion },
+      );
+    } else if (serverVersion) {
+      setPersonalInfo(prev => ({
+        ...prev,
+        performanceModelVersion: prev.performanceModelVersion || serverVersion,
+      }));
+    }
+    setCriteriaData(prev => {
+      const next = { ...prev };
+      let changed = false;
+      const decisionByAssetStd = new Map(
+        decisions.map(d => [`${d.assetId}:${d.standardKey}`, d]),
+      );
+      for (const c of targetJob.criteria) {
+        const existing = next[c.id] ?? { score: 0, notes: "", evidences: [], customSubEvidences: [] };
+        const official = resolveOfficialCriterionById(targetJob.id, c.id);
+        const serverScore = effectiveRatings
+          ? effectiveRatings[c.id]?.score ??
+            (official ? effectiveRatings[official.id]?.score ?? effectiveRatings[official.key]?.score : undefined) ??
+            (official ? effectiveRatings[`std-${official.ordinal}`]?.score : undefined)
+          : undefined;
+        let nextEntry = existing;
+        if (typeof serverScore === "number" && existing.score === 0) {
+          nextEntry = { ...nextEntry, score: serverScore };
+          changed = true;
+        }
+        // R74-E08: Hydrate per-(assetId, standardKey) reviewer decisions (return reason or approval)
+        if (official && existing.evidences.length > 0 && decisionByAssetStd.size > 0) {
+          let evChanged = false;
+          const updatedEvs = nextEntry.evidences.map(ev => {
+            if (!ev.serverAssetId) return ev;
+            const dec = decisionByAssetStd.get(`${ev.serverAssetId}:${official.key}`);
+            if (!dec) return ev;
+            const nextDecision: "approved" | "returned" | "pending" =
+              dec.verificationStatus === "verified"
+                ? "approved"
+                : dec.verificationStatus === "rejected_relevance"
+                  ? "returned"
+                  : "pending";
+            const nextLifecycle =
+              dec.verificationStatus === "verified"
+                ? ("accepted_internally" as const)
+                : dec.verificationStatus === "rejected_relevance"
+                  ? ("returned" as const)
+                  : ev.lifecycleStatus;
+            if (
+              ev.verificationStatus !== dec.verificationStatus ||
+              ev.internalApprovalDecision !== nextDecision ||
+              ev.reviewerNote !== dec.verificationNote ||
+              ev.reviewerName !== dec.verifiedByName
+            ) {
+              evChanged = true;
+              const hydratedEv: EvidenceItem = {
+                ...ev,
+                verificationStatus: dec.verificationStatus,
+                internalApprovalDecision: nextDecision,
+                lifecycleStatus: nextLifecycle,
+                reviewerNote: dec.verificationNote,
+                reviewerName: dec.verifiedByName,
+                verifiedAt: dec.verifiedAt,
+                assetVersion: dec.assetVersion,
+                approvedVersion: dec.verificationStatus === "verified" ? dec.assetVersion : null,
+              };
+              hydratedEv.maturityFacts = deriveEvidenceMaturityFacts(hydratedEv, {
+                criterionTitle: c.title,
+              });
+              return hydratedEv;
+            }
+            return ev;
+          });
+          if (evChanged) {
+            nextEntry = { ...nextEntry, evidences: updatedEvs };
+            changed = true;
+          }
+        }
+        if (nextEntry !== existing || !next[c.id]) {
+          next[c.id] = nextEntry;
+        }
+      }
+      return changed ? next : prev;
+    });
+    if (typeof serverData.workItemId === "number" && !coreWorkId) {
+      setCoreWorkId(serverData.workItemId);
     }
   }, [isAuthenticated, perfEvidenceQuery.data, selectedJob, coreWorkId]);
 
@@ -794,9 +1399,10 @@ export default function PerformanceEvidence() {
     // navigation/logout before prepareLogout has a write to wait for.
     if (confirmingEvidence.current.size === 0) {
       saveStateToStorage({ step, jobId: selectedJob.id, themeId: selectedTheme.id,
-        criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds });
+        pinnedThemeSnapshot: pinnedThemeSnapshot ?? selectedTheme, workspaceScope,
+        criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, syncedEvidenceSnapshots });
     }
-  }, [step, selectedJob, selectedTheme, criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds]);
+  }, [step, selectedJob, selectedTheme, pinnedThemeSnapshot, workspaceScope, criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, syncedEvidenceSnapshots]);
 
   // ===== حفظ تلقائي عند إغلاق المتصفح أو الانتقال =====
   useEffect(() => {
@@ -805,8 +1411,9 @@ export default function PerformanceEvidence() {
       try {
         saveStateToStorage({
           step, jobId: selectedJob.id, themeId: selectedTheme.id,
+          pinnedThemeSnapshot: pinnedThemeSnapshot ?? selectedTheme, workspaceScope,
           criteriaData, personalInfo, customCriteria,
-          currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds,
+          currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, syncedEvidenceSnapshots,
         });
       } catch { /* ignore - localStorage might be full */ }
     };
@@ -817,8 +1424,9 @@ export default function PerformanceEvidence() {
         try {
           saveStateToStorage({
             step, jobId: selectedJob.id, themeId: selectedTheme.id,
+            pinnedThemeSnapshot: pinnedThemeSnapshot ?? selectedTheme, workspaceScope,
             criteriaData, personalInfo, customCriteria,
-            currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds,
+            currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, syncedEvidenceSnapshots,
           });
         } catch { /* ignore */ }
       }
@@ -828,9 +1436,9 @@ export default function PerformanceEvidence() {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [selectedJob, step, selectedTheme, criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds]);
+  }, [selectedJob, step, selectedTheme, pinnedThemeSnapshot, workspaceScope, criteriaData, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, syncedEvidenceSnapshots]);
 
-  // ===== حسابات تحليل الفجوات =====
+  // ===== حسابات تحليل الفجوات (قاعدة أهلية واحدة موحّدة مع computeSeparateCoverageMetrics والتصدير — R74-E02) =====
   const gapAnalysis = useMemo(() => {
     let totalEvidences = 0;
     let coveredCriteria = 0;
@@ -838,7 +1446,12 @@ export default function PerformanceEvidence() {
     let missedCriteria = 0;
 
     allCriteria.forEach((c) => {
-      const { count, status } = criterionEvidenceCoverage(criteriaData[c.id]?.evidences);
+      const { count, status } = criterionEvidenceCoverage(criteriaData[c.id]?.evidences, {
+        criterionId: c.id,
+        criterionTitle: c.title,
+        allCriteria,
+        criteriaData,
+      });
       totalEvidences += count;
       if (status === "complete") coveredCriteria++;
       else if (status === "partial") partialCriteria++;
@@ -877,13 +1490,55 @@ export default function PerformanceEvidence() {
     return { total: totalIndicators, covered: coveredIndicators, percentage: totalIndicators > 0 ? Math.round((coveredIndicators / totalIndicators) * 100) : 0 };
   }, [selectedJob, criteriaData]);
 
+  // A37: Historical model lock (never restamp or overwrite archived prior-version ratings)
+  const modelVersionLock = useMemo(
+    () =>
+      evaluateModelVersionLock({
+        jobId: selectedJob?.id,
+        savedModelVersion: personalInfo.performanceModelVersion,
+        currentModelVersion: TEACHER_PERFORMANCE_MODEL.version,
+        criteriaData,
+      }),
+    [selectedJob?.id, personalInfo.performanceModelVersion, criteriaData],
+  );
+
+  // A05/A06/A59: Separate coverage metrics with visible denominators
+  const separateCoverageMetrics = useMemo(
+    () =>
+      computeSeparateCoverageMetrics(allCriteria, criteriaData, {
+        jobId: selectedJob?.id,
+        performanceModelVersion: personalInfo.performanceModelVersion,
+      }),
+    [allCriteria, criteriaData, selectedJob?.id, personalInfo.performanceModelVersion],
+  );
+
+  const startFreshEd2RatingsDraft = useCallback(() => {
+    setCriteriaData(prev => {
+      const next: Record<string, CriterionData> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        next[k] = { ...v, score: 0 };
+      }
+      return next;
+    });
+    setPersonalInfo(prev => ({
+      ...prev,
+      performanceModelVersion: TEACHER_PERFORMANCE_MODEL.version,
+    }));
+    toast.success("تم إنشاء مسودة تقديرات جديدة مرتبطة بالإصدار الثاني مع الحفاظ على الشواهد دون المساس بالسجل التاريخي.");
+  }, []);
+
   const updateScore = (criterionId: string, score: number) => {
+    if (modelVersionLock.isHistoricalLocked) {
+      toast.warning("التقديرات التاريخية مؤرشفة للقراءة فقط. أنشئ مسودة جديدة بالإصدار الثاني لتسجيل درجات جديدة.");
+      return;
+    }
     setCriteriaData((prev) => ({ ...prev, [criterionId]: { ...prev[criterionId], score } }));
   };
 
   const addEvidence = (criterionId: string, subEvidenceId: string, type: EvidenceType = "text") => {
     const ev = createEmptyEvidence(subEvidenceId);
     ev.type = type;
+    setSelectedEvidenceId(ev.id);
     setCriteriaData((prev) => ({
       ...prev,
       [criterionId]: { ...prev[criterionId], evidences: [...prev[criterionId].evidences, ev] },
@@ -891,18 +1546,59 @@ export default function PerformanceEvidence() {
   };
 
   const removeEvidence = (criterionId: string, evidenceId: string) => {
+    const currentEvs = criteriaData[criterionId]?.evidences ?? [];
+    const unlinkResult = unlinkEvidenceAssociation(currentEvs, evidenceId);
     setCriteriaData((prev) => ({
       ...prev,
-      [criterionId]: { ...prev[criterionId], evidences: prev[criterionId].evidences.filter((e) => e.id !== evidenceId) },
+      [criterionId]: { ...prev[criterionId], evidences: unlinkResult.remaining },
     }));
+    if (selectedEvidenceId === evidenceId) {
+      setSelectedEvidenceId(null);
+    }
+    if (unlinkResult.unlinkedItem) {
+      const removedItem = unlinkResult.unlinkedItem;
+      toast.info("تم فك ارتباط الشاهد من البند (الأصل محفوظ في المكتبة)", {
+        description: unlinkResult.newGapMessagesAr[0] ?? "يمكنك إعادة ربطه أو إضافة شاهد بديل في أي وقت.",
+        duration: 7000,
+        action: {
+          label: "تراجع",
+          onClick: () => {
+            setCriteriaData(prev => {
+              const target = prev[criterionId];
+              if (!target) return prev;
+              if (target.evidences.some(e => e.id === removedItem.id)) return prev;
+              return {
+                ...prev,
+                [criterionId]: { ...target, evidences: [...target.evidences, removedItem] },
+              };
+            });
+          },
+        },
+      });
+    }
   };
 
   const updateEvidence = (criterionId: string, evidenceId: string, updates: Partial<EvidenceItem>) => {
+    let droppedApproval = false;
     setCriteriaData((prev) => {
       const current = prev[criterionId];
       if (!current?.evidences.some(e => e.id === evidenceId)) return prev;
-      return { ...prev, [criterionId]: { ...current, evidences: current.evidences.map(e => e.id === evidenceId ? { ...e, ...updates } : e) } };
+      return {
+        ...prev,
+        [criterionId]: {
+          ...current,
+          evidences: current.evidences.map(e => {
+            if (e.id !== evidenceId) return e;
+            const res = invalidateApprovalOnSubstantiveEdit(e, updates);
+            if (res.approvalDropped) droppedApproval = true;
+            return res.evidence;
+          }),
+        },
+      };
     });
+    if (droppedApproval) {
+      toast.info("تم تعديل شاهد معتمد مسبقًا — أُسقط الاعتماد السابق ويلزم إعادة المراجعة والاعتماد للنسخة الجديدة.");
+    }
   };
 
   const retryUpload = async (_criterionId: string, _ev: EvidenceItem, _displayAsQR = false): Promise<boolean> => {
@@ -911,15 +1607,24 @@ export default function PerformanceEvidence() {
   };
 
   const updateFormField = (criterionId: string, evidenceId: string, fieldId: string, value: string) => {
+    let droppedApproval = false;
     setCriteriaData((prev) => ({
       ...prev,
       [criterionId]: {
         ...prev[criterionId],
-        evidences: prev[criterionId].evidences.map((e) =>
-          e.id === evidenceId ? { ...e, formData: { ...e.formData, [fieldId]: value } } : e
-        ),
+        evidences: prev[criterionId].evidences.map((e) => {
+          if (e.id !== evidenceId) return e;
+          const res = invalidateApprovalOnSubstantiveEdit(e, {
+            formData: { ...e.formData, [fieldId]: value },
+          });
+          if (res.approvalDropped) droppedApproval = true;
+          return res.evidence;
+        }),
       },
     }));
+    if (droppedApproval) {
+      toast.info("تم تعديل حقول شاهد معتمد — يلزم إعادة المراجعة للنسخة الجديدة.");
+    }
   };
 
   const addCustomSubEvidence = (criterionId: string) => {
@@ -1323,8 +2028,25 @@ export default function PerformanceEvidence() {
         ...value, evidences: value.evidences.filter(item => item.id !== id),
       }]));
       next[criterionId] = { ...next[criterionId], evidences: [...next[criterionId].evidences, confirmedEvidence] };
-      // Keep a retryable pending entry if the local mapping cannot be persisted.
-      const saved = !!selectedJob && await saveStateDurably({ step, jobId: selectedJob.id, themeId: selectedTheme.id, criteriaData: next, personalInfo, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence });
+      // Keep a retryable pending entry if the local mapping cannot be persisted — preserving full workspace scope & cloud sync refs (NEW-EVID-03).
+      const saved =
+        !!selectedJob &&
+        (await saveStateDurably({
+          step,
+          jobId: selectedJob.id,
+          themeId: selectedTheme.id,
+          pinnedThemeSnapshot: pinnedThemeSnapshot ?? selectedTheme,
+          workspaceScope,
+          criteriaData: next,
+          personalInfo,
+          customCriteria,
+          currentCriterionIndex,
+          activeTab,
+          expandedSubEvidence,
+          coreWorkId,
+          syncedEvidenceAssetIds,
+          syncedEvidenceSnapshots,
+        }));
       if (!saved) {
         toast.warning("تعذر حفظ التصنيف على الجهاز؛ بقي الملف في قائمة المراجعة ولم يُضف إلى البنود. أعد الاعتماد بعد إتاحة مساحة.");
         return;
@@ -1337,6 +2059,7 @@ export default function PerformanceEvidence() {
         const confirmed = Array.isArray(parsed) ? parsed.filter(entry => entry?.confirmedByUser === true && entry.evidenceId !== id) : [];
         localStorage.setItem(key, JSON.stringify([...confirmed, { evidenceId: id, fileName: pending.fileName, criterionId, criterionTitle: criterion.title, subEvidenceId, subEvidenceTitle: sub.title, timestamp: Date.now(), confirmedByUser: true }].slice(-50)));
       } catch { /* Learning is optional and cannot block a user-confirmed mapping. */ }
+      pendingFilesRef.current.delete(id);
       setPendingEvidence(items => items.filter(item => item.id !== id));
       toast.success("أُضيف الشاهد وفق التصنيف الذي اعتمدته. الملف محلي حتى يُرفع عبر مكتبة الشواهد.");
     } catch {
@@ -1349,57 +2072,132 @@ export default function PerformanceEvidence() {
     setPendingEvidence(items => items.map(item => item.id === id ? { ...item, status: "unclassified", criterionId: undefined, subEvidenceId: undefined, confidence: undefined, description: undefined, reason: "رُفض الاقتراح. الملف محفوظ دون تصنيف؛ اختر المعيار والبند يدويًا." } : item));
   }, []);
 
-  const processSmartFile = useCallback(async (file: File, fileIndex: number, totalFiles: number): Promise<{ success: boolean; criterion?: string; indicator?: string }> => {
-    const contextKey = pendingStorageKey;
-    const canSuggest = isAuthenticated && aiAccess.data?.available !== false;
-    const unavailableReason = !isAuthenticated ? "سجّل الدخول للحصول على اقتراح ذكي، أو اختر التصنيف يدويًا." : "المساعدة الذكية غير مفعلة الآن. الملف محفوظ دون تصنيف؛ اختر المعيار والبند يدويًا.";
-    const isImage = file.type.startsWith("image/");
-    const isVideo = file.type.startsWith("video/");
-    const evId = `ev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    setUploadProgress({ stage: `قراءة الملف ${fileIndex + 1} من ${totalFiles}: ${file.name}`, percent: Math.round(10 + 80 * fileIndex / totalFiles) });
-    try {
-      const originalBytes = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Unreadable file"));
-        reader.onerror = () => reject(new Error("Unreadable file"));
-        reader.readAsDataURL(file);
-      });
-      const evidence = { ...createEmptyEvidence(), id: evId, type: isImage ? "image" as const : isVideo ? "video" as const : "file" as const, fileName: file.name, text: file.name, fileData: originalBytes, displayAs: isImage ? "image" as const : "qr" as const };
-      let persisted = false;
-      try {
-        await saveFileToIDB({ id: evId, data: originalBytes, fileName: file.name, fileType: file.type, timestamp: Date.now() });
-        persisted = (await getFileFromIDB(evId))?.data === originalBytes;
-        if (persisted) evidence.fileData = `idb://${evId}`;
-      } catch { /* Keep the original bytes in memory and state the limitation. */ }
-      if (pendingContextRef.current !== contextKey) return { success: false };
-      setPendingEvidence(items => [...items, { id: evId, fileName: file.name, evidence, persisted, status: "unclassified", analyzing: canSuggest, reason: canSuggest ? "الملف بانتظار مراجعتك." : unavailableReason }]);
-      if (!canSuggest) return { success: true };
-      try {
-        // No automatic image or video-frame transmission. The server requires
-        // explicit user consent AND an operator-approved image purpose.
-        // Until consent is implemented, only send bounded text metadata.
-        const criteriaList = allCriteria.map(criterion => ({ id: criterion.id, title: criterion.title, subEvidences: [...criterion.subEvidences, ...(criteriaData[criterion.id]?.customSubEvidences ?? [])].map(sub => ({ id: sub.id, title: sub.title, isCustom: !!sub.isCustom })) }));
-        let learningContext: Array<{ fileName: string; criterionId: string; criterionTitle: string; subEvidenceId: string; subEvidenceTitle: string }> = [];
-        try {
-          const parsed: unknown = JSON.parse(localStorage.getItem(`sers_learning_log_v2_${user?.id ?? "guest"}_${selectedJob?.id || "default"}`) ?? "[]");
-          if (Array.isArray(parsed)) learningContext = parsed.filter(entry => entry?.confirmedByUser === true).slice(-10).map(({ fileName, criterionId, criterionTitle, subEvidenceId, subEvidenceTitle }) => ({ fileName, criterionId, criterionTitle, subEvidenceId, subEvidenceTitle }));
-        } catch { /* Old unconfirmed suggestions are deliberately not learning examples. */ }
-        const result = await classifyMutation.mutateAsync({ fileName: file.name, fileType: file.type, description: file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " "), jobId: selectedJob?.id, jobTitle: selectedJob?.title, criteriaList, learningContext });
-        const classification = result.success ? result.classification : null;
-        const criterion = allCriteria.find(item => item.id === classification?.standardId);
-        const canonicalSubId = classification && "subEvidenceId" in classification ? classification.subEvidenceId : undefined;
-        const sub = [...(criterion?.subEvidences ?? []), ...(criteriaData[criterion?.id ?? ""]?.customSubEvidences ?? [])].find(item => item.id === canonicalSubId);
-        const valid = !!classification && !!criterion && !!sub && Number.isFinite(classification.confidence) && classification.confidence >= 0 && classification.confidence <= 1;
-        setPendingEvidence(items => items.map(item => item.id === evId ? valid ? { ...item, analyzing: false, status: "proposed", criterionId: criterion!.id, subEvidenceId: sub!.id, confidence: classification!.confidence, description: classification!.contentDescription, reason: "اقتراح غير معتمد. راجع الوجهة أو عدّلها ثم اعتمد التصنيف." } : { ...item, analyzing: false, reason: "لم ينتج اقتراح مطابق للبنود الحالية. الملف محفوظ دون تصنيف؛ اختر الوجهة يدويًا." } : item));
-      } catch (error) {
-        setPendingEvidence(items => items.map(item => item.id === evId ? { ...item, analyzing: false, reason: aiFailureMessage(error) } : item));
-      }
-      return { success: true };
-    } catch {
-      toast.error(`تعذرت قراءة ${file.name}. أعد اختيار الملف؛ لم يُضف إلى أي بند.`);
+  const classifySinglePendingFile = useCallback(async (
+    evId: string,
+    file: File,
+    persisted: boolean,
+    contextKey: string,
+    guardToken: { seq: number; fingerprint: string },
+  ): Promise<{ success: boolean; criterion?: string; indicator?: string }> => {
+    const criteriaList = allCriteria.map(criterion => ({
+      id: criterion.id,
+      title: criterion.title,
+      subEvidences: [
+        ...criterion.subEvidences,
+        ...(criteriaData[criterion.id]?.customSubEvidences ?? []),
+      ].map(sub => ({ id: sub.id, title: sub.title })),
+    }));
+    const payload = await buildContentClassificationPayload({
+      file,
+      role: selectedJob?.id || "teacher",
+      modelVersion: personalInfo.performanceModelVersion || "moe-ed2",
+      schoolId: workspaceScope.mode === "school" ? workspaceScope.organizationId : null,
+      workRevision: 1,
+      ocrAllowed: false,
+      criteriaList,
+    });
+    const reply = await classifyContentMutation.mutateAsync({
+      assetId: payload.assetId,
+      assetRevision: payload.assetRevision,
+      fileName: payload.fileName,
+      mimeType: payload.mimeType,
+      fileBase64: payload.fileBase64,
+      extractedText: payload.extractedText,
+      ocrAllowed: payload.ocrAllowed,
+      ocrText: payload.ocrText,
+      role: payload.role,
+      modelVersion: payload.modelVersion,
+      schoolId: payload.schoolId,
+      workRevision: payload.workRevision,
+      criteriaList: payload.criteriaList,
+    });
+    if (
+      pendingContextRef.current !== contextKey ||
+      !aiSelectionGuardRef.current.isStillCurrent(guardToken, `${pendingContextRef.current}::${evId}`)
+    ) {
       return { success: false };
     }
-  }, [pendingStorageKey, allCriteria, criteriaData, classifyMutation, compressImage, extractVideoFrame, selectedJob, isAuthenticated, aiAccess.data?.available, user?.id]);
+    const mapped = mapContentReplyToReviewProposal(evId, file.name, persisted, reply);
+    const criterion = allCriteria.find(item => item.id === mapped.criterionId);
+    const sub = [
+      ...(criterion?.subEvidences ?? []),
+      ...(criteriaData[criterion?.id ?? ""]?.customSubEvidences ?? []),
+    ].find(item => item.id === mapped.subEvidenceId);
+    const validProposal = mapped.status === "proposed" && Boolean(criterion) && Boolean(sub);
+    setPendingEvidence(items =>
+      items.map(item =>
+        item.id === evId
+          ? {
+              ...item,
+              ...mapped,
+              status: validProposal ? "proposed" : "unclassified",
+              criterionId: validProposal ? criterion!.id : undefined,
+              subEvidenceId: validProposal ? sub!.id : undefined,
+              evidence: {
+                ...item.evidence,
+                text: mapped.excerpt && mapped.excerpt.length >= 12 ? mapped.excerpt.slice(0, 400) : item.evidence.text,
+              },
+            }
+          : item,
+      ),
+    );
+    return {
+      success: true,
+      criterion: validProposal ? criterion!.title : undefined,
+      indicator: validProposal ? sub!.title : undefined,
+    };
+  }, [allCriteria, criteriaData, classifyContentMutation, selectedJob?.id, personalInfo.performanceModelVersion, workspaceScope.mode, workspaceScope.organizationId]);
+
+  const retryPendingEvidenceClassification = useCallback(async (id: string) => {
+    const contextKey = pendingStorageKey;
+    const pending = pendingEvidence.find(item => item.id === id);
+    if (!pending) return;
+    if (!isAuthenticated) {
+      toast.info("سجّل الدخول لتشغيل التصنيف المحتوائي، أو اختر المعيار والبند يدويًا.");
+      return;
+    }
+    let file = pendingFilesRef.current.get(id);
+    if (!file) {
+      try {
+        const stored = await getFileFromIDB(id);
+        if (stored?.data?.startsWith("data:")) {
+          const commaIdx = stored.data.indexOf(",");
+          const mime = stored.data.slice(5, stored.data.indexOf(";")) || stored.fileType || "application/octet-stream";
+          const binary = atob(stored.data.slice(commaIdx + 1));
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+          file = new File([bytes], stored.fileName || pending.fileName, { type: mime });
+          pendingFilesRef.current.set(id, file);
+        }
+      } catch {
+        file = undefined;
+      }
+    }
+    if (!file) {
+      toast.error("الملف المحلي غير متاح لإعادة التحليل؛ يمكنك تصنيفه يدويًا أو إعادة اختياره.");
+      return;
+    }
+    const guardToken = aiSelectionGuardRef.current.issueToken(`${contextKey}::${id}`);
+    setPendingEvidence(items =>
+      items.map(item =>
+        item.id === id
+          ? { ...item, analyzing: true, batchStatus: "retrying", reason: "جارٍ إعادة قراءة محتوى الملف واستخراج المقتطف الداعم..." }
+          : item,
+      ),
+    );
+    try {
+      await classifySinglePendingFile(id, file, pending.persisted, contextKey, guardToken);
+    } catch (error) {
+      if (pendingContextRef.current !== contextKey) return;
+      setPendingEvidence(items =>
+        items.map(item =>
+          item.id === id
+            ? { ...item, analyzing: false, batchStatus: "failed", reason: aiFailureMessage(error) }
+            : item,
+        ),
+      );
+    }
+  }, [pendingStorageKey, pendingEvidence, isAuthenticated, classifySinglePendingFile]);
 
   const handleSmartUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     e.preventDefault();
@@ -1408,48 +2206,177 @@ export default function PerformanceEvidence() {
     if (!files || files.length === 0) {
       return;
     }
-    
+
     // مسح قيمة input فوراً
     const fileList = Array.from(files);
     e.target.value = "";
-    
-    // التحقق من حجم الملفات
+
+    // A19: Pre-upload validation (empty / oversized / format guidance before reading or uploading)
+    const emptyFiles = fileList.filter(f => f.size === 0);
+    if (emptyFiles.length > 0) {
+      toast.error(`تم استبعاد ${emptyFiles.length} ملف فارغ (0 بايت)`, { description: emptyFiles.map(f => f.name).join(", ") });
+    }
     const oversized = fileList.filter(f => f.size > 16 * 1024 * 1024);
     if (oversized.length > 0) {
       toast.error(`${oversized.length} ملف تجاوز الحد الأقصى (16MB)`, { description: oversized.map(f => f.name).join(', ') });
     }
-    const validFiles = fileList.filter(f => f.size <= 16 * 1024 * 1024).slice(0, Math.min(10, Math.max(0, 50 - pendingEvidence.length)));
+    const advisoryNotes = fileList
+      .map(f => ({ f, check: validateEvidenceFileBeforeUpload({ name: f.name, type: f.type, size: f.size }) }))
+      .filter(
+        (x): x is { f: File; check: { valid: false; code: "empty" | "oversized" | "unsupported_video" | "unsupported_office" | "unsupported_other"; messageAr: string; alternativeAr: string } } =>
+          !x.check.valid && x.f.size > 0 && x.f.size <= 16 * 1024 * 1024,
+      );
+    if (advisoryNotes.length > 0) {
+      toast.info("ملاحظة توافق المرفق قبل الرفع الدائم", {
+        description: `${advisoryNotes[0]!.check.messageAr} ${advisoryNotes[0]!.check.alternativeAr}`,
+        duration: 6000,
+      });
+    }
+    const validFiles = fileList.filter(f => f.size > 0 && f.size <= 16 * 1024 * 1024).slice(0, Math.min(10, Math.max(0, 50 - pendingEvidence.length)));
     if (validFiles.length < fileList.filter(file => file.size <= 16 * 1024 * 1024).length) {
       toast.warning("يمكن مراجعة عشرة ملفات في الدفعة وحتى خمسين ملفًا معلقًا. أكمل المراجعة ثم أضف بقية الملفات.");
     }
     if (validFiles.length === 0) return;
-    
-    // تفعيل flag منع الحفظ أثناء الرفع
+
+    const contextKey = pendingStorageKey;
+    const canClassifyContent = isAuthenticated;
+    const guestReason = "سجّل الدخول لتشغيل التصنيف المحتوائي للملفات (PDF/Word/عروض/جداول)، أو اختر المعيار والبند يدويًا الآن.";
+
     isUploadingRef.current = true;
     setIsSmartUploading(true);
-    
-    // إزالة pending upload flag
     try { localStorage.removeItem(STORAGE_PENDING_UPLOAD); } catch {}
-    
-    const totalFiles = validFiles.length;
-    const results: { success: boolean; criterion?: string; indicator?: string; fileName: string }[] = [];
-    
-    for (let i = 0; i < totalFiles; i++) {
-      const currentFile = validFiles[i];
+
+    // Stage 1: Persist every uploaded file locally first so ZERO files are ever lost mid-batch (A27)
+    const preparedItems: Array<{
+      id: string;
+      idempotencyKey: string;
+      fileName: string;
+      payload: { evId: string; file: File; persisted: boolean; guardToken: { seq: number; fingerprint: string } };
+    }> = [];
+
+    for (let i = 0; i < validFiles.length; i += 1) {
+      const file = validFiles[i]!;
+      const evId = `ev_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 8)}`;
+      const isImage = file.type.startsWith("image/");
+      const isVideo = file.type.startsWith("video/");
       setUploadProgress({
-        stage: totalFiles > 1 
-          ? `جاري معالجة الملف ${i + 1} من ${totalFiles}: ${currentFile.name}`
-          : `جاري معالجة: ${currentFile.name}`,
-        percent: Math.round(10 + (80 * i / totalFiles)),
+        stage: `حفظ الملف محليًا ${i + 1} من ${validFiles.length}: ${file.name}`,
+        percent: Math.round(10 + (30 * (i + 1)) / validFiles.length),
       });
-      
-      const result = await processSmartFile(currentFile, i, totalFiles);
-      results.push({ ...result, fileName: currentFile.name });
+      try {
+        const originalBytes = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Unreadable file")));
+          reader.onerror = () => reject(new Error("Unreadable file"));
+          reader.readAsDataURL(file);
+        });
+        const evidence: EvidenceItem = {
+          ...createEmptyEvidence(),
+          id: evId,
+          type: isImage ? "image" : isVideo ? "video" : "file",
+          fileName: file.name,
+          text: "",
+          fileData: originalBytes,
+          displayAs: isImage ? "image" : "qr",
+          status: "draft",
+          materialRole: "supporting_material",
+          countsAsExecutionProof: false,
+          applied: false,
+          lifecycleStatus: "saved_locally",
+          originalPreserved: true,
+        };
+        let persisted = false;
+        try {
+          await saveFileToIDB({ id: evId, data: originalBytes, fileName: file.name, fileType: file.type, timestamp: Date.now() });
+          persisted = (await getFileFromIDB(evId))?.data === originalBytes;
+          if (persisted) evidence.fileData = `idb://${evId}`;
+        } catch {
+          // Keep original bytes in memory if IndexedDB is unavailable
+        }
+        if (pendingContextRef.current !== contextKey) break;
+        pendingFilesRef.current.set(evId, file);
+        const guardToken = aiSelectionGuardRef.current.issueToken(`${contextKey}::${evId}`);
+        setPendingEvidence(items => [
+          ...items,
+          {
+            id: evId,
+            fileName: file.name,
+            evidence,
+            persisted,
+            status: "unclassified",
+            analyzing: canClassifyContent,
+            batchStatus: canClassifyContent ? "queued" : "manual_fallback",
+            reason: canClassifyContent ? "في طابور قراءة المحتوى وإعداد اقتراح بمقتطف داعم..." : guestReason,
+          },
+        ]);
+        if (canClassifyContent) {
+          preparedItems.push({
+            id: evId,
+            idempotencyKey: `${selectedJob?.id || "teacher"}:${workspaceScope.organizationId ?? "personal"}:${file.name}:${file.size}:${file.lastModified}`,
+            fileName: file.name,
+            payload: { evId, file, persisted, guardToken },
+          });
+        }
+      } catch {
+        toast.error(`تعذرت قراءة ${file.name}. أعد اختيار الملف؛ لم يُضف إلى أي بند.`);
+      }
     }
-    
-    const savedCount = results.filter(result => result.success).length;
-    if (savedCount) {
-      toast.info(`أُضيف ${savedCount} ملف إلى قائمة المراجعة دون تصنيف تلقائي.`);
+
+    // Stage 2: Execute rate-limited, idempotent, cancellable content classification batch (A24 + A27)
+    if (canClassifyContent && preparedItems.length > 0 && pendingContextRef.current === contextKey) {
+      batchAbortRef.current?.abort();
+      const controller = new AbortController();
+      batchAbortRef.current = controller;
+
+      const summary = await runClientClassificationBatch({
+        items: preparedItems,
+        maxPerMinute: Math.max(1, aiAccess.data?.limits?.minuteRequests ?? 5),
+        maxConcurrency: 2,
+        maxRetries: 2,
+        signal: controller.signal,
+        onUpdate: states => {
+          if (pendingContextRef.current !== contextKey) return;
+          const completed = states.filter(s => ["succeeded", "failed", "cancelled"].includes(s.status)).length;
+          setUploadProgress({
+            stage: `تحليل محتوى الدفعة (${completed} من ${states.length})...`,
+            percent: Math.round(45 + (50 * completed) / Math.max(1, states.length)),
+          });
+          setPendingEvidence(items =>
+            items.map(item => {
+              const st = states.find(s => s.id === item.id);
+              if (!st) return item;
+              if (st.status === "failed" || st.status === "cancelled") {
+                return {
+                  ...item,
+                  analyzing: false,
+                  batchStatus: st.status,
+                  reason: st.errorMessageAr || item.reason,
+                };
+              }
+              return { ...item, batchStatus: st.status };
+            }),
+          );
+        },
+        execute: async payload =>
+          classifySinglePendingFile(
+            payload.evId,
+            payload.file,
+            payload.persisted,
+            contextKey,
+            payload.guardToken,
+          ),
+      });
+
+      if (summary.failed > 0) {
+        toast.warning(`اكتملت الدفعة: نجح ${summary.succeeded} وتعذر ${summary.failed} (يمكنك إعادة محاولة الملف المتعثر وحده أو تصنيفه يدويًا).`);
+      } else if (summary.cancelled > 0) {
+        toast.info(`أُلغيت بقية الدفعة مع حفظ جميع الملفات محليًا للتصنيف اليدوي.`);
+      }
+      batchAbortRef.current = null;
+    }
+
+    if (preparedItems.length > 0 || !canClassifyContent) {
+      toast.info(`أُضيف ${validFiles.length} ملف إلى قائمة المراجعة للمعاينة قبل الاعتماد.`);
       document.getElementById("pending-evidence-heading")?.focus();
     }
 
@@ -1458,14 +2385,9 @@ export default function PerformanceEvidence() {
       setUploadProgress(null);
       setIsSmartUploading(false);
       isUploadingRef.current = false;
-      // حفظ يدوي بعد انتهاء الرفع لضمان حفظ الشواهد المضافة
-      // لأن useEffect لا يُعاد تشغيله بعد تغيير isUploadingRef
-      setCriteriaData(prev => {
-        // نسخة جديدة من الـ state لتفعيل useEffect الحفظ
-        return { ...prev };
-      });
-    }, 1200);
-  }, [processSmartFile, pendingEvidence.length]);
+      setCriteriaData(prev => ({ ...prev }));
+    }, 900);
+  }, [pendingEvidence.length, pendingStorageKey, isAuthenticated, selectedJob?.id, workspaceScope.organizationId, aiAccess.data?.limits?.minuteRequests, classifySinglePendingFile]);
 
   // ===== رفع ملف عادي (بدون تصنيف ذكي) - يدعم رفع متعدد =====
   const handleFileUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1491,6 +2413,7 @@ export default function PerformanceEvidence() {
     
     const { criterionId, subEvidenceId } = activeUploadRef.current;
     let addedCount = 0;
+    const failedLocalPersistNames: string[] = [];
     
     for (const file of validFiles) {
       const isImage = file.type.startsWith("image/");
@@ -1514,10 +2437,19 @@ export default function PerformanceEvidence() {
         newEv.id = evId;
         newEv.type = isImage ? "image" : isVideo ? "video" : "file";
         newEv.fileName = file.name;
-        newEv.text = file.name;
+        // R7.3 / P1.1: NEVER populate practice description with bare filename; raw attachments stay drafts until practice context, date, and execution are confirmed.
+        newEv.text = "";
         newEv.displayAs = isImage ? "image" : "qr";
+        newEv.status = "draft";
+        newEv.lifecycleStatus = "saved_locally";
+        newEv.materialRole = "supporting_material";
+        newEv.countsAsExecutionProof = false;
+        newEv.applied = false;
+        newEv.originalPreserved = true;
         
-        // حفظ في IndexedDB للملفات الكبيرة
+        // R74-E05: Persist to IndexedDB first and use the EXACT same 100,000-char inline boundary as serializeState
+        // so ZERO images between 100k and 200k ever drop to `fileData: null` on local reload!
+        let idbSavedOk = false;
         try {
           await saveFileToIDB({
             id: evId,
@@ -1526,7 +2458,8 @@ export default function PerformanceEvidence() {
             fileType: file.type,
             timestamp: Date.now(),
           });
-          if (isImage && processedData.length < 200000) {
+          idbSavedOk = true;
+          if (isImage && processedData.length < 100000) {
             newEv.fileData = processedData;
           } else {
             newEv.fileData = `idb://${evId}`;
@@ -1537,6 +2470,9 @@ export default function PerformanceEvidence() {
         
         // This legacy editor keeps a local attachment only. Secure publication is in Evidence Library.
         addEvidenceToCriterion(criterionId, newEv);
+        if (!idbSavedOk && processedData.length >= 100000) {
+          failedLocalPersistNames.push(file.name);
+        }
         addedCount++;
       } catch {
         toast.error(`فشل معالجة: ${file.name}`);
@@ -1544,10 +2480,18 @@ export default function PerformanceEvidence() {
     }
     
     isUploadingRef.current = false;
-    if (addedCount > 0) {
+    if (failedLocalPersistNames.length > 0) {
+      setLocalStorageFailureFiles(prev => Array.from(new Set([...prev, ...failedLocalPersistNames])));
+      toast.error("تعذر حفظ بعض الصور في التخزين المحلي على الجهاز — لم تُثبّت للاستعادة التلقائية", {
+        description: `الملفات المتأثرة: ${failedLocalPersistNames.join("، ")}. أفرغ مساحة المتصفح أو احفظها سحابيًا فورًا قبل تحديث الصفحة.`,
+        duration: 8000,
+      });
+    } else if (addedCount > 0) {
       toast.success(
-        addedCount === 1 ? "أُضيف الشاهد محليًا دون رابط مشاركة" : `أُضيف ${addedCount} شواهد محليًا دون روابط مشاركة`,
-        { description: validFiles.map(f => f.name).join(', '), duration: 3000 }
+        addedCount === 1
+          ? "أُضيف المرفق كمسودة محلية — أكّد التطبيق وأضف وصف الممارسة وتاريخه لاحتسابه دليل تنفيذ"
+          : `أُضيف ${addedCount} مرفقات كمسودات محلية — أكّد التطبيق وأضف وصف الممارسة لاحتسابها أدلة تنفيذ`,
+        { description: validFiles.map(f => f.name).join(', '), duration: 4000 }
       );
       // تفعيل حفظ بعد انتهاء الرفع
       setTimeout(() => {
@@ -1592,33 +2536,84 @@ export default function PerformanceEvidence() {
       const currentCrit = allCriteria.find(c => c.id === criterionId);
       const allSubs = [...(currentCrit?.subEvidences || []), ...(criteriaData[criterionId]?.customSubEvidences || [])];
       const currentSub = allSubs.find(s => s.id === subId);
+      const targetEv = (criteriaData[criterionId]?.evidences || []).find(e => e.id === evId);
+      const existingValues: Record<string, string> = {};
+      for (const f of fields) existingValues[f.id] = String(targetEv?.formData?.[f.id] ?? "");
+
       const result = await fillFormMutation.mutateAsync({
         jobTitle: selectedJob?.title || "", criterionName: currentCrit?.title || "",
         subEvidenceName: currentSub?.title || "",
         formFields: fields.map(f => ({ id: f.id, label: f.label, type: f.type })),
       });
       if (result.success && result.filledData) {
+        const proposedMap: Record<string, string> = {};
         Object.entries(result.filledData).forEach(([fieldId, value]) => {
-          updateFormField(criterionId, evId, fieldId, String(value));
+          proposedMap[fieldId] = String(value ?? "");
         });
-        toast.success("تم تعبئة النموذج بالذكاء الاصطناعي");
+        // A26: Stage per-field diff proposals instead of silently overwriting user-edited fields!
+        const diffs = createFieldDiffProposals(
+          fields.map(f => ({ id: f.id, label: f.label })),
+          existingValues,
+          proposedMap,
+        );
+        if (Object.keys(diffs).length > 0) {
+          setFieldDiffsByEvidence(prev => ({ ...prev, [evId]: { ...(prev[evId] ?? {}), ...diffs } }));
+          toast.info(`أُعدّت ${Object.keys(diffs).length} مقترحات حقول للمراجعة — اختر قبول أو رفض لكل حقل دون استبدال تلقائي.`);
+        } else {
+          toast.info("لا توجد تعديلات جديدة مقترحة مقارنة بما كتبته.");
+        }
       }
     } catch (error) { toast.error(aiFailureMessage(error)); }
     setAiLoading(null);
   };
 
-  const improveFieldText = async (criterionId: string, evId: string, fieldId: string, currentText: string) => {
+  const improveFieldText = async (criterionId: string, evId: string, fieldId: string, currentText: string, fieldLabel?: string) => {
     if (!currentText.trim()) return;
     const key = `improve_${evId}_${fieldId}`;
     setAiLoading(key);
     try {
       const result = await improveMutation.mutateAsync({ text: currentText, context: `شاهد أداء وظيفي - ${selectedJob?.title}` });
       if (result.improved) {
-        updateFormField(criterionId, evId, fieldId, result.improved);
-        toast.success("تم تحسين النص");
+        // A26: Non-destructive diff proposal with accept / reject / undo
+        const diffs = createFieldDiffProposals(
+          [{ id: fieldId, label: fieldLabel || fieldId }],
+          { [fieldId]: currentText },
+          { [fieldId]: result.improved },
+        );
+        if (Object.keys(diffs).length > 0) {
+          setFieldDiffsByEvidence(prev => ({ ...prev, [evId]: { ...(prev[evId] ?? {}), ...diffs } }));
+          toast.info("أُعدّت صياغة مقترحة للمراجعة — راجع الفرق ثم اختر قبول أو رفض.");
+        }
       }
     } catch (error) { toast.error(aiFailureMessage(error)); }
     setAiLoading(null);
+  };
+
+  const handleAcceptFieldDiff = (criterionId: string, evId: string, fieldId: string) => {
+    const proposals = fieldDiffsByEvidence[evId];
+    if (!proposals?.[fieldId]) return;
+    const targetEv = (criteriaData[criterionId]?.evidences || []).find(e => e.id === evId);
+    const currentValues: Record<string, string> = { ...(targetEv?.formData ?? {}) };
+    const next = acceptFieldDiffProposal(proposals, currentValues, fieldId);
+    updateFormField(criterionId, evId, fieldId, next.values[fieldId] ?? "");
+    setFieldDiffsByEvidence(prev => ({ ...prev, [evId]: next.proposals }));
+  };
+
+  const handleRejectFieldDiff = (evId: string, fieldId: string) => {
+    const proposals = fieldDiffsByEvidence[evId];
+    if (!proposals?.[fieldId]) return;
+    const next = rejectFieldDiffProposal(proposals, fieldId);
+    setFieldDiffsByEvidence(prev => ({ ...prev, [evId]: next }));
+  };
+
+  const handleUndoFieldDiff = (criterionId: string, evId: string, fieldId: string) => {
+    const proposals = fieldDiffsByEvidence[evId];
+    if (!proposals?.[fieldId]) return;
+    const targetEv = (criteriaData[criterionId]?.evidences || []).find(e => e.id === evId);
+    const currentValues: Record<string, string> = { ...(targetEv?.formData ?? {}) };
+    const next = undoFieldDiffProposal(proposals, currentValues, fieldId);
+    updateFormField(criterionId, evId, fieldId, next.values[fieldId] ?? "");
+    setFieldDiffsByEvidence(prev => ({ ...prev, [evId]: next.proposals }));
   };
 
   // ===== Save & Calculations =====
@@ -1652,9 +2647,10 @@ export default function PerformanceEvidence() {
         caption: `${currentCriterion.title} — شاهد مدرسي مأذون (منزوع بيانات الطلاب)`.slice(0, 1000),
       });
 
-      if (selectedJob.id === "teacher") {
+      if (selectedJob.id === "teacher" || selectedJob.id === "special_ed") {
         let standardRows = Array.isArray(standardsListQuery.data) ? standardsListQuery.data : [];
-        const targetModelCriterion = TEACHER_PERFORMANCE_MODEL.criteria[currentCriterionIndex];
+        // X002: Resolve official standard strictly by stable criterion.id (NEVER by array index!)
+        const targetModelCriterion = resolveOfficialCriterionById(selectedJob.id, currentCriterion.id);
         if (targetModelCriterion) {
           if (!standardRows.some(row => row.standardKey === targetModelCriterion.key)) {
             await seedOfficialPacksMutation
@@ -1687,219 +2683,494 @@ export default function PerformanceEvidence() {
     }
   };
 
-  const syncCoreWorkspace = useCallback(async () => {
-    if (!selectedJob || !isAuthenticated) return;
+  const persistOutboxState = useCallback(
+    (entries: SyncOutboxEntry[]) => {
+      const pendingOnly = entries.filter(e => e.status !== "synced");
+      setSyncOutbox(pendingOnly);
+      try {
+        localStorage.setItem(outboxStorageKey, JSON.stringify(pendingOnly));
+      } catch { /* ignore quota errors */ }
+    },
+    [outboxStorageKey],
+  );
+
+  const syncCoreWorkspace = useCallback(async (options?: { onlyOutboxId?: string; retryOnlyExisting?: boolean }): Promise<{
+    allSucceeded: boolean;
+    syncedCount: number;
+    failedCount: number;
+    deviceOnlyCount: number;
+    workItemId: number | null;
+  }> => {
+    if (!selectedJob || !isAuthenticated) {
+      return { allSucceeded: false, syncedCount: 0, failedCount: 0, deviceOnlyCount: 0, workItemId: coreWorkId };
+    }
+    const capturedScopeEpoch = scopeEpochRef.current;
+    const capturedScopeKey = activeScopeKey;
+    const targetOwnerType = workspaceScope.mode === "school" && workspaceScope.organizationId ? "organization" as const : "personal" as const;
+    const targetOrgId = targetOwnerType === "organization" ? workspaceScope.organizationId ?? undefined : undefined;
+
+    // Reconstruct baseline synced snapshots cleanly if upgrading from legacy syncedEvidenceAssetIds
+    const baseSyncedSnapshots: Record<string, SyncedEvidenceSnapshot> = { ...syncedEvidenceSnapshots };
+    for (const [evId, assetId] of Object.entries(syncedEvidenceAssetIds)) {
+      if (!baseSyncedSnapshots[evId] && typeof assetId === "number" && assetId > 0) {
+        const ownerCrit = allCriteria.find(c => criteriaData[c.id]?.evidences.some(e => e.id === evId));
+        const ev = ownerCrit ? criteriaData[ownerCrit.id]?.evidences.find(e => e.id === evId) : undefined;
+        const official = ownerCrit ? resolveOfficialCriterionById(selectedJob.id, ownerCrit.id) : null;
+        baseSyncedSnapshots[evId] = {
+          localId: evId,
+          serverAssetId: assetId,
+          criterionId: ownerCrit?.id ?? "",
+          standardKey: official?.key ?? null,
+          standardVersionId: null,
+          subEvidenceId: ev?.subEvidenceId ?? "",
+          role: "evidence",
+          contentFingerprint: "legacy-migrated",
+          caption: ownerCrit?.title ?? "",
+          observedAt: null,
+        };
+      }
+    }
+
+    // A09 & X002: Compute full create/update_content/move_criterion/unlink diff using stable criterion.id
+    const diff = options?.retryOnlyExisting
+      ? { operations: [] as SyncOutboxEntry[], deviceOnlySkipped: [], unchangedCount: 0 }
+      : computeEvidenceSyncDiff({
+          userId: String(user?.id ?? "guest"),
+          scopeKey: capturedScopeKey,
+          jobId: selectedJob.id,
+          allCriteria,
+          criteriaData,
+          previousSynced: baseSyncedSnapshots,
+        });
+
+    // F08 / P2.2: Merge existing pending/failed outbox entries with fresh diff PRESERVING createdAssetId,
+    // linkStage, workLinked, idempotencyKey, and attempts so normal Save NEVER sends a 2nd createAsset!
+    const queueEntries = mergeOutboxOperations(syncOutbox, diff.operations);
+
+    // Avoid creating an empty orphan core work record when no evidence operations are queued
+    if (queueEntries.length === 0) {
+      if (scopeEpochRef.current === capturedScopeEpoch) {
+        setLastSyncSummary({
+          synced: 0,
+          failed: 0,
+          deviceOnly: diff.deviceOnlySkipped.length,
+          messageAr:
+            diff.deviceOnlySkipped.length > 0
+              ? `لم تُرفع ${diff.deviceOnlySkipped.length} مرفقات محلية (على هذا الجهاز فقط)`
+              : "تم حفظ السجل السحابي دون عناصر شواهد معلقة",
+        });
+      }
+      return {
+        allSucceeded: true,
+        syncedCount: 0,
+        failedCount: 0,
+        deviceOnlyCount: diff.deviceOnlySkipped.length,
+        workItemId: coreWorkId,
+      };
+    }
+
     let targetCoreWorkId = coreWorkId;
     if (!targetCoreWorkId) {
       const created = await createCoreWorkMutation.mutateAsync({
         title: (personalInfo.reportTitle || selectedJob.title || "شواهد الأداء الوظيفي").trim().slice(0, 255),
         type: "report",
-        ownerType: "personal",
+        ownerType: targetOwnerType,
+        ...(targetOrgId ? { organizationId: targetOrgId } : {}),
       });
-      if (!created?.id) return;
+      if (!created?.id) {
+        return { allSucceeded: false, syncedCount: 0, failedCount: 1, deviceOnlyCount: diff.deviceOnlySkipped.length, workItemId: null };
+      }
       targetCoreWorkId = created.id;
     }
 
-    const nextSyncedRefs = { ...syncedEvidenceAssetIds };
     let standardRows = Array.isArray(standardsListQuery.data) ? standardsListQuery.data : [];
+    const resolveStandardVersionId = async (standardKey: string | null | undefined): Promise<number | null> => {
+      if (!standardKey) return null;
+      if (!standardRows.some(row => row.standardKey === standardKey)) {
+        await seedOfficialPacksMutation
+          .mutateAsync({ packId: "all" })
+          .catch(() => undefined);
+        standardRows = await trpcUtils.domain.standards.list
+          .fetch({ activeOnly: true })
+          .catch(() => standardRows);
+      }
+      return standardRows.find(row => row.standardKey === standardKey)?.id ?? null;
+    };
 
-    for (let criterionIdx = 0; criterionIdx < allCriteria.length; criterionIdx++) {
-      const criterion = allCriteria[criterionIdx];
-      const cData = criteriaData[criterion.id];
-      if (!cData) continue;
-      for (const ev of cData.evidences) {
-        if (nextSyncedRefs[ev.id]) continue;
-        const linkCandidate = safeExternalHttpUrl(ev.uploadedUrl) || safeExternalHttpUrl(ev.link);
-        const formText = ev.formData
-          ? Object.values(ev.formData).map(v => v.trim()).filter(Boolean).join(" — ")
-          : "";
-        const textBody = [ev.text.trim(), formText].filter(Boolean).join("\n").trim();
+    // A08 & F08: Execute outbox with strict per-item server confirmation & IMMEDIATE durable persistence of createdAssetId BEFORE linking!
+    const outboxRun = await executeSyncOutbox(
+      queueEntries,
+      baseSyncedSnapshots,
+      {
+        async executeEntry(entry, onProgress) {
+          return executePerformanceEvidenceOutboxStep(
+            entry,
+            {
+              workItemId: targetCoreWorkId!,
+              ownerType: targetOwnerType,
+              ...(targetOrgId ? { organizationId: targetOrgId } : {}),
+              createAsset: input => createAssetRefMutation.mutateAsync(input),
+              linkAssetToWork: input => linkAssetToWorkMutation.mutateAsync(input),
+              unlinkAssetFromWork: input => unlinkAssetFromWorkMutation.mutateAsync(input),
+              resolveStandardVersionId,
+              linkAssetToStandard: input => linkAssetToStandardMutation.mutateAsync(input),
+              unlinkAssetFromStandard: input => unlinkAssetFromStandardMutation.mutateAsync(input),
+            },
+            onProgress,
+          );
+        },
+      },
+      {
+        onlyOutboxId: options?.onlyOutboxId,
+        onEntryProgress: snapshot => {
+          if (scopeEpochRef.current === capturedScopeEpoch) {
+            persistOutboxState(snapshot);
+          } else {
+            try {
+              const pendingOnly = snapshot.filter(e => e.status !== "synced");
+              localStorage.setItem(
+                getOutboxStorageKey(user?.id, capturedScopeKey),
+                JSON.stringify(pendingOnly),
+              );
+            } catch { /* ignore quota errors */ }
+          }
+        },
+      },
+    );
 
-        let createdAsset: { id: number } | undefined;
-        if (linkCandidate) {
-          createdAsset = await createAssetRefMutation.mutateAsync({
-            title: (ev.fileName || criterion.title).trim().slice(0, 255) || "شاهد أداء وظيفي",
-            kind: "link",
-            externalUrl: linkCandidate,
-            ownerType: "personal",
+    // A38 / X005: If the user switched school/year/role mid-save, persist outbox under captured scope only
+    // and DO NOT overwrite the new active scope's React state!
+    if (scopeEpochRef.current !== capturedScopeEpoch) {
+      return {
+        allSucceeded: outboxRun.allSucceeded,
+        syncedCount: outboxRun.syncedCount,
+        failedCount: outboxRun.failedCount,
+        deviceOnlyCount: diff.deviceOnlySkipped.length,
+        workItemId: targetCoreWorkId,
+      };
+    }
+
+    const nextSyncedRefs: Record<string, number> = {};
+    for (const [lid, snap] of Object.entries(outboxRun.nextSyncedMap)) {
+      nextSyncedRefs[lid] = snap.serverAssetId;
+    }
+
+    persistOutboxState(outboxRun.entries);
+    setSyncedEvidenceSnapshots(outboxRun.nextSyncedMap);
+    setSyncedEvidenceAssetIds(nextSyncedRefs);
+    setCoreWorkId(targetCoreWorkId);
+
+    // K01: Reflect confirmed serverAssetId & saved_to_server lifecycleStatus on synced cards
+    // so the 'على هذا الجهاز فقط' counter drops strictly when cards finish syncing.
+    if (Object.keys(nextSyncedRefs).length > 0) {
+      setCriteriaData(prev => {
+        let changed = false;
+        const next: Record<string, CriterionData> = { ...prev };
+        for (const [cid, cdata] of Object.entries(prev)) {
+          const updatedEvs = cdata.evidences.map(ev => {
+            const confirmedAssetId = nextSyncedRefs[ev.id];
+            if (confirmedAssetId && (ev.serverAssetId !== confirmedAssetId || ev.lifecycleStatus === "saved_locally" || ev.lifecycleStatus === "upload_pending")) {
+              changed = true;
+              return {
+                ...ev,
+                serverAssetId: confirmedAssetId,
+                lifecycleStatus: "saved_to_server" as const,
+              };
+            }
+            return ev;
           });
-        } else if (textBody.length >= 2) {
-          createdAsset = await createAssetRefMutation.mutateAsync({
-            title: `${criterion.title}`.trim().slice(0, 255) || "شاهد أداء وظيفي",
-            kind: "text",
-            text: textBody.slice(0, 10000),
-            ownerType: "personal",
-          });
+          if (changed) {
+            next[cid] = { ...cdata, evidences: updatedEvs };
+          }
         }
+        return changed ? next : prev;
+      });
+    }
 
-        if (createdAsset?.id) {
-          nextSyncedRefs[ev.id] = createdAsset.id;
-          await linkAssetToWorkMutation.mutateAsync({
-            workItemId: targetCoreWorkId,
-            assetId: createdAsset.id,
-            role: "evidence",
-            caption: criterion.title.slice(0, 1000),
-          });
+    // Update draft & ratings only when not doing an isolated single-item retry
+    let draftSavedOk = true;
+    let conflictDetected = false;
+    if (!options?.onlyOutboxId) {
+      try {
+        const customTemplate = REPORT_TEMPLATE_DEFINITIONS.custom;
+        const existingDraft = coreWorkId
+          ? await trpcUtils.domain.reportDraft.get.fetch({ workItemId: targetCoreWorkId }).catch(() => null)
+          : null;
+        const roleVersioned = getVersionedRoleStandardStatus(selectedJob.id);
+        const roleSelf =
+          roleVersioned.officialScoringEnabled &&
+          !modelVersionLock.isHistoricalLocked &&
+          personalInfo.performanceModelVersion === MOE_GUIDE_ED2_VERSION
+            ? evaluateModelPerformanceEstimate(selectedJob.id, criteriaData)
+            : null;
+        const summaryLines = [
+          `ملف شواهد الأداء الوظيفي — ${selectedJob.title}`,
+          roleVersioned.officialScoringEnabled
+            ? `المرجع الرسمي: ${roleVersioned.sourceNoteAr}`
+            : "",
+          roleSelf?.value !== null && roleSelf
+            ? `التقدير الذاتي الموزون (استرشادي): ${roleSelf.value.toFixed(2)} من 5 (${roleSelf.rated}/${roleSelf.total})`
+            : "",
+          separateCoverageMetrics.denominatorsLabelAr,
+        ].filter(Boolean).join("\n");
 
-          if (selectedJob.id === "teacher") {
-            const targetModelCriterion = TEACHER_PERFORMANCE_MODEL.criteria[criterionIdx];
-            if (targetModelCriterion) {
-              if (!standardRows.some(row => row.standardKey === targetModelCriterion.key)) {
-                await seedOfficialPacksMutation
-                  .mutateAsync({ packId: TEACHER_PERFORMANCE_MODEL.packId })
-                  .catch(() => undefined);
-                standardRows = await trpcUtils.domain.standards.list
-                  .fetch({ activeOnly: true })
-                  .catch(() => standardRows);
-              }
-              const stdRow = standardRows.find(row => row.standardKey === targetModelCriterion.key);
-              if (stdRow?.id) {
-                await linkAssetToStandardMutation
-                  .mutateAsync({
-                    assetId: createdAsset.id,
-                    standardVersionId: stdRow.id,
-                    note: criterion.title.slice(0, 1000),
-                  })
-                  .catch(() => undefined);
+        const activeTemplateId = existingDraft?.draft.templateId ?? "custom";
+        const activeTemplateVersionId = existingDraft?.draft.templateVersionId ?? `${customTemplate.id}@${customTemplate.version}`;
+        const activeFieldDefs = toMutableFieldDefinitions(
+          existingDraft?.draft.fieldDefinitions?.length
+            ? existingDraft.draft.fieldDefinitions
+            : customTemplate.fields,
+        );
+
+        await saveCoreDraftMutation.mutateAsync({
+          workItemId: targetCoreWorkId,
+          expectedRevision: existingDraft?.draft.revision ?? 0,
+          schemaVersion: 2,
+          templateId: activeTemplateId,
+          templateVersionId: activeTemplateVersionId,
+          themeId: existingDraft?.draft.themeId ?? "formal",
+          fontFamily: existingDraft?.draft.fontFamily ?? "Cairo",
+          fieldDefinitions: activeFieldDefs,
+          fields: { ...(existingDraft?.draft.fields ?? {}), summary: summaryLines },
+          reportIdentity: mergeUpdatedReportIdentity(existingDraft?.draft.reportIdentity, {
+            schoolName: personalInfo.school,
+            reportPreparer: personalInfo.name,
+          }),
+          evidenceAssetIds: Array.from(new Set(Object.values(nextSyncedRefs))),
+        });
+        setDraftConflictMessage(null);
+
+        // A37 & A59 & P1.3: Persist ratings & assetLinks for ALL verified official roles using stable IDs
+        if (roleVersioned.officialScoringEnabled && !modelVersionLock.isHistoricalLocked) {
+          const validRatings: Record<string, { score: number }> = {};
+          const perfAssetLinks: Array<{
+            standardKey: string;
+            assetId: number;
+            caption?: string;
+            role: "execution_proof" | "supporting_material" | "impact_measurement";
+          }> = [];
+          for (const crit of allCriteria) {
+            const official = resolveOfficialCriterionById(selectedJob.id, crit.id);
+            if (!official) continue;
+            const cData = criteriaData[crit.id];
+            const s = cData?.score;
+            if (typeof s === "number" && Number.isInteger(s) && s >= 1 && s <= 5) {
+              validRatings[official.id] = { score: s };
+            }
+            for (const ev of cData?.evidences ?? []) {
+              const assetId = nextSyncedRefs[ev.id] ?? ev.serverAssetId;
+              if (typeof assetId === "number" && assetId > 0) {
+                const evRole: "execution_proof" | "supporting_material" | "impact_measurement" =
+                  isSupportingOrUnappliedEvidence(ev)
+                    ? "supporting_material"
+                    : ev.materialRole === "impact_measurement"
+                      ? "impact_measurement"
+                      : "execution_proof";
+                perfAssetLinks.push({
+                  standardKey: official.key,
+                  assetId,
+                  caption: (ev.text || ev.fileName || crit.title || "").trim().slice(0, 1000) || undefined,
+                  role: evRole,
+                });
               }
             }
           }
+          if (Object.keys(validRatings).length > 0 || perfAssetLinks.length > 0) {
+            await savePerfEvidenceMutation.mutateAsync({
+              ...(targetOrgId ? { organizationId: targetOrgId } : {}),
+              rolePackId: roleVersioned.canonicalRolePackId ?? selectedJob.id,
+              modelVersion: personalInfo.performanceModelVersion || MOE_GUIDE_ED2_VERSION,
+              ratings: validRatings,
+              ...(perfAssetLinks.length > 0 ? { assetLinks: perfAssetLinks.slice(0, 100) } : {}),
+            });
+          }
+        }
+      } catch (err) {
+        draftSavedOk = false;
+        // A40: Surface 409 CONFLICT explicitly instead of silently swallowing it!
+        if (isTrpcConflictError(err)) {
+          conflictDetected = true;
+          const msg = extractConflictMessage(
+            err,
+            "تغيّرت مسودة العمل على الخادم أثناء الحفظ (تعارض إصدار 409). أعد تحميل أحدث نسخة قبل إعادة الحفظ.",
+          );
+          setDraftConflictMessage(msg);
+          toast.error(msg, { duration: 8000 });
         }
       }
     }
 
-    const customTemplate = REPORT_TEMPLATE_DEFINITIONS.custom;
-    const existingDraft = coreWorkId
-      ? await trpcUtils.domain.reportDraft.get.fetch({ workItemId: targetCoreWorkId }).catch(() => null)
-      : null;
-    const teacherSelf =
-      selectedJob.id === "teacher" && personalInfo.performanceModelVersion === TEACHER_PERFORMANCE_MODEL.version
-        ? teacherPerformanceEstimate(criteriaData)
-        : null;
-    const summaryLines = [
-      `ملف شواهد الأداء الوظيفي — ${selectedJob.title}`,
-      selectedJob.id === "teacher"
-        ? `النموذج الرسمي: ${TEACHER_PERFORMANCE_MODEL.packId} (${TEACHER_PERFORMANCE_MODEL.version})`
-        : "",
-      teacherSelf?.value !== null && teacherSelf
-        ? `التقدير الذاتي الموزون: ${teacherSelf.value.toFixed(2)} من 5 (${teacherSelf.rated}/${teacherSelf.total})`
-        : "",
-      `تغطية البنود بالشواهد المحلية: ${gapAnalysis.percentage}% (${gapAnalysis.coveredCriteria}/${allCriteria.length})`,
-    ].filter(Boolean).join("\n");
-
-    const activeTemplateId = existingDraft?.draft.templateId ?? "custom";
-    const activeTemplateVersionId = existingDraft?.draft.templateVersionId ?? `${customTemplate.id}@${customTemplate.version}`;
-    const activeFieldDefs = toMutableFieldDefinitions(
-      existingDraft?.draft.fieldDefinitions?.length
-        ? existingDraft.draft.fieldDefinitions
-        : customTemplate.fields,
-    );
-
-    await saveCoreDraftMutation.mutateAsync({
-      workItemId: targetCoreWorkId,
-      expectedRevision: existingDraft?.draft.revision ?? 0,
-      schemaVersion: 2,
-      templateId: activeTemplateId,
-      templateVersionId: activeTemplateVersionId,
-      themeId: existingDraft?.draft.themeId ?? "formal",
-      fontFamily: existingDraft?.draft.fontFamily ?? "Cairo",
-      fieldDefinitions: activeFieldDefs,
-      fields: { ...(existingDraft?.draft.fields ?? {}), summary: summaryLines },
-      reportIdentity: mergeUpdatedReportIdentity(existingDraft?.draft.reportIdentity, {
-        schoolName: personalInfo.school,
-        reportPreparer: personalInfo.name,
-      }),
-      evidenceAssetIds: Array.from(new Set(Object.values(nextSyncedRefs))),
-    });
-
-    setCoreWorkId(targetCoreWorkId);
-    setSyncedEvidenceAssetIds(nextSyncedRefs);
-    if (selectedJob.id === "teacher") {
-      const validRatings: Record<string, { score: number }> = {};
-      for (const crit of TEACHER_PERFORMANCE_MODEL.criteria) {
-        const s = criteriaData[crit.id]?.score;
-        if (typeof s === "number" && Number.isInteger(s) && s >= 1 && s <= 5) {
-          validRatings[crit.id] = { score: s };
-        }
-      }
-      if (Object.keys(validRatings).length > 0) {
-        await savePerfEvidenceMutation
-          .mutateAsync({
-            ratings: validRatings,
-          })
-          .catch(() => undefined);
-      }
+    if (scopeEpochRef.current !== capturedScopeEpoch) {
+      return {
+        allSucceeded: outboxRun.allSucceeded && draftSavedOk,
+        syncedCount: outboxRun.syncedCount,
+        failedCount: outboxRun.failedCount + (draftSavedOk ? 0 : 1),
+        deviceOnlyCount: diff.deviceOnlySkipped.length,
+        workItemId: targetCoreWorkId,
+      };
     }
+
     await Promise.all([
       trpcUtils.domain.standards.coverageMatrix.invalidate(),
       trpcUtils.domain.work.list.invalidate(),
       trpcUtils.domain.performanceEvidence.get.invalidate(),
     ]).catch(() => undefined);
+
+    const allSucceeded = outboxRun.allSucceeded && draftSavedOk;
+    setLastSyncSummary({
+      synced: outboxRun.syncedCount,
+      failed: outboxRun.failedCount + (draftSavedOk ? 0 : 1),
+      deviceOnly: diff.deviceOnlySkipped.length,
+      messageAr: conflictDetected
+        ? "تعارض إصدار على الخادم (409) — تم إيقاف الكتابة فوق التحديث الأحدث؛ راجع التنبيه أعلاه."
+        : allSucceeded
+          ? diff.deviceOnlySkipped.length > 0
+            ? `تمت مزامنة الشواهد الدائمة مع السحابة، مع بقاء ${diff.deviceOnlySkipped.length} ملف محلي على هذا الجهاز فقط.`
+            : "تم تأكيد الحفظ والمزامنة مع الخادم بالكامل."
+          : `تعذرت مزامنة ${outboxRun.failedCount} عنصر؛ تبقى العناصر الفاشلة محفوظة في «وارد الشواهد» (مع الاحتفاظ بمعرف الأصل المُنشأ) لإعادة المحاولة دون تكرار.`,
+    });
+
+    return {
+      allSucceeded,
+      syncedCount: outboxRun.syncedCount,
+      failedCount: outboxRun.failedCount + (draftSavedOk ? 0 : 1),
+      deviceOnlyCount: diff.deviceOnlySkipped.length,
+      workItemId: targetCoreWorkId,
+    };
   }, [
+    activeScopeKey,
     allCriteria,
     coreWorkId,
     createAssetRefMutation,
     createCoreWorkMutation,
     criteriaData,
-    gapAnalysis.coveredCriteria,
-    gapAnalysis.percentage,
     isAuthenticated,
     linkAssetToStandardMutation,
     linkAssetToWorkMutation,
+    modelVersionLock.isHistoricalLocked,
+    persistOutboxState,
     personalInfo,
     saveCoreDraftMutation,
+    savePerfEvidenceMutation,
     seedOfficialPacksMutation,
     selectedJob,
+    separateCoverageMetrics.denominatorsLabelAr,
     standardsListQuery.data,
+    syncOutbox,
     syncedEvidenceAssetIds,
+    syncedEvidenceSnapshots,
+    trpcUtils.domain.performanceEvidence.get,
     trpcUtils.domain.reportDraft.get,
     trpcUtils.domain.standards.coverageMatrix,
     trpcUtils.domain.standards.list,
     trpcUtils.domain.work.list,
+    unlinkAssetFromStandardMutation,
+    unlinkAssetFromWorkMutation,
+    user?.id,
+    workspaceScope.mode,
+    workspaceScope.organizationId,
   ]);
 
+  const handleRetryOutboxItem = useCallback(async (outboxId: string) => {
+    setIsRetryingOutboxId(outboxId);
+    try {
+      const res = await syncCoreWorkspace({ onlyOutboxId: outboxId, retryOnlyExisting: true });
+      if (res.syncedCount > 0) {
+        toast.success("تمت إعادة مزامنة العنصر بنجاح دون تكرار العناصر السابقة.");
+      } else {
+        toast.warning("ما تزال مزامنة هذا العنصر متعذرة؛ يبقى محفوظًا محليًا للمحاولة مجددًا.");
+      }
+    } catch {
+      toast.error("تعذر الاتصال بالخادم لإعادة المزامنة.");
+    } finally {
+      setIsRetryingOutboxId(null);
+    }
+  }, [syncCoreWorkspace]);
+
+  const handleRetryAllFailedOutbox = useCallback(async () => {
+    setIsRetryingOutboxId("__all__");
+    try {
+      const res = await syncCoreWorkspace({ retryOnlyExisting: true });
+      if (res.allSucceeded) {
+        toast.success("تمت مزامنة جميع العناصر المعلقة مع السحابة بنجاح.");
+      } else {
+        toast.warning(`نجحت مزامنة ${res.syncedCount} وتعذّر ${res.failedCount} — يمكنك إعادة المحاولة لاحقًا.`);
+      }
+    } catch {
+      toast.error("تعذر الاتصال بالخادم.");
+    } finally {
+      setIsRetryingOutboxId(null);
+    }
+  }, [syncCoreWorkspace]);
+
+  // A08 / R74-E05 / R74-E06: Strip local-only `_hadFile` & resolve `idb://` BEFORE strict cloud save;
+  // NEVER send device-only `idb://` pointers to server and NEVER claim success before confirmation!
   const saveReport = async () => {
     if (!selectedJob) return;
     if (!isAuthenticated) { toast.error("سجّل الدخول لحفظ بياناتك الخاصة"); return; }
     setIsSaving(true);
     try {
+      const preparedCloud = await prepareCriteriaDataForCloudSave(criteriaData, {
+        getIdbFile: getFileFromIDB,
+      });
       const savedId = await portfolio.savePortfolio({
         jobId: selectedJob.id,
         jobTitle: selectedJob.title,
         personalInfo,
-        criteriaData,
+        criteriaData: preparedCloud.criteriaData,
         customCriteria,
         themeId: selectedTheme.id,
         completionPercentage: percentage,
       });
       if (savedId) {
-        toast.success("تم حفظ البيانات في السحابة بنجاح!");
-        try {
-          await syncCoreWorkspace();
-        } catch {
-          // Non-blocking core sync: legacy save succeeded and mock servers remain unaffected
+        const syncResult = await syncCoreWorkspace();
+        const unresolvedCount = preparedCloud.unresolvedLocalFiles.length;
+        if (syncResult.allSucceeded && syncResult.failedCount === 0 && unresolvedCount === 0) {
+          setLocalStorageFailureFiles([]);
+          if (syncResult.deviceOnlyCount > 0 && preparedCloud.resolvedIdbCount === 0) {
+            toast.success("تم حفظ السجل السحابي (مع بقاء مرفقات محلية على هذا الجهاز)", {
+              description: `${syncResult.deviceOnlyCount} مرفق محلي (idb://) يحتاج إلى رفع دائم قبل التصدير أو المشاركة.`,
+              duration: 6000,
+            });
+          } else {
+            toast.success("تم حفظ البيانات والصور في السحابة ومزامنتها بنجاح!");
+          }
+        } else if (unresolvedCount > 0) {
+          toast.warning("تم حفظ السجل النصي ولكن تعذر رفع بعض المرفقات المحلية إلى السحابة", {
+            description: `المرفقات المتأثرة: ${preparedCloud.unresolvedLocalFiles.map(f => f.fileName).join("، ")} — أعد إرفاقها أو ارفعها من مكتبة الشواهد.`,
+            duration: 8000,
+          });
+        } else {
+          toast.warning("حُفظت النسخة محليًا ولكن تعذرت مزامنة بعض العناصر مع الخادم", {
+            description: `فشلت مزامنة ${syncResult.failedCount} عنصر؛ راجع «وارد الشواهد» لإعادة محاولة العنصر الفاشل وحده دون تكرار.`,
+            duration: 7000,
+          });
         }
       } else {
-        const fallback = { step, personalInfo, criteriaData, jobId: selectedJob.id, themeId: selectedTheme.id, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, timestamp: Date.now() };
+        const fallback = { step, personalInfo, criteriaData, jobId: selectedJob.id, themeId: selectedTheme.id, pinnedThemeSnapshot: pinnedThemeSnapshot ?? selectedTheme, workspaceScope, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, syncedEvidenceSnapshots, timestamp: Date.now() };
         if (await saveStateDurably(fallback)) {
           saveOfflineData(OFFLINE_DRAFT_KEY, fallback);
-          toast.warning("تعذر الحفظ السحابي؛ احتُفظ بنسخة محلية آمنة لاستعادتها لاحقاً.");
+          toast.warning("تعذر الحفظ السحابي على هذا الجهاز فقط؛ احتُفظ بنسخة محلية آمنة لاستعادتها لاحقاً.");
         } else { toast.error("تعذر الحفظ محليًا وفي الخادم. أبق الصفحة مفتوحة وأعد المحاولة."); }
       }
     } catch {
-      const fallback = { step, personalInfo, criteriaData, jobId: selectedJob.id, themeId: selectedTheme.id, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, timestamp: Date.now() };
+      const fallback = { step, personalInfo, criteriaData, jobId: selectedJob.id, themeId: selectedTheme.id, pinnedThemeSnapshot: pinnedThemeSnapshot ?? selectedTheme, workspaceScope, customCriteria, currentCriterionIndex, activeTab, expandedSubEvidence, coreWorkId, syncedEvidenceAssetIds, syncedEvidenceSnapshots, timestamp: Date.now() };
       saveStateToStorage(fallback);
       saveOfflineData(OFFLINE_DRAFT_KEY, fallback);
-      toast.error("فشل الحفظ، يرجى المحاولة مرة أخرى");
+      toast.error("فشل الحفظ السحابي؛ بقيت النسخة محفوظة محليًا على هذا الجهاز.");
     }
     setIsSaving(false);
   };
 
   const percentage = gapAnalysis.percentage;
   const coverageColor = "#0f766e";
-  const isTeacherFile = selectedJob?.id === "teacher";
-  const selfEstimate = isTeacherFile && personalInfo.performanceModelVersion === TEACHER_PERFORMANCE_MODEL.version
-    ? teacherPerformanceEstimate(criteriaData) : null;
+  const isTeacherFile = Boolean(activeRoleVersionedStatus?.officialScoringEnabled);
+  const selfEstimate =
+    isTeacherFile &&
+    selectedJob &&
+    personalInfo.performanceModelVersion === MOE_GUIDE_ED2_VERSION
+      ? evaluateModelPerformanceEstimate(selectedJob.id, criteriaData)
+      : null;
   const coreCoverage = useMemo(() => {
     const data = coverageMatrixQuery.data as
       | { totalStandards?: unknown; coveredStandards?: unknown; verifiedStandards?: unknown; coveragePercent?: unknown; standardsWithFile?: unknown }
@@ -1927,6 +3198,13 @@ export default function PerformanceEvidence() {
     : isTeacherFile ? "سُجلت التقديرات من دون إصدار مطابق للنموذج المحدد." : "تعرض البنود تقديرات صاحب الملف.";
   const [pdfProgress, setPdfProgress] = useState({ current: 0, total: 0 });
   const handleExportPDF = async () => {
+    const blockers = findDeviceOnlyExportBlockers(allCriteria, criteriaData);
+    if (blockers.length > 0) {
+      toast.warning(`يوجد ${blockers.length} مرفق محلي على هذا الجهاز فقط (idb://)`, {
+        description: "سيتم تصدير النصوص والروابط الدائمة مع تنبيه واضح مكان المرفقات غير المرفوعة حتى ترفعها عبر مكتبة الشواهد.",
+        duration: 6000,
+      });
+    }
     setIsExporting(true);
     setPdfProgress({ current: 0, total: 0 });
     try {
@@ -1944,7 +3222,7 @@ export default function PerformanceEvidence() {
     }
   };
 
-  // === تصدير PDF متعدد التقارير ===
+  // === تصدير PDF متعدد التقارير (A20: مبني على بيانات البنود المختارة دون الاعتماد على DOM) ===
   const [showMultiExport, setShowMultiExport] = useState(false);
   const [showTemplatePanel, setShowTemplatePanel] = useState(false);
   const [showTemplatePreview, setShowTemplatePreview] = useState(false);
@@ -1954,139 +3232,115 @@ export default function PerformanceEvidence() {
 
   const handleMultiExportPDF = async () => {
     if (multiExportSelected.size === 0) {
-      toast.error('يرجى اختيار تقرير واحد على الأقل');
+      toast.error('يرجى اختيار بند واحد على الأقل للتصدير');
       return;
     }
+    const selectedIds = Array.from(multiExportSelected);
+    const snapshot = buildSelectiveExportSnapshot({
+      mode: "selective",
+      selectedCriterionIds: selectedIds,
+      allCriteria,
+      criteriaData,
+      personalInfo,
+      theme: themeResolution.activeTheme,
+      jobTitle: selectedJob?.title || "شواهد الأداء الوظيفي",
+    });
+    if (snapshot.criteria.length === 0) {
+      toast.error("لم يُعثر على بنود مطابقة للاختيار.");
+      return;
+    }
+    if (snapshot.deviceOnlyBlockerCount > 0) {
+      toast.warning(`تنبيه: ${snapshot.deviceOnlyBlockerCount} مرفق محلي (idb://) سيظهر كتنبيه بدل صورة مكسورة حتى يُرفع بشكل دائم.`);
+    }
     setIsMultiExporting(true);
-    setMultiExportProgress({ current: 0, total: 0 });
+    setMultiExportProgress({ current: 1, total: snapshot.criteria.length });
     try {
-      // بناء قائمة element IDs من البنود المختارة
-      const elementIds: string[] = [];
-      for (const criterionId of Array.from(multiExportSelected)) {
-        const criterion = allCriteria.find(c => c.id === criterionId);
-        if (!criterion) continue;
-        for (const sub of criterion.subEvidences) {
-          const elId = `single-preview-${sub.id}`;
-          if (document.getElementById(elId)) {
-            elementIds.push(elId);
-          }
-        }
+      const htmlContent = renderSelectiveExportHtml(snapshot);
+      const filename = `تقارير_منتقاة_${snapshot.criteria.length}_بنود_${personalInfo.name || "مستند"}.pdf`;
+      const response = await fetch("/api/export-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ html: htmlContent, filename }),
+      });
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => ({ error: "فشل تصدير PDF" }));
+        throw new Error(errBody.error || "فشل تصدير PDF");
       }
-      if (elementIds.length === 0) {
-        toast.error('لا توجد تقارير متاحة للتصدير');
-        return;
-      }
-      await exportMultipleReportsToPDF(
-        elementIds,
-        `تقارير_متعددة_${personalInfo.name || 'مستند'}.pdf`,
-        (current, total) => setMultiExportProgress({ current, total })
-      );
-      toast.success(`تم تصدير ${elementIds.length} تقرير بنجاح`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setMultiExportProgress({ current: snapshot.criteria.length, total: snapshot.criteria.length });
+      toast.success(`تم تصدير ${snapshot.criteria.length} بند بنجاح في ملف PDF واحد.`);
       setShowMultiExport(false);
-    } catch (err) {
-      toast.error('فشل التصدير المتعدد - حاول مرة أخرى');
+    } catch {
+      toast.error("فشل التصدير المتعدد — حاول مرة أخرى.");
     } finally {
       setIsMultiExporting(false);
       setMultiExportProgress({ current: 0, total: 0 });
     }
   };
 
-  // تم حذف تصدير Word بالكامل - التنسيق غير مدعوم بشكل كافي
-  const buildDocxData = (mode: 'full' | 'single', criterionId?: string, subId?: string): any => {
-    const criteriaForExport: any[] = [];
-
-    if (mode === 'single' && criterionId && subId) {
-      const criterion = allCriteria.find(c => c.id === criterionId);
-      const sub = criterion?.subEvidences.find(s => s.id === subId);
-      const data = criteriaData[criterionId];
-      if (criterion && sub && data) {
-        const evidences = data.evidences.filter(e => e.subEvidenceId === subId);
-        const fields: { label: string; value: string }[] = [];
-        evidences.forEach(ev => {
-          if (ev.formData) {
-            const formFields = sub.formFields || [];
-            formFields.forEach(ff => {
-              if (ev.formData![ff.id]) {
-                fields.push({ label: ff.label, value: ev.formData![ff.id] });
-              }
-            });
-          }
-        });
-        criteriaForExport.push({
-          title: criterion.title,
-          subEvidences: [{
-            title: sub.title,
-            fields,
-            evidences: evidences.map(ev => ({
-              fileName: ev.fileName || undefined,
-              fileUrl: ev.uploadedUrl || undefined,
-              displayAs: ev.displayAs,
-              type: ev.type,
-              text: ev.text || undefined,
-              link: ev.link || undefined,
-            })),
-          }],
-        });
-      }
-    } else {
-      // Full report
-      for (const criterion of allCriteria) {
-        const data = criteriaData[criterion.id];
-        if (!data) continue;
-        const subs: any[] = [];
-        for (const sub of criterion.subEvidences) {
-          const evidences = data.evidences.filter(e => hasPortfolioEvidence(e) && e.subEvidenceId === sub.id);
-          if (evidences.length === 0) continue;
-          const fields: { label: string; value: string }[] = [];
-          evidences.forEach(ev => {
-            if (ev.formData) {
-              const formFields = sub.formFields || [];
-              formFields.forEach(ff => {
-                if (ev.formData![ff.id]) {
-                  fields.push({ label: ff.label, value: ev.formData![ff.id] });
-                }
-              });
-            }
-          });
-          subs.push({
-            title: sub.title,
-            fields,
-            evidences: evidences.map(ev => ({
-              fileName: ev.fileName || undefined,
-              fileUrl: ev.uploadedUrl || undefined,
-              displayAs: ev.displayAs,
-              type: ev.type,
-              text: ev.text || undefined,
-              link: ev.link || undefined,
-            })),
-          });
-        }
-        if (subs.length > 0) {
-          criteriaForExport.push({ title: criterion.title, subEvidences: subs });
-        }
-      }
+  // X004: تصدير Word (.docx) أصلي قابل للتحرير بالعربية RTL عبر trpc.studio.exportDocx
+  const handleExportDocx = async (mode: "full" | "selective" | "single", criterionId?: string, subId?: string) => {
+    if (!selectedJob) return;
+    if (mode === "selective" && multiExportSelected.size === 0) {
+      toast.error("يرجى اختيار بند واحد على الأقل للتصدير إلى Word.");
+      return;
     }
-
-    return {
-      personalInfo: {
-        name: personalInfo.name,
-        school: personalInfo.school,
-        department: personalInfo.department,
-        year: personalInfo.year,
-        semester: personalInfo.semester,
-        evaluator: personalInfo.evaluator,
-        evaluatorRole: personalInfo.evaluatorRole,
-        date: personalInfo.date,
-        reportTitle: personalInfo.reportTitle,
-      },
-      criteria: criteriaForExport,
-      themeColor: selectedTheme.accent,
-      mode,
-      singleTitle: mode === 'single' ? criteriaForExport[0]?.subEvidences[0]?.title : undefined,
-    };
+    setIsExportingDocx(true);
+    try {
+      const snapshot = buildSelectiveExportSnapshot({
+        mode,
+        selectedCriterionIds:
+          mode === "selective"
+            ? Array.from(multiExportSelected)
+            : mode === "single" && criterionId
+              ? [criterionId]
+              : undefined,
+        singleSubEvidenceId: subId,
+        allCriteria,
+        criteriaData,
+        personalInfo,
+        theme: themeResolution.activeTheme,
+        jobTitle: selectedJob.title,
+      });
+      if (snapshot.criteria.length === 0) {
+        toast.warning("لا توجد بيانات كافية للتصدير إلى Word بعد.");
+        return;
+      }
+      if (snapshot.deviceOnlyBlockerCount > 0) {
+        toast.warning(`تنبيه: ${snapshot.deviceOnlyBlockerCount} مرفق محلي على هذا الجهاز فقط لن يُدمج في Word حتى يُرفع بشكل دائم.`);
+      }
+      const payload = buildStudioDocxPayloadFromSnapshot(snapshot);
+      const result = await exportDocxMutation.mutateAsync(payload);
+      const binary = atob(result.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: result.mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = result.filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`تم تصدير مستند Word القابل للتحرير (${snapshot.criteria.length} بند) بنجاح.`);
+      if (mode === "selective") setShowMultiExport(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تصدير ملف Word حاليًا.");
+    } finally {
+      setIsExportingDocx(false);
+    }
   };
-
-  // handleExportDocx تم حذفه - الاكتفاء بـ PDF
 
   const handleShareLink = async () => {
     if (shareAccessCode.trim() && shareAccessCode.trim().length < 6) {
@@ -2100,11 +3354,14 @@ export default function PerformanceEvidence() {
     if (!selectedJob || isSharing) return;
     setIsSharing(true);
     try {
+      const preparedShare = await prepareCriteriaDataForCloudSave(criteriaData, {
+        getIdbFile: getFileFromIDB,
+      });
       const currentPortfolioId = await portfolio.savePortfolio({
         jobId: selectedJob.id,
         jobTitle: selectedJob.title,
         personalInfo,
-        criteriaData,
+        criteriaData: preparedShare.criteriaData,
         customCriteria,
         themeId: selectedTheme.id,
         completionPercentage: percentage,
@@ -2135,6 +3392,43 @@ export default function PerformanceEvidence() {
   };
 
   const currentCriterion = allCriteria[currentCriterionIndex];
+
+  // A52 & A24: Coupled AI context bound strictly to the actively selected sub-evidence & evidence item (NEVER stale sub-1 fallback!)
+  const coupledSelectedEvidenceId = useMemo(() => {
+    const list = currentCriterion ? (criteriaData[currentCriterion.id]?.evidences ?? []) : [];
+    return (
+      resolveStrictlyCoupledEvidence({
+        selectedSubEvidenceId: expandedSubEvidence,
+        selectedEvidenceId,
+        evidences: list,
+      })?.id ?? null
+    );
+  }, [currentCriterion, criteriaData, expandedSubEvidence, selectedEvidenceId]);
+
+  const coupledAiContext = useMemo(
+    () =>
+      buildCoupledAiContext({
+        jobId: selectedJob?.id ?? "",
+        jobTitle: selectedJob?.title ?? "",
+        criterion: currentCriterion,
+        selectedSubEvidenceId: expandedSubEvidence,
+        selectedEvidenceId: coupledSelectedEvidenceId,
+        evidences: currentCriterion ? (criteriaData[currentCriterion.id]?.evidences ?? []) : [],
+        customSubEvidences: currentCriterion ? (criteriaData[currentCriterion.id]?.customSubEvidences ?? []) : [],
+        scopeKey: activeScopeKey,
+        modelVersion: personalInfo.performanceModelVersion,
+      }),
+    [
+      selectedJob?.id,
+      selectedJob?.title,
+      currentCriterion,
+      expandedSubEvidence,
+      coupledSelectedEvidenceId,
+      criteriaData,
+      activeScopeKey,
+      personalInfo.performanceModelVersion,
+    ],
+  );
 
   // ===== Render Evidence Item =====
   const CollaborativeComments = ({ criterionId, evidenceId }: { criterionId: string; evidenceId: string }) => {
@@ -2197,8 +3491,8 @@ export default function PerformanceEvidence() {
           <p className="mb-2 text-[10px] text-muted-foreground">لا توجد تعليقات تعاونية بعد.</p>
         )}
         <div className="flex items-end gap-1.5">
-          <textarea value={content} onChange={(event) => setContent(event.target.value)} maxLength={2000} rows={2} placeholder="أضف ملاحظة للمراجعة أو التعاون..." className="min-h-0 flex-1 resize-none rounded-md border border-sky-200 bg-white px-2 py-1.5 text-[11px] outline-none focus:ring-1 focus:ring-sky-400 dark:bg-background dark:border-sky-900" />
-          <button type="button" title="إرسال التعليق" aria-label="إرسال تعليق تعاوني" onClick={submitComment} disabled={!content.trim() || createComment.isPending} className="rounded-md bg-sky-600 p-2 text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50">
+          <textarea aria-label="أضف ملاحظة للمراجعة أو التعاون" value={content} onChange={(event) => setContent(event.target.value)} maxLength={2000} rows={2} placeholder="أضف ملاحظة للمراجعة أو التعاون..." className="min-h-0 flex-1 resize-none rounded-md border border-sky-200 bg-white px-2 py-1.5 text-[11px] outline-none focus:ring-1 focus:ring-sky-400 dark:bg-background dark:border-sky-900" />
+          <button type="button" title="إرسال التعليق" aria-label="إرسال تعليق تعاوني" onClick={submitComment} disabled={!content.trim() || createComment.isPending} className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-md bg-sky-600 p-2 text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50">
             {createComment.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
           </button>
         </div>
@@ -2206,23 +3500,33 @@ export default function PerformanceEvidence() {
     );
   };
 
-  // ===== مكون عرض ملف الشاهد (يدعم IndexedDB references) مع lightbox =====
+  // ===== مكون عرض ملف الشاهد (يدعم IndexedDB references + تنبيه تعذر الاستعادة — R74-E05) مع lightbox =====
   const EvidenceFilePreview = ({ ev, criterionId }: { ev: EvidenceItem; criterionId: string }) => {
     const [resolvedData, setResolvedData] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
+    const [idbMissing, setIdbMissing] = useState(false);
     
     useEffect(() => {
       if (ev.fileData?.startsWith('idb://')) {
         setLoading(true);
+        setIdbMissing(false);
         const idbId = ev.fileData.replace('idb://', '');
         getFileFromIDB(idbId).then(file => {
-          if (file) {
+          if (file?.data) {
             setResolvedData(file.data);
+          } else {
+            setResolvedData(null);
+            setIdbMissing(true);
           }
           setLoading(false);
-        }).catch(() => setLoading(false));
+        }).catch(() => {
+          setResolvedData(null);
+          setIdbMissing(true);
+          setLoading(false);
+        });
       } else {
         setResolvedData(ev.fileData);
+        setIdbMissing(false);
       }
     }, [ev.fileData]);
     
@@ -2234,6 +3538,15 @@ export default function PerformanceEvidence() {
         </div>
       );
     }
+
+    if (idbMissing && ev.fileData?.startsWith('idb://')) {
+      return (
+        <div role="alert" className="mt-2 rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-900 space-y-1">
+          <p className="font-bold">تعذر استعادة الملف المحلي ({ev.fileName || "مرفق"}) من تخزين هذا الجهاز.</p>
+          <p>لم يُحتسب هذا المرفق كشاهد صالح؛ أعد إرفاقه أو استعد نسختك السحابية.</p>
+        </div>
+      );
+    }
     
     const displayData = resolvedData || ev.fileData;
     const remoteUrl = getEvidenceRemoteUrl(ev);
@@ -2242,17 +3555,26 @@ export default function PerformanceEvidence() {
     return (
       <div className="mt-2">
         {ev.type === 'image' && ev.displayAs === 'image' && (
-          <div className="relative group/img cursor-pointer" onClick={() => setLightboxImage(displayData.startsWith('idb://') ? '' : displayData)}>
-            <img src={displayData.startsWith('idb://') ? '' : displayData} alt="" className="max-h-56 rounded-xl border border-border shadow-sm transition-all group-hover/img:shadow-md group-hover/img:scale-[1.01]" />
-            <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/10 rounded-xl transition-all flex items-center justify-center">
-              <div className="opacity-0 group-hover/img:opacity-100 transition-opacity bg-white/90 dark:bg-black/70 rounded-full p-2 shadow-lg">
-                <Eye className="w-5 h-5 text-foreground" />
+          !displayData.startsWith('idb://') ? (
+            <div className="relative group/img cursor-pointer" onClick={() => setLightboxImage(displayData)}>
+              <img src={displayData} alt={ev.fileName || "صورة شاهد"} className="max-h-56 rounded-xl border border-border object-contain shadow-sm transition-all group-hover/img:shadow-md group-hover/img:scale-[1.01]" />
+              <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/10 rounded-xl transition-all flex items-center justify-center">
+                <div className="opacity-0 group-hover/img:opacity-100 transition-opacity bg-white/90 dark:bg-black/70 rounded-full p-2 shadow-lg">
+                  <Eye className="w-5 h-5 text-foreground" />
+                </div>
+              </div>
+              <div className="absolute bottom-2 left-2 opacity-0 group-hover/img:opacity-100 transition-opacity">
+                <span className="text-[9px] bg-black/60 text-white px-2 py-0.5 rounded-full"><span dir="auto" className="break-words [overflow-wrap:anywhere]">{ev.fileName}</span></span>
               </div>
             </div>
-            <div className="absolute bottom-2 left-2 opacity-0 group-hover/img:opacity-100 transition-opacity">
-              <span className="text-[9px] bg-black/60 text-white px-2 py-0.5 rounded-full">{ev.fileName}</span>
+          ) : (
+            <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              {(() => {
+                const res = resolveExportableImageState(ev);
+                return res.kind === "durable_url" ? "صورة متاحة" : res.labelAr;
+              })()}
             </div>
-          </div>
+          )
         )}
         {ev.type === 'image' && ev.displayAs === 'qr' && (
           <div className="flex items-center gap-3 bg-violet-50 dark:bg-violet-950/30 p-3 rounded-lg">
@@ -2298,14 +3620,30 @@ export default function PerformanceEvidence() {
     const linkedSub = allSubs.find(s => s.id === ev.subEvidenceId);
     const hasFormFields = linkedSub?.formFields && linkedSub.formFields.length > 0;
     const isFormDataEmpty = !ev.formData || Object.keys(ev.formData).length === 0 || !Object.values(ev.formData).some(v => v && v.trim());
+    const maturityFacts = deriveEvidenceMaturityFacts(ev);
+    const evValidation = validateEvidenceForExecution(ev, { criterionTitle: criterion?.title });
+    const isSupportingItem =
+      isSupportingOrUnappliedEvidence(ev) ||
+      ev.selfDescriptionOnly === true ||
+      (!evValidation.eligibleForExecutionReadiness && !evValidation.isWithdrawn);
+    const isSelectedEv = selectedEvidenceId === ev.id;
+    const isConfirmingPostUse = postUseConfirmTarget?.evidence.id === ev.id && postUseConfirmTarget?.criterionId === criterionId;
     return (
     <div key={ev.id}
       draggable
+      onClick={() => {
+        setSelectedEvidenceId(ev.id);
+        setExpandedSubEvidence(ev.subEvidenceId);
+      }}
+      onFocus={() => {
+        setSelectedEvidenceId(ev.id);
+        setExpandedSubEvidence(ev.subEvidenceId);
+      }}
       onDragStart={() => handleDragStart(ev, criterionId, ev.subEvidenceId)}
       onDragEnd={handleDragEnd}
-      className={`bg-muted/50 rounded-xl p-4 border group cursor-grab active:cursor-grabbing transition-all ${draggedEvidence?.evidence.id === ev.id ? 'opacity-40 scale-95 border-dashed border-primary' : priorityConfig.borderColor}`}>
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2">
+      className={`bg-muted/50 rounded-xl p-4 border group cursor-grab active:cursor-grabbing transition-all ${draggedEvidence?.evidence.id === ev.id ? 'opacity-40 scale-95 border-dashed border-primary' : isSelectedEv ? 'border-primary ring-1 ring-primary/30' : priorityConfig.borderColor}`}>
+      <div className="flex items-start justify-between gap-2 flex-wrap mb-2 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
           <div className="cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-muted-foreground transition-colors" title="اسحب لنقل الشاهد">
             <GripVertical className="w-4 h-4" />
           </div>
@@ -2317,7 +3655,36 @@ export default function PerformanceEvidence() {
           <span className="text-xs font-medium text-muted-foreground">
             {ev.type === 'text' ? (hasFormFields ? 'نموذج' : 'نص') : ev.type === 'image' ? 'صورة' : ev.type === 'link' ? 'رابط' : ev.type === 'file' ? 'ملف' : 'فيديو'}
           </span>
-          {ev.fileName && <span className="text-xs text-muted-foreground/70">({ev.fileName})</span>}
+          {ev.fileName && (
+            <span className="min-w-0 max-w-full text-xs text-muted-foreground/70 break-words [overflow-wrap:anywhere]">
+              (<span dir="auto" className="break-words [overflow-wrap:anywhere]">{ev.fileName}</span>)
+            </span>
+          )}
+          {/* شارات حقائق النضج الست المتعايشة (P2 §3) وحالة المسودة الصادقة (R7.3 P1.1) */}
+          {!evValidation.eligibleForExecutionReadiness && (
+            <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+              {CANONICAL_EVIDENCE_STATE_META[evValidation.canonicalState].labelAr}
+            </span>
+          )}
+          {maturityFacts.map(fact => (
+            <span key={fact} className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${MATURITY_FACT_META[fact].badgeClass}`}>
+              {MATURITY_FACT_META[fact].labelAr}
+            </span>
+          ))}
+          {ev.executionDate && (
+            <span className="text-[10px] text-teal-800 bg-teal-50 border border-teal-200 rounded-full px-2 py-0.5">
+              تاريخ التنفيذ: {ev.executionDate}
+              {(() => {
+                const hijri = formatGregorianToHijriRiyadh(ev.executionDate);
+                return hijri ? ` (${hijri.hijriAr})` : "";
+              })()}
+            </span>
+          )}
+          {ev.plannedDate && !ev.executionDate && (
+            <span className="text-[10px] text-blue-800 bg-blue-50 border border-blue-200 rounded-full px-2 py-0.5">
+              موعد تخطيط مستقبلي: {ev.plannedDate}
+            </span>
+          )}
           {/* شارة الأولوية */}
           <select
             value={priority}
@@ -2341,18 +3708,33 @@ export default function PerformanceEvidence() {
             <TooltipContent>{ev.showBarcode !== false ? 'الباركود مفعّل - اضغط لتعطيل' : 'الباركود معطّل - اضغط لتفعيل'}</TooltipContent>
           </Tooltip>
         </div>
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center gap-1 shrink-0 opacity-100 focus-within:opacity-100 transition-opacity">
+          {isSupportingItem && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPostUseConfirmTarget({ criterionId, evidence: ev });
+                setPostUseDate(ev.executionDate || "");
+                setPostUseNote("");
+                setPostUseGroup("");
+              }}
+              className="min-h-11 shrink-0 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900 hover:bg-teal-100"
+            >
+              توثيق التطبيق الفعلي
+            </button>
+          )}
           {ev.type === 'image' && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <button type="button" onClick={async () => {
+                <button type="button" aria-label={ev.displayAs === 'image' ? 'تحويل لباركود QR' : 'عرض كصورة'} onClick={async () => {
                   if (ev.displayAs === 'image') {
                     if (getEvidenceRemoteUrl(ev)) updateEvidence(criterionId, ev.id, { displayAs: 'qr' });
                     else await retryUpload(criterionId, ev, true);
                   } else updateEvidence(criterionId, ev.id, { displayAs: 'image' });
                 }}
-                  className={`p-1.5 rounded-lg text-xs ${ev.displayAs === 'qr' ? 'bg-violet-100 text-violet-600' : 'bg-blue-100 text-blue-600'}`}>
-                  {ev.displayAs === 'image' ? <QrCode className="w-3.5 h-3.5" /> : <Image className="w-3.5 h-3.5" />}
+                  className={`min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center rounded-lg text-xs ${ev.displayAs === 'qr' ? 'bg-violet-100 text-violet-600' : 'bg-blue-100 text-blue-600'}`}>
+                  {ev.displayAs === 'image' ? <QrCode className="w-4 h-4" /> : <Image className="w-4 h-4" />}
                 </button>
               </TooltipTrigger>
               <TooltipContent>{ev.displayAs === 'image' ? 'تحويل لباركود QR' : 'عرض كصورة'}</TooltipContent>
@@ -2360,18 +3742,114 @@ export default function PerformanceEvidence() {
           )}
           <Tooltip>
             <TooltipTrigger asChild>
-              <button type="button" onClick={() => setShowMoveDialog({ evidence: ev, fromCriterionId: criterionId })}
-                className="p-1.5 rounded-lg text-blue-400 hover:text-blue-600 hover:bg-blue-50">
-                <Move className="w-3.5 h-3.5" />
+              <button type="button" aria-label="نقل إلى بند آخر" onClick={() => setShowMoveDialog({ evidence: ev, fromCriterionId: criterionId })}
+                className="min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center rounded-lg text-blue-500 hover:text-blue-700 hover:bg-blue-50">
+                <Move className="w-4 h-4" />
               </button>
             </TooltipTrigger>
             <TooltipContent>نقل إلى بند آخر</TooltipContent>
           </Tooltip>
-          <button type="button" onClick={() => removeEvidence(criterionId, ev.id)} className="p-1.5 rounded-lg text-red-400 hover:text-red-600 hover:bg-red-50">
-            <Trash2 className="w-3.5 h-3.5" />
+          <button type="button" aria-label="فك ارتباط الشاهد" onClick={() => removeEvidence(criterionId, ev.id)} className="min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50">
+            <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
+
+      {/* R74-E08: Explicit Principal/Reviewer decision & return reason on the Teacher's evidence card */}
+      {(ev.internalApprovalDecision === "returned" || ev.verificationStatus === "rejected_relevance" || ev.lifecycleStatus === "returned") && (
+        <div role="alert" data-testid={`returned-evidence-banner-${ev.id}`} className="mb-2 rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs text-red-950 space-y-1">
+          <div className="font-bold flex flex-wrap items-center justify-between gap-1">
+            <span>أُعيد هذا الشاهد للتعديل من المراجع{ev.reviewerName ? ` (${ev.reviewerName})` : ""}</span>
+            {ev.assetVersion && <span className="text-[10px] text-red-700">الإصدار #{ev.assetVersion}</span>}
+          </div>
+          <p className="text-[11px]">{ev.reviewerNote || "يرجى مراجعة ملاحظة المدير واستكمال النقص ثم إعادة الحفظ للمراجعة."}</p>
+        </div>
+      )}
+      {ev.internalApprovalDecision === "approved" && ev.lifecycleStatus === "accepted_internally" && (
+        <div role="status" data-testid={`approved-evidence-banner-${ev.id}`} className="mb-2 rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-[11px] text-emerald-950">
+          <strong>معتمد داخليًا</strong>
+          {ev.reviewerName ? ` بواسطة ${ev.reviewerName}` : ""}
+          {ev.approvedVersion ? ` (الإصدار #${ev.approvedVersion})` : ""}
+          {ev.reviewerNote ? ` — ${ev.reviewerNote}` : ""}
+          {" · "}أي تعديل لاحق على هذا الشاهد يُسقط الاعتماد السابق ويطلب إعادة مراجعة.
+        </div>
+      )}
+
+      {!evValidation.eligibleForExecutionReadiness && evValidation.reasonsAr[0] && !ev.selfDescriptionOnly && (
+        <div role="status" className="mb-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px] text-amber-950">
+          {evValidation.reasonsAr[0]}
+        </div>
+      )}
+
+      {ev.selfDescriptionOnly && ev.missingSourceNote && (
+        <div role="status" className="mb-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-950">
+          {ev.missingSourceNote}
+        </div>
+      )}
+
+      {isConfirmingPostUse && (
+        <div className="mb-3 rounded-xl border border-teal-300 bg-teal-50/70 p-3 space-y-2 text-xs" onClick={(e) => e.stopPropagation()}>
+          <div className="font-bold text-teal-950">تأكيد التطبيق الصفي بعد الاستخدام (يُبقي المادة الأصلية محفوظة)</div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="font-semibold">
+              تاريخ التنفيذ الفعلي *
+              <input
+                type="date"
+                dir="ltr"
+                value={postUseDate}
+                onChange={(e) => setPostUseDate(e.target.value)}
+                className="mt-1 min-h-11 w-full rounded-lg border border-border bg-background px-2 text-right text-xs"
+              />
+            </label>
+            <label className="font-semibold">
+              الصف / المجموعة (اختياري)
+              <input
+                type="text"
+                value={postUseGroup}
+                onChange={(e) => setPostUseGroup(e.target.value)}
+                placeholder="مثال: الصف الثالث الابتدائي — أ"
+                className="mt-1 min-h-11 w-full rounded-lg border border-border bg-background px-2 text-xs"
+              />
+            </label>
+          </div>
+          <label className="block font-semibold">
+            وصف التنفيذ الفعلي وسياق التكييف *
+            <textarea
+              rows={2}
+              value={postUseNote}
+              onChange={(e) => setPostUseNote(e.target.value)}
+              placeholder="مثال: طُبّقت البطاقات المتدرجة في حصة القراءة مع تعديل المفردات لمجموعتين وحفظ عينة عمل مجهّلة."
+              className="mt-1 w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs"
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              className="min-h-11"
+              onClick={() => {
+                const res = confirmPostUseExecution(ev, {
+                  executionDate: postUseDate,
+                  contextNote: postUseNote,
+                  group: postUseGroup,
+                });
+                if (!res.ok) {
+                  toast.error(res.errorAr);
+                  return;
+                }
+                updateEvidence(criterionId, ev.id, res.evidence);
+                setPostUseConfirmTarget(null);
+                toast.success("تم توثيق التطبيق الفعلي وتحديث حالة نضج الشاهد دون فقدان المادة الأصلية.");
+              }}
+            >
+              حفظ توثيق التطبيق
+            </Button>
+            <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => setPostUseConfirmTarget(null)}>
+              إلغاء
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* ملاحظة: حقول النموذج تظهر في criterion-detail فقط (نسخة واحدة) */}
       {ev.type === 'text' && hasFormFields && ev.formData !== undefined && !isFormDataEmpty && (
@@ -2386,7 +3864,7 @@ export default function PerformanceEvidence() {
       {/* عرض textarea عادي إذا لم تكن هناك formFields */}
       {ev.type === 'text' && !hasFormFields && (
         <div>
-          <textarea value={ev.text} onChange={(e) => updateEvidence(criterionId, ev.id, { text: e.target.value })}
+          <textarea aria-label="نص الشاهد" value={ev.text} onChange={(e) => updateEvidence(criterionId, ev.id, { text: e.target.value })}
             placeholder="اكتب نص الشاهد هنا..." rows={2}
             className="w-full px-3 py-2 rounded-lg border border-border text-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary/20 bg-background" />
           {ev.text.trim() && (
@@ -2398,9 +3876,9 @@ export default function PerformanceEvidence() {
       )}
 
       {ev.type === 'link' && (
-        <input type="url" value={ev.link} onChange={(e) => updateEvidence(criterionId, ev.id, { link: e.target.value })}
-          placeholder="https://example.com" dir="ltr"
-          className="w-full px-3 py-2 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 bg-background" />
+        <input type="url" aria-label="رابط الشاهد المرجعي" value={ev.link} onChange={(e) => updateEvidence(criterionId, ev.id, { link: e.target.value })}
+          placeholder="https://... (رابط شاهد مرجعي — يتطلب تحققًا بشريًا للاعتماد)" dir="ltr"
+          className="min-h-11 w-full px-3 py-2 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 bg-background" />
       )}
 
       {['image', 'video', 'file'].includes(ev.type) && !getEvidenceRemoteUrl(ev) && (
@@ -2425,13 +3903,13 @@ export default function PerformanceEvidence() {
                   className="text-[10px] text-muted-foreground hover:text-red-500 transition-colors">حذف</button>
               </div>
             </div>
-            <textarea value={ev.comment} onChange={(e) => updateEvidence(criterionId, ev.id, { comment: e.target.value })}
+            <textarea aria-label="تعليق على الشاهد" value={ev.comment} onChange={(e) => updateEvidence(criterionId, ev.id, { comment: e.target.value })}
               placeholder="أضف تعليقك هنا..." rows={2}
               className="w-full px-2 py-1.5 rounded-md border border-amber-200/50 text-xs resize-none focus:outline-none focus:ring-1 focus:ring-amber-400/30 bg-white/50 dark:bg-background/50" />
           </div>
         ) : (
           <button type="button" onClick={() => updateEvidence(criterionId, ev.id, { comment: ' ' })}
-            className="text-[10px] text-muted-foreground hover:text-amber-600 transition-colors flex items-center gap-1 opacity-0 group-hover:opacity-100">
+            className="text-[11px] text-muted-foreground hover:text-amber-600 transition-colors flex items-center gap-1 min-h-8">
             <Plus className="w-3 h-3" />إضافة تعليق
           </button>
         )}
@@ -2439,31 +3917,72 @@ export default function PerformanceEvidence() {
 
       <CollaborativeComments criterionId={criterionId} evidenceId={ev.id} />
 
-      {/* كلمات مفتاحية */}
-      <div className="mt-2">
-        {ev.keywords && ev.keywords.length > 0 ? (
+      {/* كلمات مفتاحية — واجهة مدمجة قابلة للوصول بلوحة المفاتيح دون نوافذ المتصفح */}
+      <div className="mt-2 space-y-1.5">
+        {ev.keywords && ev.keywords.length > 0 && (
           <div className="flex items-center gap-1 flex-wrap">
             {ev.keywords.map((kw, ki) => (
-              <span key={ki} className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-medium bg-sky-50 dark:bg-sky-950/30 text-sky-700 dark:text-sky-400 border border-sky-200/50">
+              <span key={ki} className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-50 dark:bg-sky-950/30 text-sky-700 dark:text-sky-400 border border-sky-200/50">
                 {kw}
-                <button type="button" onClick={() => updateEvidence(criterionId, ev.id, { keywords: ev.keywords?.filter((_, idx) => idx !== ki) })}
+                <button type="button" aria-label={`حذف الكلمة المفتاحية ${kw}`} onClick={() => updateEvidence(criterionId, ev.id, { keywords: ev.keywords?.filter((_, idx) => idx !== ki) })}
                   className="text-sky-400 hover:text-red-500 mr-0.5">
                   <X className="w-2.5 h-2.5" />
                 </button>
               </span>
             ))}
-            <button type="button" onClick={() => {
-              const kw = prompt('أضف كلمة مفتاحية:');
-              if (kw?.trim()) updateEvidence(criterionId, ev.id, { keywords: [...(ev.keywords || []), kw.trim()] });
-            }} className="text-[9px] text-sky-500 hover:text-sky-700 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-              <Plus className="w-2.5 h-2.5" />إضافة
+          </div>
+        )}
+        {showKeywordInputForEvId === ev.id ? (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              aria-label="إضافة كلمة مفتاحية"
+              value={keywordInputByEvId[ev.id] ?? ""}
+              onChange={e => setKeywordInputByEvId(prev => ({ ...prev, [ev.id]: e.target.value }))}
+              onKeyDown={e => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  const kw = (keywordInputByEvId[ev.id] ?? "").trim();
+                  if (kw) {
+                    updateEvidence(criterionId, ev.id, { keywords: [...(ev.keywords || []), kw] });
+                    setKeywordInputByEvId(prev => ({ ...prev, [ev.id]: "" }));
+                  }
+                  setShowKeywordInputForEvId(null);
+                } else if (e.key === "Escape") {
+                  setShowKeywordInputForEvId(null);
+                }
+              }}
+              placeholder="اكتب كلمة مفتاحية ثم اضغط Enter"
+              className="flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const kw = (keywordInputByEvId[ev.id] ?? "").trim();
+                if (kw) {
+                  updateEvidence(criterionId, ev.id, { keywords: [...(ev.keywords || []), kw] });
+                  setKeywordInputByEvId(prev => ({ ...prev, [ev.id]: "" }));
+                }
+                setShowKeywordInputForEvId(null);
+              }}
+              className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-700"
+            >
+              إضافة
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowKeywordInputForEvId(null)}
+              className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
+            >
+              إلغاء
             </button>
           </div>
         ) : (
-          <button type="button" onClick={() => {
-            const kw = prompt('أضف كلمة مفتاحية:');
-            if (kw?.trim()) updateEvidence(criterionId, ev.id, { keywords: [kw.trim()] });
-          }} className="text-[10px] text-muted-foreground hover:text-sky-600 transition-colors flex items-center gap-1 opacity-0 group-hover:opacity-100">
+          <button
+            type="button"
+            onClick={() => setShowKeywordInputForEvId(ev.id)}
+            className="text-[11px] text-muted-foreground hover:text-sky-600 transition-colors flex items-center gap-1 min-h-8"
+          >
             <Plus className="w-3 h-3" />إضافة كلمات مفتاحية
           </button>
         )}
@@ -2477,9 +3996,11 @@ export default function PerformanceEvidence() {
   // ======================================================================
   if (step === "select") {
     return (
-      <div className="min-h-screen pb-20 lg:pb-0 bg-gradient-to-b from-background to-muted/30 p-3 sm:p-4 md:p-8" dir="rtl">
-        <main className="max-w-5xl mx-auto">
-          <button type="button" onClick={() => navigate("/")} className="flex items-center gap-1.5 sm:gap-2 text-muted-foreground hover:text-foreground mb-5 sm:mb-8 transition-colors group">
+      <div className="min-h-screen overflow-x-hidden pb-24 lg:pb-10 bg-gradient-to-b from-background to-muted/30" dir="rtl">
+        <AppSidebar currentPath="/performance-evidence" />
+        <main className="lg:mr-72">
+          <div className="max-w-5xl mx-auto px-3 pt-16 pb-6 sm:px-4 sm:pt-16 md:px-8 lg:py-8">
+          <button type="button" onClick={() => navigate("/")} className="inline-flex min-h-11 items-center gap-1.5 sm:gap-2 px-2 text-muted-foreground hover:text-foreground mb-5 sm:mb-8 transition-colors group">
             <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform group-hover:-translate-x-1" /><span className="text-xs sm:text-sm">العودة للرئيسية</span>
           </button>
 
@@ -2495,23 +4016,24 @@ export default function PerformanceEvidence() {
               اختر وظيفتك لبدء إعداد ملف الإنجاز. يتضمن النظام ذكاء اصطناعي تفاعلي لتصنيف الشواهد وتعبئة النماذج تلقائياً.
             </p>
             <div className="flex items-center justify-center gap-2 mt-3 sm:mt-4">
-              <Badge variant="secondary" className="gap-1 sm:gap-1.5 py-1 sm:py-1.5 px-3 sm:px-4 text-[10px] sm:text-xs">
+              <Badge variant="secondary" data-testid="perf-ai-provider-badge" className="gap-1 sm:gap-1.5 py-1 sm:py-1.5 px-3 sm:px-4 text-[10px] sm:text-xs">
                 <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-violet-500" />
-                ذكاء اصطناعي مفعّل تلقائياً
+                {truthfulAiBadge.labelAr}
               </Badge>
             </div>
           </div>
 
           {/* جميع الوظائف - تصميم موحد */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-            {JOB_TYPES.map((job, i) => {
+            {JOB_TYPES.map((job) => {
               const Icon = job.icon;
               const standards = job.id === "teacher" ? STANDARDS :
                 job.id === "special_ed" ? SPECIAL_ED_STANDARDS :
+                job.id === "gifted" ? GIFTED_TEACHER_STANDARDS :
                 getStandardsForJob(job.id);
               const standardsCount = standards.length;
-              const indicatorsCount = standards.reduce((sum, s) => sum + s.items.reduce((si, item) => si + (item.subItems?.length || 0) + 1, 0), 0);
               const isTeacher = job.id === "teacher";
+              const jobModelStatus = getVersionedRoleStandardStatus(job.id);
               return (
                 <div key={job.id}
                   className={isTeacher ? "sm:col-span-2" : ""}>
@@ -2537,7 +4059,20 @@ export default function PerformanceEvidence() {
                                 موثق تربوياً ({coverageMatrixQuery.data?.verifiedStandards ?? 0}/{coverageMatrixQuery.data?.totalStandards ?? 11})
                               </Badge>
                             )}
-                            {!isTeacher && <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800 text-[9px]">نموذج سيرس (O009)</Badge>}
+                            {!isTeacher && (
+                              <Badge
+                                variant="outline"
+                                className={
+                                  jobModelStatus.officialScoringEnabled
+                                    ? "border-teal-300 bg-teal-50 text-teal-800 text-[9px]"
+                                    : "border-amber-300 bg-amber-50 text-amber-800 text-[9px]"
+                                }
+                              >
+                                {jobModelStatus.officialScoringEnabled
+                                  ? `نموذج رسمي معتمد (ص ${jobModelStatus.sourcePage ?? 14})`
+                                  : "تنظيم استرشادي"}
+                              </Badge>
+                            )}
                           </div>
                           <p className="text-[10px] sm:text-xs text-muted-foreground mb-1.5 sm:mb-2 line-clamp-2">{job.desc}</p>
                           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
@@ -2546,10 +4081,6 @@ export default function PerformanceEvidence() {
                                 <Badge variant="outline" className="text-[9px] sm:text-[10px] gap-0.5 sm:gap-1 py-0.5 px-2"
                                   style={{ borderColor: job.color + '40', color: job.color }}>
                                   <Sparkles className="w-2.5 h-2.5 sm:w-3 sm:h-3" />{standardsCount} معيار
-                                </Badge>
-                                <Badge variant="outline" className="text-[9px] sm:text-[10px] gap-0.5 py-0.5 px-2"
-                                  style={{ borderColor: job.color + '40', color: job.color }}>
-                                  {indicatorsCount} مؤشر
                                 </Badge>
                                 <Badge variant="outline" className="text-[9px] sm:text-[10px] gap-0.5 py-0.5 px-2"
                                   style={{ borderColor: job.color + '40', color: job.color }}>
@@ -2571,6 +4102,7 @@ export default function PerformanceEvidence() {
               );
             })}
           </div>
+          </div>
         </main>
       </div>
     );
@@ -2582,18 +4114,20 @@ export default function PerformanceEvidence() {
   if (step === "dashboard") {
 
     return (
-      <div className="min-h-screen pb-20 lg:pb-0 bg-background p-3 sm:p-4 md:p-6" dir="rtl">
+      <div className="min-h-screen overflow-x-hidden pb-24 lg:pb-10 bg-background" dir="rtl">
+        <AppSidebar currentPath="/performance-evidence" />
         <input type="file" aria-label="إضافة ملفات للمراجعة" ref={smartUploadRef} className="hidden" accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx" multiple onChange={handleSmartUpload} />
-        <main className="max-w-6xl mx-auto">
+        <main className="lg:mr-72">
+          <div className="max-w-6xl mx-auto px-3 pt-16 pb-6 sm:px-4 sm:pt-16 md:px-6 lg:py-6">
 
           {/* ===== Header Bar - Mobile Optimized ===== */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 mb-4 sm:mb-6 bg-card/80 backdrop-blur-sm rounded-xl p-2.5 sm:p-3 border border-border/40 shadow-sm">
             <div className="flex items-center gap-1.5 sm:gap-2">
-              <Button variant="ghost" size="sm" onClick={() => { clearStorageState(); setStep("select"); }} className="gap-1 sm:gap-1.5 text-muted-foreground hover:text-foreground text-xs sm:text-sm h-8 sm:h-9 px-2 sm:px-3">
+              <Button variant="ghost" size="sm" onClick={() => { clearStorageState(); setStep("select"); }} className="gap-1 sm:gap-1.5 text-muted-foreground hover:text-foreground text-xs sm:text-sm min-h-11 sm:min-h-9 sm:h-9 px-2.5 sm:px-3">
                 <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />تغيير الوظيفة
               </Button>
               <div className="w-px h-4 sm:h-5 bg-border/60" />
-              <Button variant="ghost" size="sm" onClick={saveReport} disabled={isSaving} className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 px-2 sm:px-3">
+              <Button variant="ghost" size="sm" onClick={saveReport} disabled={isSaving} className="gap-1 sm:gap-1.5 text-xs sm:text-sm min-h-11 sm:min-h-9 sm:h-9 px-2.5 sm:px-3">
                 {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
                 <span className="hidden xs:inline">{isSaving ? "جاري الحفظ..." : "حفظ"}</span>
               </Button>
@@ -2630,7 +4164,7 @@ export default function PerformanceEvidence() {
                 <span className="text-base sm:text-xl font-black" style={{ color: coverageColor }}>{percentage}%</span>
                 <span className="text-[10px] sm:text-xs font-medium" style={{ color: coverageColor }}>تغطية البنود بالشواهد</span>
               </div>
-              <Button onClick={() => setStep("final-review")} size="sm" className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 px-2.5 sm:px-3">
+              <Button onClick={() => setStep("final-review")} size="sm" className="gap-1 sm:gap-1.5 text-xs sm:text-sm min-h-11 sm:min-h-9 sm:h-9 px-3">
                 <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" /><span className="hidden sm:inline">ملخص الشواهد</span><span className="sm:hidden">الملخص</span>
               </Button>
             </div>
@@ -2648,19 +4182,332 @@ export default function PerformanceEvidence() {
                 <h1 className="text-lg sm:text-xl md:text-2xl font-black text-foreground truncate" style={{ fontFamily: "var(--font-heading)" }}>
                   {selectedJob?.title}
                 </h1>
-                {selectedJob && selectedJob.id !== "teacher" && (
-                  <p className="text-[10px] sm:text-xs text-amber-700 font-semibold mt-0.5">
-                    {getRoleStandardPackStatus(selectedJob.id).sourceNoteAr}
+                {selectedJob && activeRoleVersionedStatus && (
+                  <p className={`text-[10px] sm:text-xs font-semibold mt-0.5 ${activeRoleVersionedStatus.officialScoringEnabled ? "text-teal-700" : "text-amber-700"}`}>
+                    {activeRoleVersionedStatus.sourceNoteAr}
                   </p>
                 )}
                 {selectedJob?.hasStandards && (
                   <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5 truncate">
-                    {selectedJob.id === "teacher" ? "نظام المعايير الرسمي · " : "عناصر استرشادية · "}
-                    {indicatorsCoverage?.covered || 0}/{indicatorsCoverage?.total || 0} بند مغطى
+                    {activeRoleVersionedStatus?.officialScoringEnabled ? "نموذج الأداء المعتمد · " : "عناصر استرشادية · "}
+                    {separateCoverageMetrics.executionReadyCriteriaCount}/{separateCoverageMetrics.totalCriteria} معيارًا بتطبيق موثّق ·{" "}
+                    {separateCoverageMetrics.internallyApprovedCriteriaCount}/{separateCoverageMetrics.totalCriteria} معتمد داخليًا
                   </p>
                 )}
               </div>
             </div>
+
+            {/* A40: تنبيه تعارض إصدار السحابة عند تعديل متزامن */}
+            {draftConflictMessage && (
+              <div role="alert" className="mt-3 rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold">{draftConflictMessage}</span>
+                <Button size="sm" variant="outline" onClick={() => { setDraftConflictMessage(null); void perfEvidenceQuery.refetch(); }}>
+                  تحديث من الخادم
+                </Button>
+              </div>
+            )}
+
+            {/* R74-E05: تنبيه صريح عند تعذر التخزين المحلي على الجهاز دون ادعاء الحفظ */}
+            {localStorageFailureFiles.length > 0 && (
+              <div role="alert" data-testid="perf-storage-failure-banner" className="mt-3 rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-950 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-extrabold">تعذر تثبيت بعض المرفقات في التخزين المحلي للجهاز (لم تُحفظ للاستعادة التلقائية):</p>
+                  <p className="mt-0.5 text-[11px]">{localStorageFailureFiles.join("، ")} — أفرغ مساحة المتصفح أو اضغط «حفظ» للرفع السحابي قبل إغلاق الصفحة.</p>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setLocalStorageFailureFiles([])}>
+                  إخفاء بعد المعالجة
+                </Button>
+              </div>
+            )}
+
+            {/* R74-E11 & R74-E08 & K04: لوحة «وش عندي؟ وش ناقصني؟ وش أسوي الحين؟» + ملاحظات الإرجاع + 3 بدايات واضحة فوق خط الطي */}
+            <div data-testid="perf-quick-starts-above-fold" className="mt-3 rounded-xl border border-teal-200/70 bg-teal-50/40 p-3 space-y-2.5">
+              {(() => {
+                const returnedItems: Array<{ criterionIndex: number; criterionId: string; criterionTitle: string; ev: EvidenceItem }> = [];
+                allCriteria.forEach((c, cIdx) => {
+                  (criteriaData[c.id]?.evidences ?? []).forEach(ev => {
+                    if (ev.internalApprovalDecision === "returned" || ev.verificationStatus === "rejected_relevance" || ev.lifecycleStatus === "returned") {
+                      returnedItems.push({ criterionIndex: cIdx, criterionId: c.id, criterionTitle: c.title, ev });
+                    }
+                  });
+                });
+                const topMissingIndex = allCriteria.findIndex(
+                  c => criterionEvidenceCoverage(criteriaData[c.id]?.evidences, {
+                    criterionId: c.id,
+                    criterionTitle: c.title,
+                    allCriteria,
+                    criteriaData,
+                  }).count === 0,
+                );
+                const topMissing = topMissingIndex >= 0 ? allCriteria[topMissingIndex] : null;
+                const remainingCount = Math.max(0, separateCoverageMetrics.totalCriteria - separateCoverageMetrics.executionReadyCriteriaCount);
+
+                return (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                      <div className="rounded-lg border border-teal-200/80 bg-white p-2.5">
+                        <p className="font-extrabold text-teal-950">وش عندي؟</p>
+                        <p className="mt-0.5 text-[11px] text-slate-700">
+                          <strong>{separateCoverageMetrics.executionReadyCriteriaCount}/{separateCoverageMetrics.totalCriteria}</strong> تنفيذ موثّق ·{" "}
+                          <strong>{separateCoverageMetrics.supportingOnlyCriteriaCount}</strong> مساند فقط ·{" "}
+                          <strong>{separateCoverageMetrics.internallyApprovedCriteriaCount}</strong> معتمد داخليًا
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-amber-200/80 bg-white p-2.5">
+                        <p className="font-extrabold text-amber-950">وش ناقصني؟</p>
+                        <p className="mt-0.5 text-[11px] text-slate-700">
+                          {returnedItems.length > 0
+                            ? `${returnedItems.length} شاهد أُعيد بملاحظة من المدير · و${remainingCount} بند بدون تنفيذ موثّق`
+                            : remainingCount > 0
+                              ? `يتبقى ${remainingCount} من ${separateCoverageMetrics.totalCriteria} بندًا تحتاج شاهد تنفيذ مؤرخًا`
+                              : `جميع البنود (${separateCoverageMetrics.totalCriteria}/${separateCoverageMetrics.totalCriteria}) مغطاة بشواهد تنفيذ`}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-sky-200/80 bg-white p-2.5">
+                        <p className="font-extrabold text-sky-950">وش أسوي الحين؟</p>
+                        {returnedItems.length > 0 ? (
+                          <button
+                            type="button"
+                            data-testid="jump-to-returned-evidence-btn"
+                            onClick={() => {
+                              const first = returnedItems[0]!;
+                              setCurrentCriterionIndex(first.criterionIndex);
+                              setExpandedSubEvidence(first.ev.subEvidenceId || null);
+                              setSelectedEvidenceId(first.ev.id);
+                              setStep("criterion-detail");
+                            }}
+                            className="mt-0.5 text-right text-[11px] font-bold text-red-700 hover:underline cursor-pointer"
+                          >
+                            صحّح الشاهد المعاد في «{returnedItems[0]!.criterionTitle}» ← الانتقال مباشرة لموضع الملاحظة
+                          </button>
+                        ) : topMissing ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCurrentCriterionIndex(topMissingIndex);
+                              setStep("criterion-detail");
+                            }}
+                            className="mt-0.5 text-right text-[11px] font-bold text-teal-800 hover:underline cursor-pointer"
+                          >
+                            أول معيار يحتاج شاهد تطبيق: {topMissing.title}
+                          </button>
+                        ) : (
+                          <span className="mt-0.5 block text-[11px] font-bold text-emerald-800">
+                            راجع ملفك ثم احفظه للمراجعة أو التصدير
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {returnedItems.length > 0 && (
+                      <div role="alert" data-testid="perf-returned-items-summary" className="rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs text-red-950 space-y-1.5">
+                        <p className="font-extrabold">شواهد أُعيدت للتعديل من المراجع ({returnedItems.length}):</p>
+                        {returnedItems.slice(0, 3).map(item => (
+                          <div key={item.ev.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-red-200 bg-white px-2.5 py-1.5">
+                            <div className="min-w-0">
+                              <span className="font-bold">{item.criterionTitle}</span>
+                              <span className="mx-1 text-red-400">·</span>
+                              <span className="text-[11px] text-red-900">{item.ev.reviewerNote || "يرجى مراجعة الشاهد وتصحيحه"}</span>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-8 border-red-300 text-red-800 hover:bg-red-50 text-[11px]"
+                              onClick={() => {
+                                setCurrentCriterionIndex(item.criterionIndex);
+                                setExpandedSubEvidence(item.ev.subEvidenceId || null);
+                                setSelectedEvidenceId(item.ev.id);
+                                setStep("criterion-detail");
+                              }}
+                            >
+                              الانتقال إلى موضع الملاحظة
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => smartUploadRef.current?.click()}
+                  className="justify-start gap-1.5 bg-white text-xs min-h-11"
+                >
+                  <Upload className="h-3.5 w-3.5 text-teal-700" />
+                  <span>عندي شواهد وأبي أصنفها<span className="sr-only"> (عندي شواهد وأريد تصنيفها)</span></span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const topIdx = allCriteria.findIndex(c => criterionEvidenceCoverage(criteriaData[c.id]?.evidences, {
+                      criterionId: c.id,
+                      criterionTitle: c.title,
+                      allCriteria,
+                      criteriaData,
+                    }).count === 0);
+                    setCurrentCriterionIndex(topIdx >= 0 ? topIdx : 0);
+                    setStep("criterion-detail");
+                  }}
+                  className="justify-start gap-1.5 bg-white text-xs min-h-11"
+                >
+                  <ClipboardCheck className="h-3.5 w-3.5 text-teal-700" />
+                  <span>نفذت عملًا وأبي أوثقه<span className="sr-only"> (نفذت عملًا وأريد توثيقه)</span></span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setCurrentCriterionIndex(0);
+                    setStep("criterion-detail");
+                  }}
+                  className="justify-start gap-1.5 bg-white text-xs min-h-11"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-violet-600" />
+                  <span>أحتاج أجهز شاهد<span className="sr-only"> (أحتاج مساعدة لإعداد الشواهد)</span></span>
+                </Button>
+              </div>
+            </div>
+
+            {/* X005: شريط نطاق العمل الصريح (شخصي معزول افتراضيًا — لا يُفرض orgs[0] تلقائيًا) */}
+            <div
+              data-testid="perf-workspace-scope-bar"
+              className="mt-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-xs text-slate-800"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold">
+                  <Building2 className="h-4 w-4 text-teal-700 shrink-0" />
+                  <span>
+                    نطاق الملف:{" "}
+                    {workspaceScope.mode === "school" && workspaceScope.organizationName
+                      ? `مدرسة محددة (${workspaceScope.organizationName})`
+                      : "مساحة شخصية معزولة"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkspaceScope(prev =>
+                        resolveExplicitWorkspaceScope({
+                          requestedMode: "personal",
+                          requestedOrgId: null,
+                          organizations: Array.isArray(orgsQuery.data) ? orgsQuery.data : [],
+                          academicYear: prev.academicYear || personalInfo.year,
+                          academicTerm: prev.academicTerm || personalInfo.semester,
+                          assignmentLabel: prev.assignmentLabel,
+                        }),
+                      );
+                      // A04 & A38: Detach prior scope's workItemId & sync map so switching scopes never overwrites another scope
+                      setCoreWorkId(null);
+                      setSyncedEvidenceAssetIds({});
+                      setSyncedEvidenceSnapshots({});
+                    }}
+                    className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      workspaceScope.mode === "personal"
+                        ? "border-teal-600 bg-teal-600 text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    شخصي معزول
+                  </button>
+                  {isAuthenticated && Array.isArray(orgsQuery.data) && orgsQuery.data.length > 0 && (
+                    <select
+                      aria-label="اختيار مدرسة محددة للملف"
+                      value={workspaceScope.mode === "school" && workspaceScope.organizationId ? String(workspaceScope.organizationId) : ""}
+                      onChange={(e) => {
+                        const rawId = Number(e.target.value);
+                        const orgList = Array.isArray(orgsQuery.data) ? orgsQuery.data : [];
+                        const nextScope = resolveExplicitWorkspaceScope({
+                          requestedMode: rawId > 0 ? "school" : "personal",
+                          requestedOrgId: rawId > 0 ? rawId : null,
+                          organizations: orgList,
+                          academicYear: personalInfo.year,
+                          academicTerm: personalInfo.semester,
+                          assignmentLabel: workspaceScope.assignmentLabel,
+                        });
+                        setWorkspaceScope(nextScope);
+                        // A04 & A38: Detach prior scope's workItemId & sync map when switching school
+                        setCoreWorkId(null);
+                        setSyncedEvidenceAssetIds({});
+                        setSyncedEvidenceSnapshots({});
+                        if (nextScope.mode === "school" && nextScope.organizationName) {
+                          setPersonalInfo(prev => ({ ...prev, school: nextScope.organizationName }));
+                        }
+                      }}
+                      className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
+                    >
+                      <option value="">ربط بمدرسة محددة (اختياري)...</option>
+                      {orgsQuery.data.map(org => (
+                        <option key={org.id} value={String(org.id)}>
+                          {org.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-600">
+                يبقى ملف الأداء الشخصي معزولًا افتراضيًا ولا يُستورد اسم مدرسة أو مدير تلقائيًا إلا عند اختيارك الصريح لمدرسة محددة.
+              </p>
+            </div>
+
+            {/* A37: شريط حماية التقديرات التاريخية المجمدة */}
+            {modelVersionLock.isHistoricalLocked && (
+              <div
+                role="status"
+                data-testid="perf-historical-version-lock"
+                className="mt-3 rounded-xl border border-amber-400 bg-amber-50 p-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-extrabold">{modelVersionLock.bannerTitleAr}</p>
+                  <p className="text-[11px] text-amber-900">{modelVersionLock.bannerDetailAr}</p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="min-h-[38px] border-amber-500 bg-white text-amber-950 hover:bg-amber-100 text-xs font-bold"
+                  onClick={startFreshEd2RatingsDraft}
+                >
+                  إنشاء مسودة جديدة بالإصدار الثاني
+                </Button>
+              </div>
+            )}
+
+            {/* A50: شريط حالة القالب المثبت (يفصل فشل الجلب عن حذف القالب ويتيح ترقية اختيارية) */}
+            {themeResolution.statusNoticeAr && (
+              <div
+                role="status"
+                data-testid="perf-theme-pin-banner"
+                className="mt-3 rounded-xl border border-sky-300 bg-sky-50 p-3 text-xs text-sky-950 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>{themeResolution.statusNoticeAr}</span>
+                {themeResolution.upgradeAvailable && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="min-h-[36px] border-sky-400 bg-white text-sky-900 hover:bg-sky-100 text-xs font-bold"
+                    onClick={() => {
+                      if (themeResolution.upgradeAvailable) {
+                        applyAndPinTheme(themeResolution.upgradeAvailable);
+                        toast.success("تمت ترقية تصميم المسودة إلى الإصدار الأحدث من القالب.");
+                      }
+                    }}
+                  >
+                    تطبيق التحديث الجديد للقالب
+                  </Button>
+                )}
+              </div>
+            )}
 
             <div
               data-testid="perf-core-sync-panel"
@@ -2691,7 +4538,7 @@ export default function PerformanceEvidence() {
                   <div className="rounded-lg border border-teal-200/60 bg-white/80 px-2.5 py-2">
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
                       <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
-                      <span>التقدير الذاتي الموزون ({TEACHER_PERFORMANCE_MODEL.version} · {TEACHER_PERFORMANCE_MODEL.criteria.length} عنصرًا)</span>
+                      <span>التقدير الذاتي الموزون (الإصدار الثاني المعتمد · {activeRoleVersionedStatus?.criteriaCount ?? allCriteria.length} عنصرًا)</span>
                     </div>
                     <p className="mt-0.5 text-xs font-bold text-teal-900">
                       {selfEstimate
@@ -2748,14 +4595,37 @@ export default function PerformanceEvidence() {
                 </div>
               </div>
 
-              <p className="mb-3 text-xs leading-6 text-muted-foreground">عند طلب الاقتراح يُرسل اسم الملف ووصفه وسياق المعايير وأمثلة التصنيف المعتمدة إلى المزود بعد تنقيح النصوص؛ لا تُرسل معاينة الصورة أو الفيديو ويبقى الأصل محليًا. راجع اسم الملف قبل اختياره؛ والتصنيف اليدوي متاح.</p>
-              {aiAccess.data?.available === false && <p role="status" className="mb-3 text-sm text-amber-700">{aiAccess.data.requiresSignIn ? <>للاقتراحات الذكية <a href={getLoginUrl()} className="underline">سجّل الدخول</a>. يمكنك متابعة التصنيف والكتابة يدويًا.</> : "المساعدة الذكية غير متاحة حاليًا؛ الإدخال اليدوي وقائمة المراجعة متاحان."}</p>}
+              <p className="mb-3 text-xs leading-6 text-muted-foreground">يقرأ النظام محتوى الملفات النصية والمستندات الرقمية (PDF / Word / عروض / جداول) لاستخراج مقتطف داعم ومؤشر ثقة مفسّر قبل اعتمادك، ويمتنع عن التخمين للصور الممسوحة دون نص؛ ويبقى الأصل محفوظًا محليًا والتصنيف اليدوي متاحًا دائمًا.</p>
+              {!truthfulAiBadge.available && (
+                <p role="status" className="mb-3 text-sm text-amber-700">
+                  {aiAccess.data?.requiresSignIn ? (
+                    <>للاقتراحات الذكية <a href={getLoginUrl()} className="underline">سجّل الدخول</a>. يمكنك متابعة التصنيف والكتابة يدويًا.</>
+                  ) : (
+                    truthfulAiBadge.labelAr
+                  )}
+                </p>
+              )}
+              {isSmartUploading && batchAbortRef.current && (
+                <div className="mb-3 flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                  <span>جارٍ معالجة الدفعة ضمن حدود معدل الطلبات؛ جميع الملفات محفوظة محليًا.</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => batchAbortRef.current?.abort()}
+                  >
+                    إلغاء بقية الدفعة
+                  </Button>
+                </div>
+              )}
               <LegacyUploadNotice />
               <EvidenceClassificationReview
                 items={loadedPendingKey === pendingStorageKey ? pendingEvidence : []}
                 criteria={allCriteria.map(criterion => ({ ...criterion, subEvidences: [...criterion.subEvidences, ...(criteriaData[criterion.id]?.customSubEvidences ?? [])] }))}
                 onConfirm={(id, criterionId, subEvidenceId) => { void confirmEvidenceProposal(id, criterionId, subEvidenceId); }}
                 onReject={rejectEvidenceProposal}
+                onRetry={(id) => { void retryPendingEvidenceClassification(id); }}
               />
               {/* شريط تقدم التصنيف الذكي */}
               {uploadProgress && (
@@ -2830,13 +4700,60 @@ export default function PerformanceEvidence() {
                 </div>
               )}
 
+              {/* A05/A06/A59: لوحة المقاييس المنفصلة بمقامات واضحة (لا تدمج المساند مع التنفيذ ولا تعد بـ 5/5) */}
+              <div
+                data-testid="perf-separate-coverage-metrics"
+                className="mb-3 sm:mb-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5"
+              >
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-lg border border-teal-200 bg-white p-2.5">
+                    <div className="text-[11px] font-bold text-teal-900">التنفيذ الموثق</div>
+                    <div className="mt-0.5 text-base font-black text-teal-700">
+                      {separateCoverageMetrics.executionReadyCriteriaCount}/{separateCoverageMetrics.totalCriteria}
+                      <span className="mr-1 text-[11px] font-semibold">({separateCoverageMetrics.executionReadyPercent}%)</span>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">شواهد تطبيق قابلة للعرض</div>
+                  </div>
+                  <div className="rounded-lg border border-blue-200 bg-white p-2.5">
+                    <div className="text-[11px] font-bold text-blue-900">مواد مساندة فقط</div>
+                    <div className="mt-0.5 text-base font-black text-blue-700">
+                      {separateCoverageMetrics.supportingOnlyCriteriaCount}/{separateCoverageMetrics.totalCriteria}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">أوراق عمل وخطط قبل التطبيق</div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                    <div className="text-[11px] font-bold text-slate-800">المربوط الكلي</div>
+                    <div className="mt-0.5 text-base font-black text-slate-800">
+                      {separateCoverageMetrics.linkedCriteriaCount}/{separateCoverageMetrics.totalCriteria}
+                      <span className="mr-1 text-[11px] font-semibold">({separateCoverageMetrics.linkedCoveragePercent}%)</span>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">جميع البنود ذات الارتباط</div>
+                  </div>
+                  <div className="rounded-lg border border-amber-200 bg-white p-2.5">
+                    <div className="text-[11px] font-bold text-amber-900">الاعتماد الداخلي</div>
+                    <div className="mt-0.5 text-base font-black text-amber-700">
+                      {separateCoverageMetrics.internallyApprovedCriteriaCount}/{separateCoverageMetrics.totalCriteria}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">قرار مراجعة داخلي منفصل</div>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-600">{separateCoverageMetrics.selfEstimate.disclaimerAr}</p>
+                {lastSyncSummary && (
+                  <p role="status" className="text-[11px] font-semibold text-teal-900">
+                    حالة آخر مزامنة: {lastSyncSummary.messageAr}
+                  </p>
+                )}
+              </div>
+
               {/* شريط التقدم العام */}
               <div className="mb-3 sm:mb-4">
                 <div className="flex items-center justify-between text-xs sm:text-sm mb-1.5 sm:mb-2">
-                  <span className="font-bold" style={{ color: coverageColor }}>{gapAnalysis.percentage}% تغطية</span>
-                  <span className="text-[10px] sm:text-xs text-muted-foreground">{gapAnalysis.totalEvidences} شاهد مرفوع</span>
+                  <span className="font-bold" style={{ color: coverageColor }}>
+                    {separateCoverageMetrics.executionReadyPercent}% جاهزية تنفيذ ({separateCoverageMetrics.executionReadyCriteriaCount}/{separateCoverageMetrics.totalCriteria})
+                  </span>
+                  <span className="text-[10px] sm:text-xs text-muted-foreground">{gapAnalysis.totalEvidences} شاهد تنفيذي صالح</span>
                 </div>
-                <Progress value={gapAnalysis.percentage} className="h-2 sm:h-2.5" />
+                <Progress value={separateCoverageMetrics.executionReadyPercent} className="h-2 sm:h-2.5" />
               </div>
 
               {/* إحصائيات سريعة - Mobile Grid */}
@@ -2872,14 +4789,42 @@ export default function PerformanceEvidence() {
             </CardContent>
           </Card>
 
+          {/* مسار الإدخال السريع المباشر (عندي ملف / نفذت عملًا / أحتاج فكرة للتطبيق) */}
+          <EvidenceDraftEntry
+            jobId={selectedJob?.id}
+            allCriteria={allCriteria}
+            activeCriterionId={currentCriterion?.id ?? null}
+            onTriggerFileUpload={() => {
+              try { localStorage.setItem(STORAGE_PENDING_UPLOAD, "smart"); } catch {}
+              smartUploadRef.current?.click();
+            }}
+            onAddDraftEvidence={(criterionId, ev) => {
+              addEvidenceToCriterion(criterionId, ev);
+              setSelectedEvidenceId(ev.id);
+              const idx = allCriteria.findIndex(c => c.id === criterionId);
+              if (idx >= 0) setCurrentCriterionIndex(idx);
+              toast.success(
+                ev.selfDescriptionOnly
+                  ? "تم حفظ الوصف الذاتي الصادق (مع تنبيه بنقص المصدر المستقل)."
+                  : isSupportingOrUnappliedEvidence(ev)
+                    ? "تم حفظ الفكرة كمادة مساندة للتطبيق (لا تُحتسب تنفيذًا حتى يُوثّق التطبيق الفعلي)."
+                    : "تم حفظ توثيق العمل المنفّذ وربطه بالبند.",
+              );
+            }}
+          />
+
           {showAIAssistant && (
-            <div className="mb-4 sm:mb-6">
+            <div className="mb-4 sm:mb-6 space-y-2">
+              <div role="status" className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
+                <strong>سياق المساعد الذكي المربوط حاليًا:</strong>{" "}
+                {coupledAiContext.criterionName} ← {coupledAiContext.subEvidenceName} — {coupledAiContext.signalDisclosureAr}
+              </div>
               <AIAssistantPanel
                 context={{
-                  jobTitle: selectedJob?.title,
-                  criterionName: currentCriterion?.title,
-                  subEvidenceName: currentCriterion?.subEvidences?.[0]?.title,
-                  existingContent: currentCriterion ? criteriaData[currentCriterion.id]?.evidences?.[0]?.text : undefined,
+                  jobTitle: selectedJob?.title || coupledAiContext.jobTitle,
+                  criterionName: currentCriterion?.title || coupledAiContext.criterionName,
+                  subEvidenceName: coupledAiContext.subEvidenceName,
+                  existingContent: coupledAiContext.existingContent || undefined,
                 }}
               />
             </div>
@@ -2901,13 +4846,15 @@ export default function PerformanceEvidence() {
                   <SearchIcon className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                   <input
                     type="text"
+                    role="searchbox"
+                    aria-label="ابحث في الشواهد بالعنوان أو الوصف أو الكلمات المفتاحية"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="ابحث في الشواهد بالعنوان أو الوصف أو الكلمات المفتاحية..."
-                    className="w-full pr-10 pl-4 py-2.5 rounded-xl border border-border text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40"
+                    className="min-h-11 w-full pr-10 pl-11 py-2.5 rounded-xl border border-border text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40"
                   />
                   {searchQuery && (
-                    <button type="button" onClick={() => setSearchQuery("")} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+                    <button type="button" aria-label="مسح البحث" onClick={() => setSearchQuery("")} className="absolute left-1.5 top-1/2 -translate-y-1/2 inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground">
                       <X className="w-4 h-4" />
                     </button>
                   )}
@@ -2985,14 +4932,20 @@ export default function PerformanceEvidence() {
                 {allCriteria.map((criterion, index) => {
                   const data = criteriaData[criterion.id];
                   if (!data) return null;
-                  const { count: evidenceCount, status } = criterionEvidenceCoverage(data.evidences);
+                  const { count: evidenceCount, status } = criterionEvidenceCoverage(data.evidences, {
+                    criterionId: criterion.id,
+                    criterionTitle: criterion.title,
+                    allCriteria,
+                    criteriaData,
+                  });
                   const isCustom = criterion.id.startsWith("custom_main_");
                   const jobStandards = selectedJob?.id === "teacher" ? STANDARDS : (selectedJob ? getStandardsForJob(selectedJob.id) : []);
                   const hasStd = selectedJob?.hasStandards;
                   const standard = hasStd ? jobStandards.find(s => s.id === criterion.id) : null;
-                  const matrixRow = isTeacherFile
+                  const officialCrit = resolveOfficialCriterionById(selectedJob?.id, criterion.id);
+                  const matrixRow = isTeacherFile && officialCrit
                     ? coverageMatrixQuery.data?.rows?.find(
-                        r => r.standardKey === TEACHER_PERFORMANCE_MODEL.criteria[index]?.key,
+                        r => r.standardKey === officialCrit.key,
                       )
                     : undefined;
                   const isRowVerified = Boolean(
@@ -3069,9 +5022,17 @@ export default function PerformanceEvidence() {
                               {status === "partial" && <AlertTriangle className="w-3 h-3 text-amber-500" />}
                               {status === "missing" && <XCircle className="w-3 h-3 text-red-400" />}
                             </div>
-                            {/* Thumbnails مصغرة للشواهد */}
-                            {evidenceCount > 0 && (() => {
-                              const imageEvs = data.evidences.filter(e => e.type === 'image' && e.fileData && !e.fileData.startsWith('idb://'));
+                            {/* Thumbnails مصغرة للشواهد (تظهر أيضًا صور IndexedDB المحلية المحفوظة في مواضعها — R74-E05) */}
+                            {data.evidences.length > 0 && (() => {
+                              const imageEvs = data.evidences
+                                .filter(e => e.type === 'image' && e.fileData)
+                                .map(e => ({
+                                  ev: e,
+                                  src: e.fileData?.startsWith('idb://')
+                                    ? idbPreviewCache[e.fileData.slice(6)] ?? null
+                                    : e.fileData,
+                                }))
+                                .filter((x): x is { ev: EvidenceItem; src: string } => Boolean(x.src));
                               const fileEvs = data.evidences.filter(e => e.type === 'file');
                               const textEvs = data.evidences.filter(e => e.type === 'text');
                               const linkEvs = data.evidences.filter(e => e.type === 'link');
@@ -3080,8 +5041,8 @@ export default function PerformanceEvidence() {
                                 <div className="flex items-center gap-1.5 mt-2 flex-wrap">
                                   {/* مصغرات الصور */}
                                   {imageEvs.slice(0, 3).map((img, idx) => (
-                                    <div key={idx} className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg overflow-hidden border border-border/50 shrink-0">
-                                      <img src={img.fileData!} alt="" className="w-full h-full object-cover" />
+                                    <div key={img.ev.id || idx} className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg overflow-hidden border border-border/50 shrink-0">
+                                      <img src={img.src} alt={img.ev.fileName || ""} className="w-full h-full object-cover" />
                                     </div>
                                   ))}
                                   {imageEvs.length > 3 && (
@@ -3182,7 +5143,12 @@ export default function PerformanceEvidence() {
                   exportFileName={`تقرير_تقدم_${personalInfo.name || selectedJob?.title || "الأداء_الوظيفي"}`}
                   data={allCriteria.map((criterion) => {
                     const criterionData = criteriaData[criterion.id];
-                    const { count } = criterionEvidenceCoverage(criterionData?.evidences);
+                    const { count } = criterionEvidenceCoverage(criterionData?.evidences, {
+                      criterionId: criterion.id,
+                      criterionTitle: criterion.title,
+                      allCriteria,
+                      criteriaData,
+                    });
                     return {
                       subject: criterion.title.length > 16 ? `${criterion.title.slice(0, 16)}…` : criterion.title,
                       value: count > 0 ? 100 : 0,
@@ -3233,32 +5199,32 @@ export default function PerformanceEvidence() {
                       { key: "date", label: "تاريخ التقييم", placeholder: "مثال: ١٤٤٧/٠٦/١٥" },
                     ].map((field) => (
                       <div key={field.key}>
-                        <label className="block text-sm font-medium text-foreground mb-1.5">
+                        <label htmlFor={`perf-personal-${field.key}`} className="block text-sm font-medium text-foreground mb-1.5">
                           {field.label}
                           {(field as any).required && <span className="text-red-500 mr-1">*</span>}
                         </label>
-                        <input type="text" value={(personalInfo as any)[field.key]}
+                        <input id={`perf-personal-${field.key}`} type="text" value={(personalInfo as any)[field.key]}
                           onChange={(e) => setPersonalInfo((prev) => ({ ...prev, [field.key]: e.target.value }))}
                           placeholder={field.placeholder}
-                          className="w-full px-3 py-2.5 rounded-lg border border-border text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" />
+                          className="min-h-11 w-full px-3 py-2.5 rounded-lg border border-border text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" />
                       </div>
                     ))}
                   </div>
 
                   {/* حقل الموضوع */}
                   <div className="mt-4">
-                    <label className="block text-sm font-medium text-foreground mb-1.5">الموضوع</label>
-                    <input type="text" value={personalInfo.reportTitle}
+                    <label htmlFor="perf-personal-reportTitle" className="block text-sm font-medium text-foreground mb-1.5">الموضوع</label>
+                    <input id="perf-personal-reportTitle" type="text" value={personalInfo.reportTitle}
                       onChange={(e) => setPersonalInfo((prev) => ({ ...prev, reportTitle: e.target.value }))}
                       placeholder="شواهد الأداء الوظيفي"
-                      className="w-full px-3 py-2.5 rounded-lg border border-border text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" />
+                      className="min-h-11 w-full px-3 py-2.5 rounded-lg border border-border text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" />
                     <p className="text-[10px] text-muted-foreground mt-1">يظهر في الغلاف ورأس الصفحات (افتراضي: شواهد الأداء الوظيفي)</p>
                   </div>
 
                   {/* حقل الجهة / الإدارة */}
                   <div className="mt-4">
-                    <label className="block text-sm font-medium text-foreground mb-1.5">الجهة / الإدارة</label>
-                    <textarea value={personalInfo.department}
+                    <label htmlFor="perf-personal-department" className="block text-sm font-medium text-foreground mb-1.5">الجهة / الإدارة</label>
+                    <textarea id="perf-personal-department" value={personalInfo.department}
                       onChange={(e) => setPersonalInfo((prev) => ({ ...prev, department: e.target.value }))}
                       placeholder="المملكة العربية السعودية\nوزارة التعليم\nالإدارة العامة للتعليم بمنطقة..."
                       rows={3}
@@ -3268,13 +5234,13 @@ export default function PerformanceEvidence() {
 
                   {/* حقل شعار إضافي */}
                   <div className="mt-4">
-                    <label className="block text-sm font-medium text-foreground mb-1.5">شعار إضافي (اختياري)</label>
+                    <label htmlFor="perf-personal-extraLogo" className="block text-sm font-medium text-foreground mb-1.5">شعار إضافي (اختياري)</label>
                     <p className="text-[10px] text-muted-foreground mb-2">شعار إضافي يظهر بجانب شعار وزارة التعليم في التقارير (مثل شعار المدرسة أو الإدارة)</p>
                     <div className="flex items-center gap-3">
-                      <input type="text" value={personalInfo.extraLogo}
+                      <input id="perf-personal-extraLogo" type="text" value={personalInfo.extraLogo}
                         onChange={(e) => setPersonalInfo((prev) => ({ ...prev, extraLogo: e.target.value }))}
                         placeholder="رابط الشعار (URL)"
-                        className="flex-1 px-3 py-2.5 rounded-lg border border-border text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" />
+                        className="min-h-11 flex-1 px-3 py-2.5 rounded-lg border border-border text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" />
                       <label className="cursor-pointer px-3 py-2 rounded-lg border border-dashed border-primary/40 text-xs text-primary hover:bg-primary/5 transition-colors flex items-center gap-1.5">
                         <Upload className="w-3.5 h-3.5" />رفع صورة
                         <input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" className="hidden" onChange={(e) => {
@@ -3319,12 +5285,39 @@ export default function PerformanceEvidence() {
                   {/* تنبيه */}
                   <div className="mt-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start gap-2">
                     <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>جميع البيانات التي تدخلها هنا ستظهر تلقائياً في ملخص الشواهد وتقرير التغطية وملف PDF المصدّر والعرض الإلكتروني التفاعلي. شعار وزارة التعليم مرفق تلقائياً في جميع التقارير.</span>
+                    <span>جميع البيانات التي تدخلها هنا ستظهر تلقائياً في ملخص الشواهد وتقرير التغطية وملف PDF المصدّر والعرض الإلكتروني التفاعلي. الشعارات اختيارية بالكامل وتُرفع بإذن المدرسة فقط، ولا تُلحق المنصة أي شعار حكومي تلقائياً.</span>
                   </div>
                 </CardContent>
               </Card>
             </TabsContent>
           </Tabs>
+
+          {/* P2 Private Inbox: وارد الشواهد الخاص (بحث/تصفية/إعادة محاولة فردية للفشل) */}
+          <div className="mt-4">
+            <EvidenceInboxPanel
+              allCriteria={allCriteria}
+              criteriaData={criteriaData}
+              pendingItems={loadedPendingKey === pendingStorageKey ? pendingEvidence : []}
+              outboxEntries={syncOutbox}
+              isRetryingOutboxId={isRetryingOutboxId}
+              onRetryOutboxItem={(outboxId) => void handleRetryOutboxItem(outboxId)}
+              onRetryAllFailed={() => void handleRetryAllFailedOutbox()}
+              onOpenCriterion={(criterionId, subEvidenceId, evidenceId) => {
+                const idx = allCriteria.findIndex(c => c.id === criterionId);
+                if (idx >= 0) {
+                  setCurrentCriterionIndex(idx);
+                  if (subEvidenceId) setExpandedSubEvidence(subEvidenceId);
+                  if (evidenceId) setSelectedEvidenceId(evidenceId);
+                  setStep("criterion-detail");
+                }
+              }}
+              onTriggerUpload={() => {
+                try { localStorage.setItem(STORAGE_PENDING_UPLOAD, "smart"); } catch {}
+                smartUploadRef.current?.click();
+              }}
+            />
+          </div>
+          </div>
         </main>
       </div>
     );
@@ -3341,25 +5334,27 @@ export default function PerformanceEvidence() {
     const standard = isStandardBased ? jobStandardsDetail.find(s => s.id === currentCriterion.id) : null;
 
     return (
-      <div className="min-h-screen pb-20 lg:pb-0 bg-background p-3 sm:p-4 md:p-6" dir="rtl">
+      <div className="min-h-screen overflow-x-hidden pb-24 lg:pb-10 bg-background" dir="rtl">
+        <AppSidebar currentPath="/performance-evidence" />
         <input type="file" ref={fileInputRef} className="hidden" accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx" multiple onChange={handleFileUpload} />
         {/* Lightbox Overlay */}
         <>
           {lightboxImage && <LightboxOverlay src={lightboxImage} onClose={() => setLightboxImage(null)} />}
         </>
-        <main className="max-w-4xl mx-auto">
+        <main className="lg:mr-72">
+          <div className="max-w-4xl mx-auto px-3 pt-16 pb-6 sm:px-4 sm:pt-16 md:px-6 lg:py-6">
 
           {/* Header - Mobile Optimized */}
           <div className="flex items-center justify-between mb-4 sm:mb-5 gap-2">
             <div className="flex items-center gap-1.5 sm:gap-2">
-              <Button variant="outline" size="sm" onClick={() => setStep("dashboard")} className="text-xs sm:text-sm h-8 sm:h-9 px-2 sm:px-3">
+              <Button variant="outline" size="sm" onClick={() => setStep("dashboard")} className="text-xs sm:text-sm min-h-11 sm:min-h-9 sm:h-9 px-3">
                 <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5 sm:ml-1" /><span className="hidden sm:inline">العودة للبنود</span><span className="sm:hidden">البنود</span>
               </Button>
-              <div className="flex gap-0.5 sm:gap-1">
-                <Button variant="outline" size="icon" aria-label="البند السابق" className="h-8 w-8 sm:h-9 sm:w-9" disabled={currentCriterionIndex === 0}
-                  onClick={() => setCurrentCriterionIndex(i => i - 1)}><ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></Button>
-                <Button variant="outline" size="icon" aria-label="البند التالي" className="h-8 w-8 sm:h-9 sm:w-9" disabled={currentCriterionIndex === allCriteria.length - 1}
-                  onClick={() => setCurrentCriterionIndex(i => i + 1)}><ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></Button>
+              <div className="flex gap-1">
+                <Button variant="outline" size="icon" aria-label="البند السابق" className="min-h-11 min-w-11 h-11 w-11 sm:min-h-9 sm:min-w-9 sm:h-9 sm:w-9" disabled={currentCriterionIndex === 0}
+                  onClick={() => setCurrentCriterionIndex(i => i - 1)}><ArrowRight className="w-4 h-4" /></Button>
+                <Button variant="outline" size="icon" aria-label="البند التالي" className="min-h-11 min-w-11 h-11 w-11 sm:min-h-9 sm:min-w-9 sm:h-9 sm:w-9" disabled={currentCriterionIndex === allCriteria.length - 1}
+                  onClick={() => setCurrentCriterionIndex(i => i + 1)}><ArrowLeft className="w-4 h-4" /></Button>
               </div>
             </div>
             <Badge variant="secondary" className="text-[10px] sm:text-xs">{currentCriterionIndex + 1} / {allCriteria.length}</Badge>
@@ -3405,19 +5400,57 @@ export default function PerformanceEvidence() {
                     )}
                   </div>
                 </div>
-                {/* الدرجة - منفصلة على الجوال */}
-                <div className="flex items-center justify-between bg-muted/30 rounded-lg p-2.5 sm:p-3 border border-border/30">
-                  <label className="text-xs text-muted-foreground font-medium">التقدير الذاتي</label>
-                  <div className="flex gap-1 sm:gap-1.5">
+                {/* الدرجة - منفصلة على الجوال (A37: مقفلة للقراءة فقط للتقديرات التاريخية المؤرشفة) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 rounded-lg p-2.5 sm:p-3 border border-border/30">
+                  <div>
+                    <label className="text-xs text-muted-foreground font-medium block">التقدير الذاتي (استرشادي فقط)</label>
+                    {modelVersionLock.isHistoricalLocked && (
+                      <span className="text-[10px] font-semibold text-amber-800">مقفل للقراءة فقط — سجل تاريخي مؤرشف</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1 sm:gap-1.5" dir="rtl">
                     {[1, 2, 3, 4, 5].map((s) => (
-                      <button type="button" key={s} aria-label={`تقدير ذاتي ${s} من 5`} aria-pressed={data.score === s} onClick={(e) => { e.stopPropagation(); updateScore(currentCriterion.id, s); }}
-                        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg text-xs sm:text-sm font-bold transition-all ${data.score >= s ? 'bg-primary text-primary-foreground shadow-md' : 'bg-background text-muted-foreground hover:bg-muted/80 border border-border/50'}`}>{s}</button>
+                      <button type="button" key={s} disabled={modelVersionLock.isHistoricalLocked} aria-label={`تقدير ذاتي ${s} من 5`} aria-pressed={data.score === s} onClick={(e) => { e.stopPropagation(); updateScore(currentCriterion.id, s); }}
+                        className={`min-h-11 min-w-11 w-11 h-11 sm:w-10 sm:h-10 rounded-lg text-xs sm:text-sm font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed ${data.score >= s ? 'bg-primary text-primary-foreground shadow-md' : 'bg-background text-muted-foreground hover:bg-muted/80 border border-border/50'}`}>{s}</button>
                     ))}
                   </div>
                 </div>
               </div>
             </CardContent>
           </Card>
+
+          {/* P2: تفكيك الممارسة (4 أجزاء مستقلة + النص الرسمي المقتبس + سلم التقدير RTL + الإرشاد الداخلي + A57) */}
+          {selectedJob && (
+            <CriterionPracticeOutline
+              jobId={selectedJob.id}
+              criterionId={currentCriterion.id}
+              criterionTitle={currentCriterion.title}
+              evidences={data.evidences}
+            />
+          )}
+
+          {/* A52: المساعد الذكي المربوط بالبند الفرعي والشاهد النشط داخل تفاصيل البند */}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              السياق النشط: <strong className="text-foreground">{coupledAiContext.subEvidenceName}</strong>
+            </span>
+            <AIAssistantButton onClick={() => setShowAIAssistant((open) => !open)} isOpen={showAIAssistant} />
+          </div>
+          {showAIAssistant && (
+            <div className="mb-4 space-y-2">
+              <div role="status" className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
+                {coupledAiContext.signalDisclosureAr}
+              </div>
+              <AIAssistantPanel
+                context={{
+                  jobTitle: coupledAiContext.jobTitle,
+                  criterionName: coupledAiContext.criterionName,
+                  subEvidenceName: coupledAiContext.subEvidenceName,
+                  existingContent: coupledAiContext.existingContent || undefined,
+                }}
+              />
+            </div>
+          )}
 
           {isAuthenticated && (reusableGrantsQuery.data?.length ?? 0) > 0 && (
             <Card className="border-teal-200 bg-teal-50/40">
@@ -3493,9 +5526,29 @@ export default function PerformanceEvidence() {
                   onDrop={(e) => handleDrop(e, currentCriterion.id, sub.id)}
                   className={`overflow-hidden transition-all ${sub.isSubItem ? 'mr-6 sm:mr-8 border-r-2 border-r-primary/20' : ''} ${isExpanded ? 'border-primary/30 shadow-sm' : 'border-border/50'} ${isDropTarget ? 'border-2 border-dashed border-primary bg-primary/5 shadow-lg scale-[1.01]' : ''} ${draggedEvidence ? 'hover:border-primary/50' : ''}`}>
                   <div role="button" tabIndex={0} onClick={() => {
-                    setExpandedSubEvidence(isExpanded ? null : sub.id);
+                    const nextSubId = isExpanded ? null : sub.id;
+                    setExpandedSubEvidence(nextSubId);
+                    setSelectedEvidenceId(
+                      resolveStrictlyCoupledEvidence({
+                        selectedSubEvidenceId: nextSubId,
+                        selectedEvidenceId,
+                        evidences: data.evidences,
+                      })?.id ?? null,
+                    );
                   }}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setExpandedSubEvidence(isExpanded ? null : sub.id); }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        const nextSubId = isExpanded ? null : sub.id;
+                        setExpandedSubEvidence(nextSubId);
+                        setSelectedEvidenceId(
+                          resolveStrictlyCoupledEvidence({
+                            selectedSubEvidenceId: nextSubId,
+                            selectedEvidenceId,
+                            evidences: data.evidences,
+                          })?.id ?? null,
+                        );
+                      }
+                    }}
                     className={`w-full flex items-center justify-between p-3 sm:p-4 hover:bg-muted/30 transition-colors text-right cursor-pointer ${sub.isSubItem ? 'bg-muted/20' : ''}`}>
                     <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                       <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-sm shrink-0 ${
@@ -3553,11 +5606,114 @@ export default function PerformanceEvidence() {
                                     </Button>
                                   </div>
                                 </div>
+                                {(() => {
+                                  const evDiffs = fieldDiffsByEvidence[formEv.id];
+                                  const visibleDiffs = evDiffs
+                                    ? Object.values(evDiffs).filter(d => d.status !== "rejected")
+                                    : [];
+                                  if (visibleDiffs.length === 0) return null;
+                                  return (
+                                    <div
+                                      data-testid="ai-field-diff-review"
+                                      className="mb-3 rounded-lg border border-violet-200 bg-violet-50/70 p-3 space-y-2"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-xs font-bold text-violet-900">
+                                          مراجعة مقترحات الحقول قبل الاعتماد (لا يُستبدل نصك دون موافقتك)
+                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                          {visibleDiffs.some(d => d.status === "pending") && (
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              className="h-7 text-[11px]"
+                                              onClick={() => {
+                                                visibleDiffs
+                                                  .filter(d => d.status === "pending")
+                                                  .forEach(d => handleAcceptFieldDiff(currentCriterion.id, formEv.id, d.fieldId));
+                                              }}
+                                            >
+                                              قبول الكل
+                                            </Button>
+                                          )}
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-7 text-[11px]"
+                                            onClick={() =>
+                                              setFieldDiffsByEvidence(prev => {
+                                                const copy = { ...prev };
+                                                delete copy[formEv.id];
+                                                return copy;
+                                              })
+                                            }
+                                          >
+                                            إغلاق
+                                          </Button>
+                                        </div>
+                                      </div>
+                                      <div className="space-y-2">
+                                        {visibleDiffs.map(diff => (
+                                          <div key={diff.fieldId} className="rounded-md border border-violet-200/70 bg-background p-2 text-xs space-y-1">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <span className="font-bold text-foreground">{diff.label}</span>
+                                              <div className="flex items-center gap-1.5">
+                                                {diff.status === "pending" ? (
+                                                  <>
+                                                    <Button
+                                                      type="button"
+                                                      size="sm"
+                                                      className="h-7 text-[11px]"
+                                                      onClick={() => handleAcceptFieldDiff(currentCriterion.id, formEv.id, diff.fieldId)}
+                                                    >
+                                                      قبول
+                                                    </Button>
+                                                    <Button
+                                                      type="button"
+                                                      size="sm"
+                                                      variant="outline"
+                                                      className="h-7 text-[11px]"
+                                                      onClick={() => handleRejectFieldDiff(formEv.id, diff.fieldId)}
+                                                    >
+                                                      رفض
+                                                    </Button>
+                                                  </>
+                                                ) : (
+                                                  <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="h-7 text-[11px]"
+                                                    onClick={() => handleUndoFieldDiff(currentCriterion.id, formEv.id, diff.fieldId)}
+                                                  >
+                                                    تراجع لاستعادة نصك السابق
+                                                  </Button>
+                                                )}
+                                              </div>
+                                            </div>
+                                            {diff.previousValue && (
+                                              <p className="text-[11px] text-muted-foreground line-through">
+                                                السابق: {diff.previousValue}
+                                              </p>
+                                            )}
+                                            <p className="text-[11px] font-medium text-teal-900">
+                                              المقترح: {diff.proposedValue}
+                                            </p>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                  {sub.formFields.map((field: FormField) => (
+                                  {sub.formFields.map((field: FormField) => {
+                                    const fieldHtmlId = `perf-form-${formEv.id}-${field.id}`;
+                                    return (
                                     <div key={field.id} className={field.type === 'textarea' ? 'md:col-span-2' : ''}>
                                       <div className="flex items-center justify-between mb-1">
-                                        <label className="block text-xs font-medium text-foreground">
+                                        <label htmlFor={fieldHtmlId} className="block text-xs font-medium text-foreground">
                                           {field.label} {field.required && <span className="text-destructive">*</span>}
                                         </label>
                                         <div className="flex items-center gap-2">
@@ -3568,7 +5724,7 @@ export default function PerformanceEvidence() {
                                             </button>
                                           )}
                                           {field.type === 'textarea' && formEv.formData?.[field.id] && (
-                                            <button type="button" onClick={() => improveFieldText(currentCriterion.id, formEv.id, field.id, formEv.formData?.[field.id] || '')}
+                                            <button type="button" onClick={() => improveFieldText(currentCriterion.id, formEv.id, field.id, formEv.formData?.[field.id] || '', field.label)}
                                               disabled={aiLoading === `improve_${formEv.id}_${field.id}`}
                                               className="text-[10px] text-violet-600 hover:text-violet-700 flex items-center gap-1">
                                               {aiLoading === `improve_${formEv.id}_${field.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wand2 className="w-3 h-3" />}
@@ -3578,23 +5734,25 @@ export default function PerformanceEvidence() {
                                         </div>
                                       </div>
                                       {field.type === 'textarea' ? (
-                                        <textarea value={formEv.formData?.[field.id] || ''} onChange={(e) => updateFormField(currentCriterion.id, formEv.id, field.id, e.target.value)}
+                                        <textarea id={fieldHtmlId} value={formEv.formData?.[field.id] || ''} onChange={(e) => updateFormField(currentCriterion.id, formEv.id, field.id, e.target.value)}
                                           placeholder={field.placeholder} rows={3}
                                           className="w-full px-3 py-2 rounded-lg border border-border text-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary/20 bg-background" />
                                       ) : field.type === 'select' ? (
-                                        <select value={formEv.formData?.[field.id] || ''} onChange={(e) => updateFormField(currentCriterion.id, formEv.id, field.id, e.target.value)}
-                                          className="w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 bg-background">
+                                        <select id={fieldHtmlId} value={formEv.formData?.[field.id] || ''} onChange={(e) => updateFormField(currentCriterion.id, formEv.id, field.id, e.target.value)}
+                                          className="min-h-11 w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 bg-background">
                                           <option value="">اختر...</option>
                                           {field.options?.map(opt => <option key={opt} value={opt}>{opt}</option>)}
                                         </select>
                                       ) : (
-                                        <input type={field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'}
+                                        <input id={fieldHtmlId} type={field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'}
+                                          dir={field.type === 'date' ? 'ltr' : undefined}
                                           value={formEv.formData?.[field.id] || ''} onChange={(e) => updateFormField(currentCriterion.id, formEv.id, field.id, e.target.value)}
                                           placeholder={field.placeholder}
-                                          className="w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 bg-background" />
+                                          className={`min-h-11 w-full px-3 py-2.5 rounded-lg border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 bg-background ${field.type === 'date' ? 'text-right' : ''}`} />
                                       )}
                                     </div>
-                                  ))}
+                                    );
+                                  })}
                                   {/* الصفوف الديناميكية المضافة */}
                                   {formEv.formData && Object.keys(formEv.formData).filter(k => k.startsWith('dynamic_') && !k.startsWith('__label_')).map(fieldId => {
                                     const label = formEv.formData?.[`__label_${fieldId}`] || 'حقل إضافي';
@@ -4245,6 +6403,9 @@ export default function PerformanceEvidence() {
                       <Button size="sm" variant="outline" className="gap-1 text-xs h-7" onClick={() => exportSingleEvidence(previewCriterionId, previewSubId)}>
                         <Download className="w-3 h-3" />PDF
                       </Button>
+                      <Button size="sm" variant="outline" className="gap-1 text-xs h-7 border-sky-300 text-sky-800 hover:bg-sky-50" disabled={isExportingDocx} onClick={() => void handleExportDocx("single", previewCriterionId, previewSubId)}>
+                        {isExportingDocx ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileText className="w-3 h-3" />}Word
+                      </Button>
 
                       <Button size="sm" variant="outline" className="gap-1 text-xs h-7" onClick={() => { const el = document.getElementById(`single-preview-${previewSubId}`); if (el) printElement(`single-preview-${previewSubId}`); }}>
                         <Printer className="w-3 h-3" />طباعة
@@ -4262,7 +6423,7 @@ export default function PerformanceEvidence() {
                             {allThemes.map(t => {
                               const isSel = selectedTheme.id === t.id;
                               return (
-                                <button key={t.id} onClick={(e) => { setSelectedTheme(t); const parent = (e.currentTarget as HTMLElement).closest('.grid')?.parentElement; if (parent) parent.classList.add('hidden'); }}
+                                <button key={t.id} onClick={(e) => { applyAndPinTheme(t); const parent = (e.currentTarget as HTMLElement).closest('.grid')?.parentElement; if (parent) parent.classList.add('hidden'); }}
                                   className={`rounded-md border overflow-hidden text-right transition-all ${isSel ? 'border-primary ring-1 ring-primary/30 shadow-sm' : 'border-gray-200 hover:border-gray-400'}`}>
                                   <div className="h-10 w-full relative" style={{ background: t.headerBg === '#ffffff' ? '#f8fafb' : t.headerBg }}>
                                     <div className="h-3 w-full flex items-center justify-center gap-0.5" style={{ background: t.headerBg === '#ffffff' ? '#f0f4f8' : t.headerBg }}>
@@ -4664,11 +6825,13 @@ export default function PerformanceEvidence() {
                           }}>
                             {allMediaEvidences.map(ev => {
                               const qrData = getEvidenceRemoteUrl(ev);
-                              // عرض الصورة مباشرة إذا كانت متاحة (سواء base64 أو uploadedUrl)
-                              const hasDirectImage = ev.type === 'image' && (
-                                (ev.fileData && !ev.fileData.startsWith('idb://')) || qrData
-                              );
-                              const imageSrc = qrData || (ev.fileData && !ev.fileData.startsWith('idb://') ? ev.fileData : '');
+                              const resolvedLocalImg =
+                                ev.fileData?.startsWith('idb://')
+                                  ? idbPreviewCache[ev.fileData.slice(6)] ?? ''
+                                  : (ev.fileData || '');
+                              // عرض الصورة مباشرة إذا كانت متاحة (سواء base64 أو idb:// محلول محليًا أو uploadedUrl)
+                              const hasDirectImage = ev.type === 'image' && Boolean(resolvedLocalImg || qrData);
+                              const imageSrc = qrData || resolvedLocalImg;
                               // عرض كصورة إذا: displayAs === 'image' أو إذا لم يكن هناك uploadedUrl للباركود
                               const showAsImage = hasDirectImage && (ev.displayAs === 'image' || !qrData);
                               // عرض باركود فقط إذا كان هناك رابط فعلي (uploadedUrl أو link)
@@ -4804,19 +6967,20 @@ export default function PerformanceEvidence() {
           {/* Navigation */}
           <div className="flex items-center justify-between mt-4 sm:mt-6 gap-2">
             {currentCriterionIndex > 0 ? (
-              <Button variant="outline" size="sm" className="text-xs sm:text-sm h-8 sm:h-9" onClick={() => setCurrentCriterionIndex(i => i - 1)}>
+              <Button variant="outline" size="sm" className="min-h-11 text-xs sm:text-sm" onClick={() => setCurrentCriterionIndex(i => i - 1)}>
                 <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5 sm:ml-1" /><span className="hidden sm:inline">البند السابق</span><span className="sm:hidden">السابق</span>
               </Button>
             ) : <div />}
             {currentCriterionIndex < allCriteria.length - 1 ? (
-              <Button variant="outline" size="sm" className="text-xs sm:text-sm h-8 sm:h-9" onClick={() => setCurrentCriterionIndex(i => i + 1)}>
+              <Button variant="outline" size="sm" className="min-h-11 text-xs sm:text-sm" onClick={() => setCurrentCriterionIndex(i => i + 1)}>
                 <span className="hidden sm:inline">البند التالي</span><span className="sm:hidden">التالي</span><ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-0.5 sm:mr-1" />
               </Button>
             ) : (
-              <Button size="sm" className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9" onClick={() => setStep('final-review')}>
+              <Button size="sm" className="min-h-11 gap-1 sm:gap-1.5 text-xs sm:text-sm" onClick={() => setStep('final-review')}>
                 <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />ملخص الشواهد
               </Button>
             )}
+          </div>
           </div>
         </main>
       </div>
@@ -4832,7 +6996,7 @@ export default function PerformanceEvidence() {
       <div className="min-h-screen pb-20 lg:pb-0 bg-background p-4 md:p-6" dir="rtl">
         <main className="max-w-4xl mx-auto">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 sm:mb-5 gap-2">
-            <Button variant="outline" size="sm" onClick={() => setStep('dashboard')} className="text-xs sm:text-sm h-8 sm:h-9">
+            <Button variant="outline" size="sm" onClick={() => setStep('dashboard')} className="text-xs sm:text-sm min-h-11 sm:min-h-9 sm:h-9">
               <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5 sm:ml-1" /><span className="hidden sm:inline">العودة للبنود</span><span className="sm:hidden">رجوع</span>
             </Button>
             <div className="flex gap-1.5 sm:gap-2 flex-wrap">
@@ -4897,10 +7061,23 @@ export default function PerformanceEvidence() {
                 </div>
                 <div className="text-right space-y-1">
                   <p className="text-xs sm:text-sm text-muted-foreground">{reflectionSummary}</p>
-                  {isTeacherFile && !selfEstimate && <button type="button" className="text-xs underline"
-                    onClick={() => setPersonalInfo(prev => ({ ...prev, performanceModelVersion: TEACHER_PERFORMANCE_MODEL.version }))}>
-                    تطبيق أوزان الإصدار الثاني على هذه المسودة
-                  </button>}
+                  {isTeacherFile && !selfEstimate && (
+                    <button
+                      type="button"
+                      className="text-xs underline"
+                      onClick={() => {
+                        if (modelVersionLock.isHistoricalLocked) {
+                          startFreshEd2RatingsDraft();
+                        } else {
+                          setPersonalInfo(prev => ({ ...prev, performanceModelVersion: TEACHER_PERFORMANCE_MODEL.version }));
+                        }
+                      }}
+                    >
+                      {modelVersionLock.isHistoricalLocked
+                        ? "إنشاء مسودة جديدة بأوزان الإصدار الثاني (يحفظ السجل التاريخي)"
+                        : "تطبيق أوزان الإصدار الثاني على هذه المسودة"}
+                    </button>
+                  )}
                   {selfEstimate && <a className="text-xs underline" href={TEACHER_PERFORMANCE_MODEL.sourceUrl} target="_blank" rel="noreferrer">مرجع الأوزان · دليل الوزارة، الإصدار الثاني ص 14</a>}
                   <p className="text-xs sm:text-sm text-muted-foreground">الوظيفة: <strong className="text-foreground">{selectedJob?.title}</strong></p>
                   <p className="text-xs sm:text-sm text-muted-foreground">الاسم: <strong className="text-foreground">{personalInfo.name || '—'}</strong></p>
@@ -4990,7 +7167,7 @@ export default function PerformanceEvidence() {
                     const isInkSaver = t.id === 'builtin-ink-saver';
                     return (
                       <button key={t.id}
-                        onClick={() => setSelectedTheme(t)}
+                        onClick={() => applyAndPinTheme(t)}
                         className={`relative group rounded-lg border-2 p-0 overflow-hidden transition-all duration-200 text-right ${
                           isSelected ? 'border-primary shadow-md ring-2 ring-primary/20' : 'border-border hover:border-primary/40 hover:shadow-sm'
                         }`}
@@ -5099,8 +7276,8 @@ export default function PerformanceEvidence() {
                               <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ backgroundColor: td.accent || '#1a3a5c' }} />
                               <Button variant="ghost" size="sm" className="text-xs h-6 px-1.5"
                                 onClick={() => {
-                                  setSelectedTheme({ ...DEFAULT_THEME, ...td });
-                                  toast.success('تم تحميل الثيم المحفوظ');
+                                  applyAndPinTheme({ ...DEFAULT_THEME, ...td });
+                                  toast.success('تم تحميل الثيم المحفوظ وتثبيته للمسودة');
                                 }}>
                                 {ut.name}
                               </Button>
@@ -5225,7 +7402,7 @@ export default function PerformanceEvidence() {
           <div className="mb-3 sm:mb-4 bg-background rounded-xl shadow-sm border border-border sticky top-2 z-10">
             {/* الصف الأول: رجوع + PDF + مشاركة */}
             <div className="flex items-center justify-between p-2 sm:p-3 gap-2">
-              <Button variant="outline" size="sm" className="text-xs sm:text-sm h-8 sm:h-9 shrink-0" onClick={() => setStep('final-review')}>
+              <Button variant="outline" size="sm" className="text-xs sm:text-sm min-h-11 sm:min-h-9 sm:h-9 shrink-0" onClick={() => setStep('final-review')}>
                 <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5 sm:ml-1" /><span className="hidden sm:inline">العودة</span><span className="sm:hidden">رجوع</span>
               </Button>
               <div className="flex gap-1.5 sm:gap-2 items-center">
@@ -5233,6 +7410,11 @@ export default function PerformanceEvidence() {
                   {isExporting ? <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" /> : <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
                   <span className="hidden sm:inline">{isExporting ? (pdfProgress.total > 0 ? `تصدير ${pdfProgress.current}/${pdfProgress.total}` : 'جاري التصدير...') : 'تحميل PDF'}</span>
                   <span className="sm:hidden">PDF</span>
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void handleExportDocx("full")} disabled={isExportingDocx} className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 border-sky-300 text-sky-800 hover:bg-sky-50">
+                  {isExportingDocx ? <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" /> : <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+                  <span className="hidden sm:inline">{isExportingDocx ? "جارٍ التصدير..." : "تحميل Word"}</span>
+                  <span className="sm:hidden">Word</span>
                 </Button>
                 <Button size="sm" variant="outline" onClick={handleShareLink} aria-label="مشاركة" disabled={isSharing} className="gap-1 sm:gap-1.5 text-xs sm:text-sm h-8 sm:h-9 text-blue-600 border-blue-200 hover:bg-blue-50">
                   {isSharing ? <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" /> : <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
@@ -5261,7 +7443,7 @@ export default function PerformanceEvidence() {
                     {allThemes.map(t => {
                       const isSel = selectedTheme.id === t.id;
                       return (
-                        <button key={t.id} onClick={() => { setSelectedTheme(t); setShowTemplatePanel(false); }}
+                        <button key={t.id} onClick={() => { applyAndPinTheme(t); setShowTemplatePanel(false); }}
                           className={`rounded-md border overflow-hidden text-right transition-all ${isSel ? 'border-primary ring-1 ring-primary/30 shadow-sm' : 'border-gray-200 hover:border-gray-400'}`}>
                           <div className="h-12 w-full relative" style={{ background: t.headerBg === '#ffffff' ? '#f8fafb' : t.headerBg }}>
                             <div className="h-3.5 w-full flex items-center justify-center gap-0.5" style={{ background: t.headerBg === '#ffffff' ? '#f0f4f8' : t.headerBg }}>
@@ -5388,10 +7570,16 @@ export default function PerformanceEvidence() {
                         );
                       })}
                     </div>
-                    <Button size="sm" className="w-full gap-1.5" onClick={handleMultiExportPDF} disabled={isMultiExporting || multiExportSelected.size === 0}>
-                      {isMultiExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                      تصدير {multiExportSelected.size} بند في PDF واحد
-                    </Button>
+                    <div className="space-y-2">
+                      <Button size="sm" className="w-full gap-1.5" onClick={handleMultiExportPDF} disabled={isMultiExporting || multiExportSelected.size === 0}>
+                        {isMultiExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                        تصدير {multiExportSelected.size} بند في PDF واحد
+                      </Button>
+                      <Button size="sm" variant="outline" className="w-full gap-1.5 border-sky-300 text-sky-800 hover:bg-sky-50" onClick={() => void handleExportDocx("selective")} disabled={isExportingDocx || multiExportSelected.size === 0}>
+                        {isExportingDocx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+                        تصدير {multiExportSelected.size} بند في Word (DOCX)
+                      </Button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -6226,7 +8414,16 @@ export default function PerformanceEvidence() {
                             )}
                             {ev.type === 'image' && ev.fileData && (
                               ev.displayAs === 'image'
-                                ? <img src={ev.fileData.startsWith('idb://') ? '' : ev.fileData} alt="" style={{ maxHeight: '200px', borderRadius: '8px', border: '1px solid #E5E7EB' }} />
+                                ? (() => {
+                                    const imgState = resolveExportableImageState(ev);
+                                    return imgState.kind === "durable_url" ? (
+                                      <img src={imgState.src} alt={ev.fileName || "صورة شاهد"} style={{ maxHeight: '200px', objectFit: 'contain' as const, borderRadius: '8px', border: '1px solid #E5E7EB' }} />
+                                    ) : (
+                                      <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid #F59E0B', background: '#FEF3C7', color: '#92400E', fontSize: '0.75rem' }}>
+                                        {imgState.labelAr}
+                                      </div>
+                                    );
+                                  })()
                                 : <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                                     {ev.showBarcode !== false && getEvidenceRemoteUrl(ev) && <img src={generateQRDataURL(getEvidenceRemoteUrl(ev)!, 6)} alt="QR" style={{ width: '128px', height: '128px', borderRadius: '6px' }} />}
                                     <div>

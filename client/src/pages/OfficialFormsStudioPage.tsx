@@ -1,19 +1,29 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useLocation, useRoute } from "wouter";
 import {
+  AlertTriangle,
   ArrowRight,
+  Check,
+  ChevronDown,
+  Clock,
   CloudUpload,
   FileDown,
   FileText,
   ImagePlus,
   Layers,
+  Link2,
   Loader2,
+  MoreHorizontal,
   Palette,
   Printer,
   QrCode,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  Star,
   Trash2,
+  Undo2,
   Users,
   Wand2,
   X,
@@ -30,50 +40,284 @@ import OfficialA4Document, {
   type OfficialA4PhotoItem,
 } from "@/components/OfficialA4Document";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
 import { trpc } from "@/lib/trpc";
 import { toMutableFieldDefinitions } from "@/lib/tool-draft-storage";
-import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
 import {
+  buildAuthorizedEvidenceAssetUrl,
+  buildOfficialFormCloudDraftPayload,
+  buildOfficialFormStructuredSnapshot,
+  buildUnifiedDocxPayloadFromOfficialForm,
+  createStudioEditSequenceState,
+  evaluateOfficialFormPartialPhotoRestore,
+  markStudioProgrammaticBaseline,
+  observeStudioDraftRender,
+  OFFICIAL_PREVIEW_THUMB_MAX_CHARS,
+  restoreOfficialFormFromDraft,
+  ReportDocumentValidationError,
+} from "@shared/report-projection";
+import {
+  evaluateFormPhotoSlots,
+  evaluateFormThemeCompatibility,
+  getOfficialA4Theme,
   getOfficialFormBySlug,
+  getOfficialFormProfile,
+  hasObsoleteMinistryName,
   OFFICIAL_A4_THEMES,
+  OFFICIAL_DOCUMENT_FAMILY_SPECS,
   OFFICIAL_FORM_CATEGORIES,
   OFFICIAL_FORM_ROLES,
   OFFICIAL_FORMS_CATALOG,
+  resolveOfficialDocumentIntent,
   type OfficialA4ThemeId,
+  type OfficialDocumentIntent,
   type OfficialFormCategory,
   type OfficialFormDefinition,
   type OfficialFormRole,
   type OfficialFormSigner,
 } from "@shared/official-forms-catalog";
 
-async function compressImageLocally(file: File, maxDimension = 1200, quality = 0.82): Promise<string> {
-  return new Promise((resolve, reject) => {
+const RECENT_FORMS_STORAGE_KEY = "sers:official-forms:recent:v1";
+const FAVORITE_FORMS_STORAGE_KEY = "sers:official-forms:favorites:v1";
+const FORM_LOCAL_DRAFT_PREFIX = "sers:official-form-draft:v2:";
+
+type IntentFilterOption =
+  | "all"
+  | "activity_implementation_card"
+  | "activity_narrative_report"
+  | "teaching_strategy_report"
+  | "plc_lesson_research"
+  | "official_correspondence"
+  | "operational_record";
+
+const INTENT_FILTER_CHIPS: ReadonlyArray<{ id: IntentFilterOption; label: string }> = [
+  { id: "all", label: "كل الأغراض" },
+  { id: "activity_implementation_card", label: "بطاقة تنفيذ نشاط" },
+  { id: "activity_narrative_report", label: "تقرير نشاط سردي" },
+  { id: "teaching_strategy_report", label: "استراتيجية وزيارة" },
+  { id: "plc_lesson_research", label: "مجتمع تعلم / بحث درس / إجرائي" },
+  { id: "official_correspondence", label: "خطابات وقرارات رسمية" },
+  { id: "operational_record", label: "سجلات وتوجيه وصحة" },
+];
+
+type AiFieldProposal = {
+  key: string;
+  label: string;
+  previousValue: string;
+  proposedValue: string;
+  status: "pending" | "accepted" | "rejected";
+};
+
+type DeletedPhotoRecord = {
+  photo: OfficialA4PhotoItem;
+  index: number;
+};
+
+type LocalDraftEnvelope = {
+  themeId: OfficialA4ThemeId;
+  educationDepartment: string;
+  schoolName: string;
+  hijriDate: string;
+  academicTerm: string;
+  showMinistryLogo: boolean;
+  customTitle: string;
+  metaValues: Record<string, string>;
+  contentValues: Record<string, string>;
+  photos: OfficialA4PhotoItem[];
+  qrUrl: string;
+  qrLabel: string;
+  signers: OfficialFormSigner[];
+  savedWorkId: number | null;
+  savedRevision: number;
+  updatedAt: string;
+};
+
+function readStringArrayFromStorage(key: string): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStringArrayToStorage(key: string, items: string[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+function parsePositiveWorkIdFromSearch(): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get("workId");
+    if (!raw || !/^[1-9][0-9]*$/.test(raw)) return null;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+async function buildLightweightThumbnail(sourceDataUrl: string, maxDimension = 320, quality = 0.65): Promise<string | undefined> {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onerror = () => resolve(undefined);
+    img.onload = () => {
+      const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
+      const width = Math.max(1, Math.round(img.width * scale));
+      const height = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(undefined);
+        return;
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      const thumb = canvas.toDataURL("image/jpeg", quality);
+      resolve(thumb.length <= OFFICIAL_PREVIEW_THUMB_MAX_CHARS ? thumb : undefined);
+    };
+    img.src = sourceDataUrl;
+  });
+}
+
+async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+  return Array.from(new Uint8Array(digest))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function makeUploadIdempotencyKey(): string {
+  const rand = new Uint8Array(16);
+  crypto.getRandomValues(rand);
+  return `formphoto_${Array.from(rand, b => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...Array.from(bytes.subarray(i, i + chunk)));
+  }
+  return btoa(binary);
+}
+
+function dataUrlToBinaryImage(dataUrl: string, fallbackIdx: number): {
+  bytes: Uint8Array;
+  mimeType: "image/jpeg" | "image/png";
+  fileName: string;
+} {
+  const match = /^data:(image\/(?:jpeg|jpg|png));base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl.trim());
+  if (!match) {
+    throw new Error("صيغة الصورة غير مدعومة للرفع السحابي (يُقبل JPEG أو PNG فقط).");
+  }
+  const mimeType: "image/jpeg" | "image/png" =
+    match[1].toLowerCase() === "image/png" ? "image/png" : "image/jpeg";
+  const binStr = atob(match[2]);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+  const ext = mimeType === "image/png" ? "png" : "jpg";
+  return { bytes, mimeType, fileName: `official-photo-${fallbackIdx + 1}.${ext}` };
+}
+
+async function fetchAuthorizedPhotoAsDataUrl(assetUrl: string): Promise<string> {
+  const res = await fetch(assetUrl, { credentials: "include" });
+  if (!res.ok) {
+    throw new Error("تعذر قراءة الصورة الأصلية من التخزين السحابي المعتمد.");
+  }
+  const contentType = (res.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+  const mime = contentType === "image/png" ? "image/png" : "image/jpeg";
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return `data:${mime};base64,${bytesToBase64(buf)}`;
+}
+
+async function readOriginalImagePreserveBytes(file: File): Promise<{
+  dataUrl: string;
+  previewDataUrl?: string;
+  bytes: number;
+  mimeType: "image/jpeg" | "image/png";
+  width: number;
+  height: number;
+  sha256: string;
+}> {
+  const rawBuffer = new Uint8Array(await file.arrayBuffer());
+  const isJpeg = file.type === "image/jpeg" || /\.jpe?g$/i.test(file.name);
+  const isPng = file.type === "image/png" || /\.png$/i.test(file.name);
+
+  if (isJpeg || isPng) {
+    const mimeType: "image/jpeg" | "image/png" = isPng ? "image/png" : "image/jpeg";
+    const dataUrl = `data:${mimeType};base64,${bytesToBase64(rawBuffer)}`;
+    const dims = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("صيغة الصورة غير صالحة أو تالفة"));
+      img.onload = () => resolve({ width: img.naturalWidth || img.width, height: img.naturalHeight || img.height });
+      img.src = dataUrl;
+    });
+    const [sha256, previewDataUrl] = await Promise.all([
+      computeSha256Hex(rawBuffer),
+      buildLightweightThumbnail(dataUrl),
+    ]);
+    return {
+      dataUrl,
+      previewDataUrl,
+      bytes: rawBuffer.byteLength,
+      mimeType,
+      width: dims.width,
+      height: dims.height,
+      sha256,
+    };
+  }
+
+  // Convert unsupported browser image types (e.g. WebP) to lossless PNG once without cropping
+  const sourceUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("تعذر قراءة الصورة"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("صيغة الصورة غير مدعومة"));
-      img.onload = () => {
-        const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
-        const width = Math.max(1, Math.round(img.width * scale));
-        const height = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          reject(new Error("تعذر تهيئة ضغط الصورة"));
-          return;
-        }
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/jpeg", quality));
-      };
-      img.src = String(reader.result);
-    };
+    reader.onload = () => resolve(String(reader.result));
     reader.readAsDataURL(file);
   });
+  const converted = await new Promise<{ dataUrl: string; width: number; height: number }>((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error("صيغة الصورة غير مدعومة"));
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        reject(new Error("تعذر معالجة الصورة"));
+        return;
+      }
+      ctx.drawImage(img, 0, 0);
+      resolve({ dataUrl: canvas.toDataURL("image/png"), width: img.width, height: img.height });
+    };
+    img.src = sourceUrl;
+  });
+  const { bytes } = dataUrlToBinaryImage(converted.dataUrl, 0);
+  const [sha256, previewDataUrl] = await Promise.all([
+    computeSha256Hex(bytes),
+    buildLightweightThumbnail(converted.dataUrl),
+  ]);
+  return {
+    dataUrl: converted.dataUrl,
+    previewDataUrl,
+    bytes: bytes.byteLength,
+    mimeType: "image/png",
+    width: converted.width,
+    height: converted.height,
+    sha256,
+  };
 }
 
 function downloadBase64File(base64: string, filename: string, mimeType: string) {
@@ -89,37 +333,106 @@ function downloadBase64File(base64: string, filename: string, mimeType: string) 
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function matchesIntentFilter(intent: OfficialDocumentIntent, filter: IntentFilterOption): boolean {
+  if (filter === "all") return true;
+  if (filter === "plc_lesson_research") {
+    return intent === "plc_minutes" || intent === "lesson_study" || intent === "action_research";
+  }
+  if (filter === "teaching_strategy_report") {
+    return intent === "teaching_strategy_report" || intent === "classroom_visit_observation";
+  }
+  if (filter === "operational_record") {
+    return (
+      intent === "operational_record" ||
+      intent === "counseling_health_safety" ||
+      intent === "generic_meeting_minutes" ||
+      intent === "cover_divider"
+    );
+  }
+  return intent === filter;
+}
+
 export default function OfficialFormsStudioPage() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const [location, navigate] = useLocation();
   const [matchedSlug, slugParams] = useRoute("/forms/:slug");
 
-  const activeForm: OfficialFormDefinition | undefined = matchedSlug && slugParams?.slug
-    ? getOfficialFormBySlug(slugParams.slug)
-    : undefined;
+  const activeForm: OfficialFormDefinition | undefined =
+    matchedSlug && slugParams?.slug ? getOfficialFormBySlug(slugParams.slug) : undefined;
+  const activeProfile = useMemo(
+    () => (activeForm ? getOfficialFormProfile(activeForm) : undefined),
+    [activeForm],
+  );
 
-  // Library filter state
+  // Library filter & discovery state (P07 Concept A / F10 compact mobile drawer)
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRole, setSelectedRole] = useState<OfficialFormRole | "all">("all");
   const [selectedCategory, setSelectedCategory] = useState<OfficialFormCategory | "all">("all");
+  const [selectedIntent, setSelectedIntent] = useState<IntentFilterOption>("all");
+  const [filtersDrawerOpen, setFiltersDrawerOpen] = useState(false);
+  const [familiesGuideOpen, setFamiliesGuideOpen] = useState(false);
+  const [showAllCatalogForms, setShowAllCatalogForms] = useState(false);
+  const [mobileMoreActionsOpen, setMobileMoreActionsOpen] = useState(false);
+  const [recentSlugs, setRecentSlugs] = useState<string[]>(() =>
+    readStringArrayFromStorage(RECENT_FORMS_STORAGE_KEY),
+  );
+  const [favoriteSlugs, setFavoriteSlugs] = useState<string[]>(() =>
+    readStringArrayFromStorage(FAVORITE_FORMS_STORAGE_KEY),
+  );
+  const activeAdvancedFilterCount =
+    (selectedRole !== "all" ? 1 : 0) + (selectedCategory !== "all" ? 1 : 0);
 
-  // Editor state
+  // A12: Empty clean initial state — ZERO hardcoded dummy school, date, or term!
   const [themeId, setThemeId] = useState<OfficialA4ThemeId>("moe-teal");
-  const [educationDepartment, setEducationDepartment] = useState("الإدارة العامة للتعليم");
-  const [schoolName, setSchoolName] = useState("المدرسة النموذجية");
-  const [hijriDate, setHijriDate] = useState("1447/08/15 هـ");
-  const [academicTerm, setAcademicTerm] = useState("الفصل الدراسي الثاني");
+  const [grayscalePrint, setGrayscalePrint] = useState(false);
+  const [educationDepartment, setEducationDepartment] = useState("");
+  const [schoolName, setSchoolName] = useState("");
+  const [hijriDate, setHijriDate] = useState("");
+  const [academicTerm, setAcademicTerm] = useState("");
+  const [showMinistryLogo, setShowMinistryLogo] = useState(false);
   const [customTitle, setCustomTitle] = useState("");
   const [metaValues, setMetaValues] = useState<Record<string, string>>({});
   const [contentValues, setContentValues] = useState<Record<string, string>>({});
   const [photos, setPhotos] = useState<OfficialA4PhotoItem[]>([]);
+  const [lastDeletedPhoto, setLastDeletedPhoto] = useState<DeletedPhotoRecord | null>(null);
   const [qrUrl, setQrUrl] = useState("");
   const [qrLabel, setQrLabel] = useState("شاهد رقمي / رابط المرفقات");
   const [signers, setSigners] = useState<OfficialFormSigner[]>([]);
-  const [mobileTab, setMobileTab] = useState<"editor" | "preview">("editor");
+
+  // A12: Explicit demo mode (strictly blocked from real cloud save / Word / official PDF export)
+  const [demoMode, setDemoMode] = useState(false);
+
+  // A10: Cloud persistence & CAS revision state (2nd save updates the SAME workId!)
+  const [savedWorkId, setSavedWorkId] = useState<number | null>(() => parsePositiveWorkIdFromSearch());
+  const [savedRevision, setSavedRevision] = useState<number>(0);
+  const [cloudConflictNotice, setCloudConflictNotice] = useState<string | null>(null);
+  const [partialRestoreNotice, setPartialRestoreNotice] = useState<string | null>(null);
   const [savingCloud, setSavingCloud] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [hasNewerEditsAfterSave, setHasNewerEditsAfterSave] = useState(false);
+  const editTrackerRef = useRef(createStudioEditSequenceState());
+  const savedRevisionRef = useRef<number>(0);
+
+  // A26: Active role selection + per-field AI diff / undo state
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [aiTopicContext, setAiTopicContext] = useState("");
+  const [activeAiRole, setActiveAiRole] = useState<OfficialFormRole>("teacher");
+  const [aiProposals, setAiProposals] = useState<Record<string, AiFieldProposal>>({});
+  const [aiUsedForDoc, setAiUsedForDoc] = useState(false);
+
+  // A39 & P07 Mobile position-preserving toggle + polite screen-reader announcements
+  const [mobileTab, setMobileTab] = useState<"editor" | "preview">("editor");
+  const [srStatusMessage, setSrStatusMessage] = useState("");
+  const [startedFromTitle, setStartedFromTitle] = useState(false);
+  const [autoFilledFields, setAutoFilledFields] = useState<string[]>([]);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const editorScrollYRef = useRef<number>(0);
+  const lastFocusedFieldIdRef = useRef<string | null>(null);
+  const hydratedWorkIdRef = useRef<number | null>(null);
+
+  const announceStatus = (msg: string) => {
+    setSrStatusMessage(msg);
+  };
 
   const {
     containerRef: previewContainerRef,
@@ -138,7 +451,25 @@ export default function OfficialFormsStudioPage() {
   const fillOfficialForm = trpc.studio.fillOfficialForm.useMutation();
   const createWork = trpc.domain.work.create.useMutation();
   const saveReportDraft = trpc.domain.reportDraft.save.useMutation();
+  const beginEvidenceUpload = trpc.evidenceUpload.begin.useMutation();
+  const completeEvidenceUpload = trpc.evidenceUpload.complete.useMutation();
 
+  const reopenWorkId = useMemo(() => parsePositiveWorkIdFromSearch(), [location]);
+  const cloudDraftQuery = trpc.domain.reportDraft.get.useQuery(
+    { workItemId: reopenWorkId ?? 0 },
+    {
+      enabled: Boolean(reopenWorkId && isAuthenticated && activeForm),
+      retry: false,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const myAssetsQuery = trpc.domain.asset.list.useQuery(undefined, {
+    enabled: Boolean(reopenWorkId && isAuthenticated && activeForm),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+  // Recalculate preview scale when layout changes
   useEffect(() => {
     const id = requestAnimationFrame(() => recalculatePreview());
     const timer = setTimeout(() => recalculatePreview(), 120);
@@ -148,40 +479,439 @@ export default function OfficialFormsStudioPage() {
     };
   }, [mobileTab, activeForm?.slug, photos.length, qrUrl, themeId, recalculatePreview]);
 
+  // Initialize form state cleanly (A12: empty fields unless restoring from local/cloud draft)
   useEffect(() => {
     if (!activeForm) return;
-    setCustomTitle(activeForm.title);
+    hydratedWorkIdRef.current = null;
+    setRecentSlugs(prev => {
+      const next = [activeForm.slug, ...prev.filter(s => s !== activeForm.slug)].slice(0, 6);
+      writeStringArrayToStorage(RECENT_FORMS_STORAGE_KEY, next);
+      return next;
+    });
+
+    const preferredRole: OfficialFormRole =
+      selectedRole !== "all" && activeForm.roles.includes(selectedRole)
+        ? selectedRole
+        : activeForm.roles[0];
+    setActiveAiRole(preferredRole);
+
+    const urlWorkId = parsePositiveWorkIdFromSearch();
+    const searchParams =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const requestedTitle = !urlWorkId ? (searchParams?.get("title") ?? "").trim().slice(0, 180) : "";
+    const shouldAutofillAllowedProfile = !urlWorkId && searchParams?.get("autofill") === "1";
+
     const initialMeta: Record<string, string> = {};
-    for (const f of activeForm.metaFields) {
-      initialMeta[f.key] = f.defaultValue ?? "";
-    }
+    for (const f of activeForm.metaFields) initialMeta[f.key] = "";
     const initialContent: Record<string, string> = {};
-    for (const f of activeForm.contentFields) {
-      initialContent[f.key] = f.defaultValue ?? "";
+    for (const f of activeForm.contentFields) initialContent[f.key] = "";
+
+    let restoredFromSession = false;
+    if (!urlWorkId && !requestedTitle && typeof window !== "undefined") {
+      try {
+        const raw = window.sessionStorage.getItem(`${FORM_LOCAL_DRAFT_PREFIX}${activeForm.slug}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<LocalDraftEnvelope>;
+          if (parsed && typeof parsed === "object") {
+            const sessThemeId = parsed.themeId ?? "moe-teal";
+            const sessEduDept = parsed.educationDepartment ?? "";
+            const sessSchool = parsed.schoolName ?? "";
+            const sessHijri = parsed.hijriDate ?? "";
+            const sessTerm = parsed.academicTerm ?? "";
+            const sessShowLogo = Boolean(parsed.showMinistryLogo);
+            const sessTitle = parsed.customTitle || activeForm.title;
+            const sessMeta = { ...initialMeta, ...(parsed.metaValues ?? {}) };
+            const sessContent = { ...initialContent, ...(parsed.contentValues ?? {}) };
+            const sessPhotos = Array.isArray(parsed.photos) ? parsed.photos : [];
+            const sessQrUrl = parsed.qrUrl ?? "";
+            const sessQrLabel = parsed.qrLabel || "شاهد رقمي / رابط المرفقات";
+            const sessSigners =
+              Array.isArray(parsed.signers) && parsed.signers.length > 0
+                ? parsed.signers
+                : activeForm.defaultSigners.map(s => ({ ...s }));
+            markStudioProgrammaticBaseline(
+              editTrackerRef.current,
+              {
+                themeId: sessThemeId,
+                grayscalePrint: false,
+                educationDepartment: sessEduDept,
+                schoolName: sessSchool,
+                hijriDate: sessHijri,
+                academicTerm: sessTerm,
+                showMinistryLogo: sessShowLogo,
+                customTitle: sessTitle,
+                metaValues: sessMeta,
+                contentValues: sessContent,
+                photos: sessPhotos,
+                qrUrl: sessQrUrl,
+                qrLabel: sessQrLabel,
+                signers: sessSigners,
+              },
+              { resetEditSeq: true, resetInitialRun: true },
+            );
+            setGrayscalePrint(false);
+            setThemeId(sessThemeId);
+            setEducationDepartment(sessEduDept);
+            setSchoolName(sessSchool);
+            setHijriDate(sessHijri);
+            setAcademicTerm(sessTerm);
+            setShowMinistryLogo(sessShowLogo);
+            setCustomTitle(sessTitle);
+            setMetaValues(sessMeta);
+            setContentValues(sessContent);
+            setPhotos(sessPhotos);
+            setQrUrl(sessQrUrl);
+            setQrLabel(sessQrLabel);
+            setSigners(sessSigners);
+            setSavedWorkId(typeof parsed.savedWorkId === "number" ? parsed.savedWorkId : null);
+            const sessRev = typeof parsed.savedRevision === "number" ? parsed.savedRevision : 0;
+            savedRevisionRef.current = sessRev;
+            setSavedRevision(sessRev);
+            restoredFromSession = true;
+          }
+        }
+      } catch {
+        // Ignore corrupt session draft
+      }
     }
-    setMetaValues(initialMeta);
-    setContentValues(initialContent);
-    setSigners(activeForm.defaultSigners.map(s => ({ ...s })));
-    setPhotos([]);
-    setQrUrl("");
+
+    if (!restoredFromSession) {
+      const filledLabels: string[] = [];
+      let initialSchool = "";
+      const nextSigners = activeForm.defaultSigners.map(s => ({ ...s }));
+      if (shouldAutofillAllowedProfile) {
+        const identityPatch = resolveAutoFillIdentity({});
+        if (identityPatch.schoolName?.trim()) {
+          initialSchool = identityPatch.schoolName.trim();
+          filledLabels.push("اسم المدرسة");
+        }
+        const preparer = identityPatch.reportPreparer?.trim() || (user?.name ?? "").trim();
+        if (preparer && nextSigners[0]) {
+          nextSigners[0] = { ...nextSigners[0], name: preparer };
+          filledLabels.push("اسم مُعدّ الوثيقة");
+        }
+        if (identityPatch.schoolPrincipal?.trim() && nextSigners.length > 1) {
+          const lastIdx = nextSigners.length - 1;
+          nextSigners[lastIdx] = { ...nextSigners[lastIdx], name: identityPatch.schoolPrincipal.trim() };
+          filledLabels.push("اسم مدير/ة المدرسة");
+        }
+      }
+      if (requestedTitle) {
+        filledLabels.unshift("عنوان الوثيقة");
+      }
+
+      const nextTitle = requestedTitle || activeForm.title;
+      markStudioProgrammaticBaseline(
+        editTrackerRef.current,
+        {
+          themeId: "moe-teal",
+          grayscalePrint: false,
+          educationDepartment: "",
+          schoolName: initialSchool,
+          hijriDate: "",
+          academicTerm: "",
+          showMinistryLogo: false,
+          customTitle: nextTitle,
+          metaValues: initialMeta,
+          contentValues: initialContent,
+          photos: [],
+          qrUrl: "",
+          qrLabel: "شاهد رقمي / رابط المرفقات",
+          signers: nextSigners,
+        },
+        { resetEditSeq: true, resetInitialRun: true },
+      );
+
+      setGrayscalePrint(false);
+      setThemeId("moe-teal");
+      setEducationDepartment("");
+      setSchoolName(initialSchool);
+      setHijriDate("");
+      setAcademicTerm("");
+      setShowMinistryLogo(false);
+      setCustomTitle(nextTitle);
+      setMetaValues(initialMeta);
+      setContentValues(initialContent);
+      setSigners(nextSigners);
+      setPhotos([]);
+      setQrUrl("");
+      setQrLabel("شاهد رقمي / رابط المرفقات");
+      setSavedWorkId(urlWorkId);
+      savedRevisionRef.current = 0;
+      setSavedRevision(0);
+      setStartedFromTitle(Boolean(requestedTitle));
+      setAutoFilledFields(filledLabels);
+    } else {
+      setStartedFromTitle(false);
+      setAutoFilledFields([]);
+    }
+
+    setDemoMode(false);
+    setLastDeletedPhoto(null);
+    setCloudConflictNotice(null);
+    setPartialRestoreNotice(null);
+    setLastSavedAt(null);
     setMobileTab("editor");
     setAiPanelOpen(false);
     setAiTopicContext("");
+    setAiProposals({});
+    setAiUsedForDoc(false);
   }, [activeForm?.slug]);
+
+  // A10: Rehydrate faithfully from saved Cloud Draft when reopening ?workId=...
+  useEffect(() => {
+    if (!activeForm || !reopenWorkId || !cloudDraftQuery.data?.draft) return;
+    if (hydratedWorkIdRef.current === reopenWorkId) return;
+    // R74-R08 + R74-NEW-07: Never overwrite genuine newer user edits with a slow stale fetch,
+    // while programmatic mount/slug resets keep editSeq === 0 so clean 2nd-device reopen always hydrates!
+    if (editTrackerRef.current.editSeq > 0) return;
+    const restored = restoreOfficialFormFromDraft(cloudDraftQuery.data.draft);
+    if (!restored || restored.formCode !== activeForm.code) return;
+
+    hydratedWorkIdRef.current = reopenWorkId;
+    const nextTitle = restored.customTitle || activeForm.title;
+    const nextHijri = restored.dates.hijriDateLabel ?? "";
+    const nextMeta: Record<string, string> = {};
+    for (const f of activeForm.metaFields) nextMeta[f.key] = restored.metaValues[f.key] ?? "";
+
+    const nextContent: Record<string, string> = {};
+    for (const f of activeForm.contentFields) nextContent[f.key] = restored.contentValues[f.key] ?? "";
+
+    const nextSigners =
+      restored.signers.length > 0
+        ? restored.signers.map(s => ({ roleTitle: s.roleTitle, name: s.name }))
+        : signers;
+    const rawDraftContainer = cloudDraftQuery.data as unknown as { assets?: Array<{ id: number }> };
+    const linkedAssets = Array.isArray(rawDraftContainer?.assets)
+      ? rawDraftContainer.assets
+      : Array.isArray(myAssetsQuery.data)
+        ? myAssetsQuery.data
+        : [];
+    const availableAssetIds = new Set<number>(linkedAssets.map(a => a.id));
+    const hasAssetInventoryLoaded = Boolean(
+      Array.isArray(rawDraftContainer?.assets) || myAssetsQuery.isSuccess,
+    );
+    const partialSummary = hasAssetInventoryLoaded
+      ? evaluateOfficialFormPartialPhotoRestore(restored.photos, availableAssetIds)
+      : {
+          originalPhotoCount: restored.photos.length,
+          restoredPhotoCount: restored.photos.length,
+          missingAssetIds: [] as number[],
+          missingSlots: [] as number[],
+          isPartial: false,
+          partialRestoreNoticeAr: null as string | null,
+        };
+    const nextPhotos: OfficialA4PhotoItem[] = restored.photos
+      .filter(p => !(typeof p.assetId === "number" && partialSummary.missingAssetIds.includes(p.assetId)))
+      .map(p => ({
+        id: p.id,
+        dataUrl: p.assetUrl || p.dataUrlOrRef || p.previewDataUrl || "",
+        caption: p.caption,
+        assetId: p.assetId,
+        assetUrl: p.assetUrl,
+        sha256: p.sha256,
+        bytes: p.bytes,
+        mimeType: p.mimeType,
+        width: p.width,
+        height: p.height,
+        previewDataUrl: p.previewDataUrl,
+        storageMode: p.storageMode,
+        displayMode: p.displayMode,
+      }));
+    const nextQrUrl = restored.qrTarget.url;
+    const nextQrLabel = restored.qrTarget.label || "شاهد رقمي / رابط المرفقات";
+
+    markStudioProgrammaticBaseline(editTrackerRef.current, {
+      themeId: restored.themeId,
+      grayscalePrint,
+      educationDepartment: restored.schoolIdentitySnapshot.educationDepartment,
+      schoolName: restored.schoolIdentitySnapshot.schoolName,
+      hijriDate: nextHijri,
+      academicTerm: restored.schoolIdentitySnapshot.academicTerm,
+      showMinistryLogo: restored.schoolIdentitySnapshot.showMinistryLogo,
+      customTitle: nextTitle,
+      metaValues: nextMeta,
+      contentValues: nextContent,
+      photos: nextPhotos,
+      qrUrl: nextQrUrl,
+      qrLabel: nextQrLabel,
+      signers: nextSigners,
+    });
+
+    setThemeId(restored.themeId);
+    setEducationDepartment(restored.schoolIdentitySnapshot.educationDepartment);
+    setSchoolName(restored.schoolIdentitySnapshot.schoolName);
+    setAcademicTerm(restored.schoolIdentitySnapshot.academicTerm);
+    setHijriDate(nextHijri);
+    setShowMinistryLogo(restored.schoolIdentitySnapshot.showMinistryLogo);
+    setCustomTitle(nextTitle);
+    setMetaValues(nextMeta);
+    setContentValues(nextContent);
+    if (restored.signers.length > 0) {
+      setSigners(nextSigners);
+    }
+    setPartialRestoreNotice(partialSummary.partialRestoreNoticeAr);
+    setPhotos(nextPhotos);
+    setQrUrl(nextQrUrl);
+    setQrLabel(nextQrLabel);
+    setSavedWorkId(reopenWorkId);
+    const loadedRev = cloudDraftQuery.data.draft.revision ?? 0;
+    savedRevisionRef.current = loadedRev;
+    setSavedRevision(loadedRev);
+    setHasNewerEditsAfterSave(false);
+    setDemoMode(false);
+    setCloudConflictNotice(null);
+    announceStatus(
+      partialSummary.partialRestoreNoticeAr
+        ? partialSummary.partialRestoreNoticeAr
+        : `تمت استعادة النموذج السحابي المحفوظ (${activeForm.code}) بجميع الحقول والتواقيع والشواهد`,
+    );
+  }, [activeForm, reopenWorkId, cloudDraftQuery.data]);
+
+  // Local session autosave (skipping demoMode so demo data never pollutes real drafts)
+  useEffect(() => {
+    if (!activeForm || demoMode || typeof window === "undefined") return;
+    const hasRealInput = Boolean(
+      educationDepartment.trim() ||
+        schoolName.trim() ||
+        hijriDate.trim() ||
+        academicTerm.trim() ||
+        qrUrl.trim() ||
+        photos.length > 0 ||
+        Object.values(metaValues).some(v => v.trim()) ||
+        Object.values(contentValues).some(v => v.trim()) ||
+        signers.some(s => s.name.trim()) ||
+        savedWorkId !== null,
+    );
+    if (!hasRealInput) return;
+    try {
+      const envelope: LocalDraftEnvelope = {
+        themeId,
+        educationDepartment,
+        schoolName,
+        hijriDate,
+        academicTerm,
+        showMinistryLogo,
+        customTitle,
+        metaValues,
+        contentValues,
+        photos,
+        qrUrl,
+        qrLabel,
+        signers,
+        savedWorkId,
+        savedRevision,
+        updatedAt: new Date().toISOString(),
+      };
+      window.sessionStorage.setItem(
+        `${FORM_LOCAL_DRAFT_PREFIX}${activeForm.slug}`,
+        JSON.stringify(envelope),
+      );
+    } catch {
+      // Ignore storage quota overflow on large inline images
+    }
+  }, [
+    activeForm,
+    demoMode,
+    themeId,
+    educationDepartment,
+    schoolName,
+    hijriDate,
+    academicTerm,
+    showMinistryLogo,
+    customTitle,
+    metaValues,
+    contentValues,
+    photos,
+    qrUrl,
+    qrLabel,
+    signers,
+    savedWorkId,
+    savedRevision,
+  ]);
+
+  const queryIntentResolution = useMemo(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 3) return null;
+    return resolveOfficialDocumentIntent(trimmed);
+  }, [searchQuery]);
 
   const filteredForms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return OFFICIAL_FORMS_CATALOG.filter(form => {
       if (selectedRole !== "all" && !form.roles.includes(selectedRole)) return false;
       if (selectedCategory !== "all" && form.category !== selectedCategory) return false;
+      const profile = getOfficialFormProfile(form);
+      if (!matchesIntentFilter(profile.documentIntent, selectedIntent)) return false;
       if (!q) return true;
       return (
         form.title.toLowerCase().includes(q) ||
         form.description.toLowerCase().includes(q) ||
-        form.code.toLowerCase().includes(q)
+        form.code.toLowerCase().includes(q) ||
+        profile.arabicAliases.some(alias => alias.toLowerCase().includes(q))
       );
     });
-  }, [searchQuery, selectedRole, selectedCategory]);
+  }, [searchQuery, selectedRole, selectedCategory, selectedIntent]);
+
+  const themeCompatibility = useMemo(
+    () => (activeForm ? evaluateFormThemeCompatibility(activeForm, themeId) : null),
+    [activeForm, themeId],
+  );
+
+  const photoSlotEvaluation = useMemo(
+    () => (activeForm ? evaluateFormPhotoSlots(activeForm, photos.length) : null),
+    [activeForm, photos.length],
+  );
+
+  const obsoleteMinistryHeadingDetected = useMemo(
+    () =>
+      hasObsoleteMinistryName(customTitle) ||
+      hasObsoleteMinistryName(educationDepartment) ||
+      hasObsoleteMinistryName(schoolName),
+    [customTitle, educationDepartment, schoolName],
+  );
+
+  const pendingProposalsCount = useMemo(
+    () => Object.values(aiProposals).filter(p => p.status === "pending").length,
+    [aiProposals],
+  );
+
+  // R74-R08 + R74-NEW-07: Track genuine user edits/theme switches monotonically while skipping mount, slug reset, and cloud hydration baselines
+  useEffect(() => {
+    if (!activeForm) return;
+    observeStudioDraftRender(editTrackerRef.current, {
+      themeId,
+      grayscalePrint,
+      educationDepartment,
+      schoolName,
+      hijriDate,
+      academicTerm,
+      showMinistryLogo,
+      customTitle,
+      metaValues,
+      contentValues,
+      photos,
+      qrUrl,
+      qrLabel,
+      signers,
+    });
+  }, [
+    activeForm,
+    themeId,
+    grayscalePrint,
+    educationDepartment,
+    schoolName,
+    hijriDate,
+    academicTerm,
+    showMinistryLogo,
+    customTitle,
+    metaValues,
+    contentValues,
+    photos,
+    qrUrl,
+    qrLabel,
+    signers,
+  ]);
 
   const documentData: OfficialA4DocumentData | null = activeForm
     ? {
@@ -198,10 +928,48 @@ export default function OfficialFormsStudioPage() {
         qrUrl,
         qrLabel,
         signers,
-        showMinistryLogo: true,
+        showMinistryLogo,
+        grayscalePrint,
       }
     : null;
 
+  const toggleFavoriteSlug = (slug: string) => {
+    setFavoriteSlugs(prev => {
+      const exists = prev.includes(slug);
+      const next = exists ? prev.filter(item => item !== slug) : [slug, ...prev];
+      writeStringArrayToStorage(FAVORITE_FORMS_STORAGE_KEY, next);
+      announceStatus(exists ? "أُزيل النموذج من المفضلة" : "أُضيف النموذج إلى المفضلة");
+      return next;
+    });
+  };
+
+  // Mobile position-preserving switch (P07 Concept A / §8.1)
+  const switchMobileTab = (nextTab: "editor" | "preview") => {
+    if (nextTab === mobileTab) return;
+    if (nextTab === "preview") {
+      editorScrollYRef.current = typeof window !== "undefined" ? window.scrollY : 0;
+      const activeEl = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+      if (activeEl?.id) {
+        lastFocusedFieldIdRef.current = activeEl.id;
+      }
+      setMobileTab("preview");
+      announceStatus("تم الانتقال إلى معاينة ورقة A4 الرسمية");
+    } else {
+      setMobileTab("editor");
+      requestAnimationFrame(() => {
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: editorScrollYRef.current, behavior: "auto" });
+        }
+        if (lastFocusedFieldIdRef.current && typeof document !== "undefined") {
+          const el = document.getElementById(lastFocusedFieldIdRef.current);
+          el?.focus({ preventScroll: true });
+        }
+      });
+      announceStatus("تمت العودة إلى موقع التحرير السابق");
+    }
+  };
+
+  // A12: Explicit Demo Mode (clearly badged & blocked from official save/export)
   const handleQuickSampleFill = () => {
     if (!activeForm) return;
     const nextMeta: Record<string, string> = {};
@@ -212,23 +980,64 @@ export default function OfficialFormsStudioPage() {
     for (const f of activeForm.contentFields) {
       nextContent[f.key] = f.placeholder;
     }
+    setEducationDepartment("إدارة تعليم افتراضية (معاينة تجريبية)");
+    setSchoolName("مدرسة تجريبية للمعاينة فقط");
+    setHijriDate("تاريخ افتراضي للمعاينة");
+    setAcademicTerm("فصل افتراضي للمعاينة");
     setMetaValues(nextMeta);
     setContentValues(nextContent);
     setQrUrl("https://sers.edu.sa/forms/" + activeForm.slug);
-    const sampleNames = ["أ. عبدالله بن محمد العتيبي", "أ. فهد بن سعد القحطاني", "أ. خالد بن عبدالعزيز الدوسري"];
+    const sampleNames = ["معد تجريبي (1)", "مشارك تجريبي (2)", "معتمد تجريبي (3)"];
     setSigners(prev =>
       prev.map((s, idx) => ({
         ...s,
-        name: s.name.trim() ? s.name : (sampleNames[idx % sampleNames.length] ?? "أ. محمد السبيعي"),
+        name: s.name.trim() ? s.name : (sampleNames[idx % sampleNames.length] ?? "اسم تجريبي"),
       })),
     );
-    toast.success("تمت التعبئة النموذجية — يمكنك التعديل أو الطباعة مباشرة");
+    setDemoMode(true);
+    toast.info("تم تفعيل وضع المعاينة التجريبي — البيانات افتراضية ومقفلة عن التصدير الرسمي حتى استبدالها ببياناتك");
+    announceStatus("تم تفعيل وضع المعاينة التجريبي");
   };
 
+  const handleClearDemoMode = () => {
+    if (!activeForm) return;
+    setEducationDepartment("");
+    setSchoolName("");
+    setHijriDate("");
+    setAcademicTerm("");
+    const emptyMeta: Record<string, string> = {};
+    for (const f of activeForm.metaFields) emptyMeta[f.key] = "";
+    const emptyContent: Record<string, string> = {};
+    for (const f of activeForm.contentFields) emptyContent[f.key] = "";
+    setMetaValues(emptyMeta);
+    setContentValues(emptyContent);
+    setSigners(activeForm.defaultSigners.map(s => ({ ...s, name: "" })));
+    setQrUrl("");
+    setDemoMode(false);
+    toast.success("تم مسح البيانات التجريبية — يمكنك الآن إدخال بياناتك الفعلية وحفظها أو تصديرها رسميًا");
+    announceStatus("تم مسح بيانات المعاينة التجريبية");
+  };
+
+  const handleConfirmUserEditedFromDemo = () => {
+    setDemoMode(false);
+    toast.success("تم الخروج من وضع المعاينة التجريبي — تأكد من مراجعة جميع الحقول قبل الحفظ أو التصدير");
+    announceStatus("تم إنهاء وضع المعاينة التجريبي");
+  };
+
+  const handleFixObsoleteMinistryHeading = () => {
+    const fix = (v: string) => v.replace(/وزارة\s+التربي[ةه]\s+والتعليم/g, "وزارة التعليم");
+    setCustomTitle(prev => fix(prev));
+    setEducationDepartment(prev => fix(prev));
+    setSchoolName(prev => fix(prev));
+    toast.success("تم تحديث التسمية إلى «وزارة التعليم»");
+    announceStatus("تم تصحيح التسمية إلى وزارة التعليم");
+  };
+
+  // A26: Active user-chosen role + non-destructive per-field AI Diff proposals
   const handleAiAutoFill = async () => {
     if (!activeForm) return;
     if (!isAuthenticated) {
-      toast.info("التعبئة الذكية بالذكاء الاصطناعي تتطلب تسجيل الدخول — يمكنك استخدام «تعبئة نموذجية» مجاناً");
+      toast.info("الصياغة الذكية تتطلب تسجيل الدخول — يمكنك التحرير اليدوي أو المعاينة التجريبية مجانًا");
       return;
     }
     const metaContext = activeForm.metaFields
@@ -246,9 +1055,9 @@ export default function OfficialFormsStudioPage() {
         ? combinedContext
         : `${activeForm.title} — ${activeForm.description}`;
 
-    const primaryRoleId = activeForm.roles[0];
+    // A26: Use explicitly selected activeAiRole (NEVER hardcoded activeForm.roles[0]!)
     const roleLabel =
-      OFFICIAL_FORM_ROLES.find(r => r.id === primaryRoleId)?.label ?? "معلم";
+      OFFICIAL_FORM_ROLES.find(r => r.id === activeAiRole)?.label ?? "معلم / معلمة";
 
     try {
       const res = await fillOfficialForm.mutateAsync({
@@ -262,15 +1071,80 @@ export default function OfficialFormsStudioPage() {
         })),
       });
       if (res.fields && Object.keys(res.fields).length > 0) {
-        setContentValues(prev => ({ ...prev, ...res.fields }));
-        setAiPanelOpen(false);
-        toast.success("تمت الصياغة والتعبئة الذكية بالذكاء الاصطناعي — راجع النصوص قبل الطباعة");
+        const nextProposals: Record<string, AiFieldProposal> = {};
+        for (const field of activeForm.contentFields) {
+          const proposed = res.fields[field.key];
+          if (typeof proposed === "string" && proposed.trim()) {
+            nextProposals[field.key] = {
+              key: field.key,
+              label: field.label,
+              previousValue: contentValues[field.key] ?? "",
+              proposedValue: proposed.trim(),
+              status: "pending",
+            };
+          }
+        }
+        setAiProposals(nextProposals);
+        toast.success("أُنشئت مقترحات الذكاء الاصطناعي للمراجعة — راجع الفروقات لكل حقل واختر القبول أو التعديل أو الرفض");
+        announceStatus(`تم استلام ${Object.keys(nextProposals).length} مقترحًا نصيًا للمراجعة قبل الاعتماد`);
       } else {
-        toast.info("لم تُرجع الصياغة حقولاً جديدة — جرّب كتابة تفاصيل أوضح للموضوع");
+        toast.info("لم تُرجع الصياغة حقولًا جديدة — جرّب كتابة تفاصيل أوضح للموضوع");
       }
     } catch (err) {
       toast.error(aiFailureMessage(err));
     }
+  };
+
+  const handleAcceptProposal = (fieldKey: string) => {
+    const proposal = aiProposals[fieldKey];
+    if (!proposal) return;
+    setContentValues(prev => ({ ...prev, [fieldKey]: proposal.proposedValue }));
+    setAiProposals(prev => ({
+      ...prev,
+      [fieldKey]: { ...proposal, status: "accepted" },
+    }));
+    setAiUsedForDoc(true);
+    announceStatus(`تم قبول المقترح لحقل ${proposal.label}`);
+  };
+
+  const handleRejectProposal = (fieldKey: string) => {
+    const proposal = aiProposals[fieldKey];
+    if (!proposal) return;
+    setAiProposals(prev => ({
+      ...prev,
+      [fieldKey]: { ...proposal, status: "rejected" },
+    }));
+    announceStatus(`تم رفض المقترح لحقل ${proposal.label} والإبقاء على نصك`);
+  };
+
+  const handleUndoProposal = (fieldKey: string) => {
+    const proposal = aiProposals[fieldKey];
+    if (!proposal) return;
+    setContentValues(prev => ({ ...prev, [fieldKey]: proposal.previousValue }));
+    setAiProposals(prev => ({
+      ...prev,
+      [fieldKey]: { ...proposal, status: "pending" },
+    }));
+    announceStatus(`تم التراجع عن تطبيق المقترح لحقل ${proposal.label}`);
+  };
+
+  const handleAcceptAllPendingProposals = () => {
+    const pendingEntries = Object.values(aiProposals).filter(p => p.status === "pending");
+    if (!pendingEntries.length) return;
+    setContentValues(prev => {
+      const next = { ...prev };
+      for (const entry of pendingEntries) next[entry.key] = entry.proposedValue;
+      return next;
+    });
+    setAiProposals(prev => {
+      const next = { ...prev };
+      for (const entry of pendingEntries) {
+        next[entry.key] = { ...entry, status: "accepted" };
+      }
+      return next;
+    });
+    setAiUsedForDoc(true);
+    announceStatus(`تم قبول ${pendingEntries.length} مقترحًا نصيًا`);
   };
 
   const handlePhotoUpload = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -278,21 +1152,41 @@ export default function OfficialFormsStudioPage() {
     const files = Array.from(event.target.files ?? []);
     if (!files.length) return;
     const remaining = Math.max(0, activeForm.photoSlots - photos.length);
-    const selectedFiles = files.slice(0, remaining);
-    if (!selectedFiles.length) {
-      toast.info(`الحد الأقصى لهذا النموذج هو ${activeForm.photoSlots} صور`);
+    if (remaining === 0) {
+      toast.info(`الحد الأقصى لهذا النموذج هو ${activeForm.photoSlots} صور دون إسقاط صامت`);
+      event.target.value = "";
       return;
     }
+    const selectedFiles = files.slice(0, remaining);
+    const overflowCount = Math.max(0, files.length - selectedFiles.length);
     try {
-      const compressed = await Promise.all(
-        selectedFiles.map(async (file, idx) => ({
-          id: `${Date.now()}-${idx}`,
-          dataUrl: await compressImageLocally(file),
-          caption: `شاهد رقم ${photos.length + idx + 1}`,
-        })),
+      const processed = await Promise.all(
+        selectedFiles.map(async (file, idx) => {
+          const orig = await readOriginalImagePreserveBytes(file);
+          return {
+            id: `${Date.now()}-${idx}`,
+            dataUrl: orig.dataUrl,
+            previewDataUrl: orig.previewDataUrl,
+            bytes: orig.bytes,
+            mimeType: orig.mimeType,
+            width: orig.width,
+            height: orig.height,
+            sha256: orig.sha256,
+            caption: `شاهد رقم ${photos.length + idx + 1}`,
+            displayMode: "contain" as const,
+          };
+        }),
       );
-      setPhotos(prev => [...prev, ...compressed]);
-      toast.success(`تمت إضافة وضغط ${compressed.length} صورة محلياً`);
+      setPhotos(prev => [...prev, ...processed]);
+      setLastDeletedPhoto(null);
+      if (overflowCount > 0) {
+        toast.warning(
+          `تمت إضافة ${processed.length} صورة بأصلها الكامل ولم تُسقط ${overflowCount} صور إضافية صمتًا؛ الحد الأقصى للنموذج ${activeForm.photoSlots} صور.`,
+        );
+      } else {
+        toast.success(`تمت إضافة ${processed.length} صورة بأصلها الكامل دون قص أو اقتطاع`);
+      }
+      announceStatus(`تمت إضافة ${processed.length} صورة شواهد`);
     } catch {
       toast.error("تعذر معالجة بعض الصور المختارة");
     } finally {
@@ -300,139 +1194,348 @@ export default function OfficialFormsStudioPage() {
     }
   };
 
+  const handleDeletePhoto = (idx: number) => {
+    const removed = photos[idx];
+    if (!removed) return;
+    setPhotos(prev => prev.filter((_, i) => i !== idx));
+    setLastDeletedPhoto({ photo: removed, index: idx });
+    announceStatus(`تم حذف الصورة ${removed.caption || `رقم ${idx + 1}`} — يمكنك التراجع الآن`);
+  };
+
+  const handleUndoDeletePhoto = () => {
+    if (!lastDeletedPhoto) return;
+    const { photo, index } = lastDeletedPhoto;
+    setPhotos(prev => {
+      const next = [...prev];
+      next.splice(Math.min(index, next.length), 0, photo);
+      return next;
+    });
+    setLastDeletedPhoto(null);
+    announceStatus("تمت استعادة الصورة المحذوفة");
+  };
+
+  const validateOfficialOutputSnapshot = () => {
+    if (!activeForm) return null;
+    try {
+      return buildOfficialFormStructuredSnapshot({
+        form: activeForm,
+        themeId,
+        educationDepartment,
+        schoolName,
+        hijriDate,
+        academicTerm,
+        showMinistryLogo,
+        customTitle,
+        metaValues,
+        contentValues,
+        signers,
+        photos: photos.map((p, idx) => ({
+          id: p.id,
+          dataUrl: p.dataUrl,
+          caption: p.caption,
+          alt: p.caption,
+          assetId: p.assetId,
+          assetUrl: p.assetUrl,
+          sha256: p.sha256,
+          bytes: p.bytes,
+          mimeType: p.mimeType,
+          width: p.width,
+          height: p.height,
+          previewDataUrl: p.previewDataUrl,
+          storageMode: p.storageMode,
+          slotIndex: idx + 1,
+          displayMode: p.displayMode ?? "contain",
+        })),
+        qrUrl,
+        qrLabel,
+        source: aiUsedForDoc ? "ai_assisted_reviewed" : "manual",
+        roleUsed: activeAiRole,
+        demoMode,
+      });
+    } catch (error) {
+      const msg =
+        error instanceof ReportDocumentValidationError || error instanceof Error
+          ? error.message
+          : "يرجى مراجعة بيانات النموذج قبل التصدير";
+      toast.error(msg);
+      announceStatus(msg);
+      return null;
+    }
+  };
+
+  const uploadPhotoToAuthorizedStorage = async (
+    photo: OfficialA4PhotoItem,
+    slotIdx: number,
+    workId: number,
+  ): Promise<OfficialA4PhotoItem> => {
+    if (typeof photo.assetId === "number" && photo.assetId > 0) {
+      const assetUrl = photo.assetUrl || buildAuthorizedEvidenceAssetUrl(photo.assetId);
+      return { ...photo, assetUrl, storageMode: "asset_ref" };
+    }
+    const { bytes, mimeType, fileName } = dataUrlToBinaryImage(photo.dataUrl, slotIdx);
+    const sha256 = photo.sha256 || (await computeSha256Hex(bytes));
+    const previewDataUrl = photo.previewDataUrl || (await buildLightweightThumbnail(photo.dataUrl));
+
+    const begun = await beginEvidenceUpload.mutateAsync({
+      idempotencyKey: makeUploadIdempotencyKey(),
+      fileName,
+      mimeType,
+      expectedBytes: bytes.byteLength,
+      ownerType: "personal",
+      workId,
+    });
+    const uploadResponse = await fetch(
+      `/api/evidence/uploads/${begun.id}?revision=${begun.revision}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+        credentials: "include",
+      },
+    );
+    if (!uploadResponse.ok) {
+      throw new Error(`فشل رفع الصورة رقم ${slotIdx + 1} إلى التخزين المعتمد (رمز ${uploadResponse.status}).`);
+    }
+    const completed = await completeEvidenceUpload.mutateAsync({ id: begun.id });
+    const assetId = completed?.assetId;
+    if (completed?.state !== "ready" || typeof assetId !== "number" || assetId <= 0) {
+      throw new Error(`لم يكتمل التحقق من الصورة رقم ${slotIdx + 1} في التخزين الدائم؛ أُلغي الحفظ لمنع الحفظ الجزئي.`);
+    }
+    const assetUrl = buildAuthorizedEvidenceAssetUrl(assetId);
+    return {
+      ...photo,
+      assetId,
+      assetUrl,
+      storageMode: "asset_ref",
+      sha256,
+      bytes: bytes.byteLength,
+      mimeType,
+      previewDataUrl,
+      dataUrl: assetUrl,
+    };
+  };
+
+  const resolvePhotosForExport = async (items: OfficialA4PhotoItem[]): Promise<OfficialA4PhotoItem[]> => {
+    return Promise.all(
+      items.map(async photo => {
+        if (/^data:image\//i.test(photo.dataUrl)) return photo;
+        if (photo.assetUrl) {
+          const inlineData = await fetchAuthorizedPhotoAsDataUrl(photo.assetUrl);
+          return { ...photo, dataUrl: inlineData };
+        }
+        return photo;
+      }),
+    );
+  };
+
   const handlePrintPdf = async () => {
     if (!documentData) return;
-    const ok = await printOfficialA4Document(documentData);
-    if (!ok) {
-      toast.error("يرجى السماح بالنوافذ المنبثقة لفتح معاينة الطباعة الرسمية A4");
+    const snapshot = validateOfficialOutputSnapshot();
+    if (!snapshot) return;
+    try {
+      const resolvedPhotos = await resolvePhotosForExport(documentData.photos);
+      const ok = await printOfficialA4Document({ ...documentData, photos: resolvedPhotos });
+      if (!ok) {
+        toast.error("يرجى السماح بالنوافذ المنبثقة لفتح معاينة الطباعة الرسمية A4");
+      } else {
+        announceStatus("تم فتح نافذة الطباعة وحفظ PDF الرسمية");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "تعذر تجهيز الصور الأصلية للطباعة");
     }
   };
 
+  // A11: Unified editable Word (.docx) from the EXACT SAME structured snapshot as Print/PDF
   const handleExportWord = async () => {
-    if (!documentData) return;
+    if (!documentData || !activeForm) return;
+    const snapshot = validateOfficialOutputSnapshot();
+    if (!snapshot) return;
     if (!isAuthenticated) {
-      toast.info("تصدير Word (.docx) يتطلب تسجيل الدخول — الطباعة وحفظ PDF متاحة مجاناً للجميع");
-      navigate("/login");
+      toast.info("تصدير Word (.docx) يتطلب تسجيل الدخول — الطباعة وحفظ PDF متاحة مجانًا للجميع");
+      navigate(`/login?returnTo=${encodeURIComponent(`/forms/${activeForm.slug}`)}`);
       return;
     }
     try {
-      const metaRows = documentData.form.metaFields.map(f => [
-        f.label,
-        documentData.metaValues[f.key]?.trim() || "—",
-      ]);
-      const sections = [
-        {
-          heading: "البيانات الأساسية للنموذج",
-          table: { headers: ["البند", "البيان"], rows: metaRows },
-        },
-        ...documentData.form.contentFields.map(f => ({
-          heading: f.label,
-          paragraphs: (documentData.contentValues[f.key]?.trim() || "—").split(/\r?\n/),
+      const resolvedPhotos = await resolvePhotosForExport(photos);
+      const resolvedSnapshot = {
+        ...snapshot,
+        photos: snapshot.photos.map((p, idx) => ({
+          ...p,
+          dataUrlOrRef: resolvedPhotos[idx]?.dataUrl || p.dataUrlOrRef,
         })),
-        ...(documentData.qrUrl.trim()
-          ? [
-              {
-                heading: documentData.qrLabel.trim() || "رابط الشواهد المرفقة",
-                paragraphs: [documentData.qrUrl.trim()],
-              },
-            ]
-          : []),
-        ...(documentData.signers.length > 0
-          ? [
-              {
-                heading: "التوقيعات والاعتماد",
-                table: {
-                  headers: ["الصفة", "الاسم"],
-                  rows: documentData.signers.map(s => [s.roleTitle, s.name || "........................"]),
-                },
-              },
-            ]
-          : []),
-      ];
-
-      const result = await exportDocx.mutateAsync({
-        title: documentData.customTitle?.trim() || documentData.form.title,
-        subtitle: `${documentData.educationDepartment} — ${documentData.academicTerm} (${documentData.hijriDate})`,
-        schoolName: documentData.schoolName,
-        sections,
+      };
+      const unifiedDocx = buildUnifiedDocxPayloadFromOfficialForm(resolvedSnapshot, activeForm, {
+        grayscalePrint,
       });
+      const result = await exportDocx.mutateAsync(unifiedDocx.studioDocxInput);
       downloadBase64File(result.base64, result.filename, result.mimeType);
-      toast.success("تم تصدير ملف Word الرسمي (.docx) بنجاح");
-    } catch {
-      toast.error("تعذر تصدير ملف Word حالياً");
+      toast.success("تم تصدير ملف Word القابل للتعديل (.docx) بكل التواقيع والشواهد");
+      announceStatus("تم تصدير ملف Word الرسمي بنجاح");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "تعذر تصدير ملف Word حاليًا");
     }
   };
 
+  // A10 + P2.1: Lossless cloud save via persistent authorized asset storage (ZERO silent truncation, ZERO HTTP 413!)
   const handleSaveToCloud = async () => {
-    if (!documentData) return;
+    if (!documentData || !activeForm) return;
+    const precheck = validateOfficialOutputSnapshot();
+    if (!precheck) return;
+
     if (!isAuthenticated) {
-      toast.info("سجّل الدخول لحفظ النموذج في سحابة «أعمالي الرسمية» وإرساله للمراجعة");
-      navigate("/login");
+      toast.info("سجّل الدخول لحفظ النموذج في سحابة «أعمالي الرسمية» — مسودتك محفوظة مؤقتًا في هذه الجلسة");
+      navigate(`/login?returnTo=${encodeURIComponent(`/forms/${activeForm.slug}`)}`);
       return;
     }
+
     setSavingCloud(true);
+    setCloudConflictNotice(null);
+    const saveStartSeq = editTrackerRef.current.editSeq;
     try {
-      const title = (documentData.customTitle?.trim() || documentData.form.title).slice(0, 255);
-      const created = await createWork.mutateAsync({
-        title,
-        type: "report",
-        ownerType: "personal",
+      let targetWorkId = savedWorkId;
+      let expectedRevision = Math.max(savedRevision, savedRevisionRef.current);
+
+      if (targetWorkId === null) {
+        const title = (documentData.customTitle?.trim() || activeForm.title).slice(0, 255);
+        const created = await createWork.mutateAsync({
+          title,
+          type: "report",
+          ownerType: "personal",
+        });
+        if (!created?.id) throw new Error("missing id");
+        targetWorkId = created.id;
+        expectedRevision = 0;
+        setSavedWorkId(targetWorkId);
+      }
+
+      // Upload all local photos to durable authorized private storage first (abort cleanly on ANY failure — NO silent partial save!)
+      const persistedPhotos: OfficialA4PhotoItem[] = [];
+      for (let i = 0; i < photos.length; i++) {
+        const uploaded = await uploadPhotoToAuthorizedStorage(photos[i], i, targetWorkId);
+        persistedPhotos.push(uploaded);
+      }
+      if (persistedPhotos.length > 0) {
+        // R74-R08: Patch durable asset refs by photo ID only — never overwrite photos added/removed mid-save!
+        const byId = new Map(persistedPhotos.map(p => [p.id, p]));
+        setPhotos(prev => prev.map(item => byId.get(item.id) ?? item));
+      }
+
+      const payload = buildOfficialFormCloudDraftPayload({
+        form: activeForm,
+        themeId,
+        educationDepartment,
+        schoolName,
+        hijriDate,
+        academicTerm,
+        showMinistryLogo,
+        customTitle,
+        metaValues,
+        contentValues,
+        signers,
+        photos: persistedPhotos.map((p, idx) => ({
+          id: p.id,
+          dataUrl: p.assetUrl || p.dataUrl,
+          caption: p.caption,
+          alt: p.caption,
+          assetId: p.assetId,
+          assetUrl: p.assetUrl,
+          sha256: p.sha256,
+          bytes: p.bytes,
+          mimeType: p.mimeType,
+          width: p.width,
+          height: p.height,
+          previewDataUrl: p.previewDataUrl,
+          storageMode: p.storageMode,
+          slotIndex: idx + 1,
+          displayMode: p.displayMode ?? "contain",
+        })),
+        qrUrl,
+        qrLabel,
+        source: aiUsedForDoc ? "ai_assisted_reviewed" : "manual",
+        roleUsed: activeAiRole,
+        demoMode,
       });
-      if (!created?.id) throw new Error("missing id");
 
-      const metaSummary = documentData.form.metaFields
-        .map(f => `${f.label}: ${documentData.metaValues[f.key]?.trim() || "—"}`)
-        .join("\n");
-      const contentSummary = documentData.form.contentFields
-        .map(f => `${f.label}:\n${documentData.contentValues[f.key]?.trim() || "—"}`)
-        .join("\n\n");
-
-      const baseTpl = REPORT_TEMPLATE_DEFINITIONS.custom;
-      const preparer = documentData.signers[0]?.name?.trim();
-      const principal = documentData.signers[documentData.signers.length - 1]?.name?.trim();
-
-      await saveReportDraft.mutateAsync({
-        workItemId: created.id,
-        expectedRevision: 0,
-        schemaVersion: 2,
-        templateId: "custom",
-        templateVersionId: `${baseTpl.id}@${baseTpl.version}`,
-        themeId: "formal",
-        fontFamily: "Cairo",
-        fieldDefinitions: toMutableFieldDefinitions(baseTpl.fields),
-        fields: {
-          summary: `${documentData.form.title} (${documentData.form.code})\n${metaSummary}`,
-          implementation: contentSummary,
-          ...(documentData.qrUrl.trim() ? { recommendations: `رابط الشواهد: ${documentData.qrUrl.trim()}` } : {}),
-        },
-        reportIdentity: {
-          version: "1",
-          ministryLogo: true,
-          ...(documentData.schoolName.trim() ? { schoolName: documentData.schoolName.trim() } : {}),
-          ...(preparer ? { reportPreparer: preparer } : {}),
-          ...(principal && principal !== preparer ? { schoolPrincipal: principal } : {}),
-        },
-        evidenceAssetIds: [],
+      const saved = await saveReportDraft.mutateAsync({
+        workItemId: targetWorkId,
+        expectedRevision,
+        schemaVersion: payload.schemaVersion,
+        templateId: payload.templateId,
+        templateVersionId: payload.templateVersionId,
+        themeId: payload.themeId,
+        fontFamily: payload.fontFamily,
+        fieldDefinitions: toMutableFieldDefinitions(payload.fieldDefinitions),
+        fields: payload.fields,
+        reportIdentity: payload.reportIdentity,
+        evidenceAssetIds: payload.evidenceAssetIds,
       });
 
-      toast.success("تم حفظ النموذج في سحابة أعمالي الرسمية");
-      navigate(`/work/${created.id}/report`);
-    } catch {
-      toast.error("تعذر الحفظ في السحابة، يرجى المحاولة مرة أخرى");
+      const nextRev = saved?.draft?.revision ?? saved?.revision ?? expectedRevision + 1;
+      const monotonicRev = Math.max(savedRevisionRef.current, nextRev);
+      savedRevisionRef.current = monotonicRev;
+      setSavedWorkId(targetWorkId);
+      setSavedRevision(monotonicRev);
+      setPartialRestoreNotice(null);
+      setLastSavedAt(new Date().toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" }));
+      const supersededByNewerEdit = editTrackerRef.current.editSeq > saveStartSeq;
+      setHasNewerEditsAfterSave(supersededByNewerEdit);
+      if (typeof window !== "undefined") {
+        const nextUrl = `/forms/${activeForm.slug}?workId=${targetWorkId}`;
+        window.history.replaceState(null, "", nextUrl);
+      }
+      toast.success(
+        supersededByNewerEdit
+          ? `حُفظت المراجعة ${monotonicRev} مع الاحتفاظ بتعديلك/تغيير السمة الأحدث دون استبداله — احفظ مجددًا لتثبيت الأحدث`
+          : expectedRevision === 0
+            ? `تم حفظ النموذج (${activeForm.code}) في سحابة أعمالي (معرّف #${targetWorkId})`
+            : `تم تحديث نفس العمل المحفوظ (#${targetWorkId} — المراجعة ${monotonicRev}) دون تكرار`,
+      );
+      announceStatus(`تم الحفظ السحابي بنجاح للعمل رقم ${targetWorkId} مراجعة ${monotonicRev}`);
+    } catch (err: any) {
+      const code = err?.data?.code;
+      if (code === "CONFLICT") {
+        setCloudConflictNotice(
+          "تغيّر هذا النموذج في جلسة أخرى قبل الحفظ؛ حدّث النسخة السحابية لمراجعة الفروقات ثم احفظ مجددًا.",
+        );
+        toast.error("تعارض في رقم المراجعة — يرجى التحديث قبل إعادة الحفظ");
+      } else {
+        toast.error(err?.message || "تعذر الحفظ في السحابة، يرجى المحاولة مرة أخرى دون حفظ جزئي");
+      }
     } finally {
       setSavingCloud(false);
     }
   };
 
+  const recentForms = useMemo(
+    () =>
+      recentSlugs
+        .map(slug => getOfficialFormBySlug(slug))
+        .filter((f): f is OfficialFormDefinition => Boolean(f)),
+    [recentSlugs],
+  );
+
+  const favoriteForms = useMemo(
+    () =>
+      favoriteSlugs
+        .map(slug => getOfficialFormBySlug(slug))
+        .filter((f): f is OfficialFormDefinition => Boolean(f)),
+    [favoriteSlugs],
+  );
+
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#F8FAFC] pb-24 lg:pb-10" dir="rtl">
       <AppSidebar currentPath={location} />
 
+      {/* A39: Screen-reader polite status announcer */}
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {srStatusMessage}
+      </div>
+
       <main className="lg:mr-72">
-        <div className="mx-auto max-w-7xl px-3 py-5 sm:px-6 sm:py-7">
+        <div className="mx-auto max-w-7xl px-3 pt-16 pb-5 sm:px-6 sm:pt-16 sm:pb-7 lg:py-7">
           {!activeForm ? (
-            /* ═══ Library View (33 Official MoE Forms) ═══ */
-            <div className="space-y-6">
+            /* ═══ Search-First Library View (33 Official Forms + F10 Compact Mobile Filters) ═══ */
+            <div className="space-y-3 sm:space-y-5">
               {matchedSlug && slugParams?.slug && (
                 <div
                   role="alert"
@@ -442,181 +1545,456 @@ export default function OfficialFormsStudioPage() {
                   <button
                     type="button"
                     onClick={() => navigate("/forms")}
-                    className="rounded-lg bg-amber-200/80 px-3 py-1 text-amber-950 hover:bg-amber-200"
+                    className="min-h-11 rounded-lg bg-amber-200/80 px-3 py-1 text-amber-950 hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
                   >
                     العودة للمكتبة
                   </button>
                 </div>
               )}
-              <section className="rounded-3xl bg-gradient-to-l from-teal-900 via-teal-800 to-emerald-800 px-5 py-6 text-white shadow-lg sm:p-8">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+
+              <section className="rounded-2xl sm:rounded-3xl bg-gradient-to-l from-teal-900 via-teal-800 to-emerald-800 px-4 py-3.5 text-white shadow-md sm:px-6 sm:py-6">
+                <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
                   <div className="max-w-2xl">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-bold text-teal-50">
+                    <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-bold text-teal-50">
                       <Layers className="h-3.5 w-3.5 text-amber-300" />
-                      محرك النماذج والتقارير الرسمية الموحّد — هوية وزارة التعليم
+                      محرك النماذج والتقارير الرسمية الموحّد — PDF + Word + حفظ سحابي
                     </span>
                     <h1
-                      className="mt-3 text-2xl font-black sm:text-3xl"
+                      className="text-lg font-black leading-snug sm:mt-2.5 sm:text-2xl lg:text-3xl"
                       style={{ fontFamily: "'Tajawal', sans-serif" }}
                     >
-                      {OFFICIAL_FORMS_CATALOG.length} نموذجاً وتقريراً وسجلاً رسمياً تفاعلياً (A4 جاهز فوراً)
+                      {OFFICIAL_FORMS_CATALOG.length} نموذجًا وتقريرًا رسميًا (A4 / Word)
                     </h1>
-                    <p className="mt-2 text-sm leading-6 text-teal-50/90">
-                      اختر أي استمارة أو تقرير أو سجل مدرسي، أدخل بياناتك وشاهد ورقة A4 الرسمية بترويسة وزارة التعليم و6 ثيمات وصور شواهد ورمز QR تتحدث لحظياً — واطبعها PDF فوراً حتى بلا تسجيل دخول!
+                    <p className="mt-1 hidden text-sm leading-6 text-teal-50/90 sm:block">
+                      ابحث بالاحتياج أو بالعنوان لتوجيهك مباشرة بين بطاقة تنفيذ النشاط، التقرير السردي، محضر مجتمع التعلم، بحث الدرس، والخطابات الرسمية — دون فقدان أي توقيع أو شاهد مصوّر.
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => navigate("/forms/program-execution-report")}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-amber-300 px-4 py-2.5 text-xs font-black text-slate-950 shadow-sm hover:bg-amber-200 sm:text-sm"
+                      className="inline-flex min-h-11 flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-amber-300 px-3.5 py-2 text-xs font-black text-slate-950 shadow-sm hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:px-4 sm:text-sm"
                     >
-                      <Sparkles className="h-4 w-4" />
-                      جرّب تقرير تنفيذ برنامج الآن
+                      <Sparkles className="h-4 w-4 shrink-0" />
+                      <span>ابدأ تقرير تنفيذ برنامج</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => navigate("/edu-tools")}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-4 py-2.5 text-xs font-bold text-white hover:bg-white/20 sm:text-sm"
+                      className="hidden sm:inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:text-sm"
                     >
-                      أدوات المعلم السريعة (QR + حاسبات)
+                      أدوات المعلم السريعة
                     </button>
                   </div>
                 </div>
               </section>
 
-              {/* Search & Role/Category Filters */}
-              <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="ابحث بالاسم أو الرمز: تقرير برنامج، زيارة صفية، PLC، إحالة PDPL، ميزانية، رياض أطفال..."
-                    className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-10 pl-9 text-sm text-slate-900 outline-none focus:border-teal-500 focus:bg-white"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      aria-label="مسح البحث"
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+              {/* Recent & Favorites Quick Access Bar (P4.1 / P07 Concept A) */}
+              {(recentForms.length > 0 || favoriteForms.length > 0) && (
+                <section className="grid gap-2.5 md:grid-cols-2">
+                  {recentForms.length > 0 && (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                      <h2 className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                        <Clock className="h-3.5 w-3.5 text-teal-700" />
+                        المستخدمة مؤخرًا
+                      </h2>
+                      <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+                        {recentForms.map(form => (
+                          <button
+                            key={form.slug}
+                            type="button"
+                            onClick={() => navigate(`/forms/${form.slug}`)}
+                            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:border-teal-300 hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                          >
+                            <span className="text-[10px] text-teal-700">{form.code}</span>
+                            <span>{form.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
-                </div>
+                  {favoriteForms.length > 0 && (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                      <h2 className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                        <Star className="h-3.5 w-3.5 text-amber-500" />
+                        النماذج المفضلة ({favoriteForms.length})
+                      </h2>
+                      <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+                        {favoriteForms.map(form => (
+                          <button
+                            key={form.slug}
+                            type="button"
+                            onClick={() => navigate(`/forms/${form.slug}`)}
+                            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs font-bold text-amber-950 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                          >
+                            <span className="text-[10px] text-amber-700">{form.code}</span>
+                            <span>{form.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
 
-                {/* Role Chips */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="ml-1 inline-flex items-center gap-1 text-xs font-bold text-slate-500">
-                    <Users className="h-3.5 w-3.5" />
-                    الدور:
-                  </span>
+              {/* Search + Single-Row Intent Chips + Collapsible Advanced Filter Drawer (F10) */}
+              <section className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-sm">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      role="searchbox"
+                      aria-label="ابحث عن نموذج أو اكتب عنوان العمل"
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                      placeholder="ابحث بالاسم أو الغرض: بطاقة نشاط، تقرير، محضر، خطاب..."
+                      className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-10 pl-10 text-sm text-slate-900 outline-none focus:border-teal-500 focus:bg-white focus-visible:ring-2 focus-visible:ring-teal-500"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="مسح البحث"
+                        className="absolute left-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedRole("all")}
-                    className={`rounded-full px-3 py-1 text-xs font-bold transition ${
-                      selectedRole === "all"
-                        ? "bg-teal-700 text-white"
-                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    data-testid="forms-advanced-filters-toggle"
+                    aria-expanded={filtersDrawerOpen}
+                    aria-controls="forms-advanced-filters-panel"
+                    onClick={() => setFiltersDrawerOpen(prev => !prev)}
+                    className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 lg:hidden ${
+                      filtersDrawerOpen || activeAdvancedFilterCount > 0
+                        ? "border-teal-600 bg-teal-50 text-teal-900"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                     }`}
                   >
-                    الكل ({OFFICIAL_FORMS_CATALOG.length})
+                    <SlidersHorizontal className="h-4 w-4" />
+                    <span>تصفية</span>
+                    {activeAdvancedFilterCount > 0 && (
+                      <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-teal-700 px-1 text-[10px] font-black text-white">
+                        {activeAdvancedFilterCount}
+                      </span>
+                    )}
                   </button>
-                  {OFFICIAL_FORM_ROLES.map(role => (
+                </div>
+
+                {/* Smart Intent Routing Hint + Title-First Quick Start (A22 / Pillar 3) */}
+                {queryIntentResolution && (
+                  <div
+                    role="region"
+                    aria-label="توجيه نوع الوثيقة"
+                    data-testid="forms-title-intent-banner"
+                    className="rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs text-teal-950"
+                  >
+                    {queryIntentResolution.needsClarification ? (
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                        <span className="font-bold">{queryIntentResolution.clarificationPromptAr}</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="forms-start-title-card"
+                            onClick={() =>
+                              navigate(
+                                `/forms/activity-execution-card?title=${encodeURIComponent(searchQuery.trim())}&autofill=1`,
+                              )
+                            }
+                            className="min-h-11 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                          >
+                            ابدأ بطاقة نشاط بهذا العنوان
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="forms-start-title-report"
+                            onClick={() =>
+                              navigate(
+                                `/forms/program-execution-report?title=${encodeURIComponent(searchQuery.trim())}&autofill=1`,
+                              )
+                            }
+                            className="min-h-11 rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                          >
+                            ابدأ تقريرًا سرديًا بهذا العنوان
+                          </button>
+                        </div>
+                      </div>
+                    ) : (() => {
+                      const recommendedForm =
+                        OFFICIAL_FORMS_CATALOG.find(
+                          f => getOfficialFormProfile(f).documentIntent === queryIntentResolution.intent,
+                        ) ??
+                        filteredForms[0] ??
+                        OFFICIAL_FORMS_CATALOG[0];
+                      return (
+                        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                          <span>
+                            <strong>النوع المطابق لعنوانك:</strong>{" "}
+                            {queryIntentResolution.familySpec?.labelAr ?? queryIntentResolution.matchedAlias}
+                            {queryIntentResolution.familySpec?.sourceReferenceAr
+                              ? ` — ${queryIntentResolution.familySpec.sourceReferenceAr}`
+                              : ""}
+                          </span>
+                          {recommendedForm && (
+                            <button
+                              type="button"
+                              data-testid="forms-start-from-title-btn"
+                              onClick={() =>
+                                navigate(
+                                  `/forms/${recommendedForm.slug}?title=${encodeURIComponent(searchQuery.trim())}&autofill=1`,
+                                )
+                              }
+                              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              ابدأ «{recommendedForm.title}» بهذا العنوان
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Document Intent / Need Filter (A22) — Single horizontal scroll row on mobile */}
+                <div
+                  className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:flex-wrap lg:overflow-visible"
+                  style={{ scrollbarWidth: "none" }}
+                  role="group"
+                  aria-label="تصفية حسب غرض الوثيقة"
+                >
+                  <span className="ml-1 hidden shrink-0 items-center gap-1 text-xs font-bold text-slate-600 sm:inline-flex">
+                    الغرض:
+                  </span>
+                  {INTENT_FILTER_CHIPS.map(chip => (
                     <button
-                      key={role.id}
+                      key={chip.id}
                       type="button"
-                      onClick={() => setSelectedRole(role.id)}
-                      className={`rounded-full px-3 py-1 text-xs font-bold transition ${
-                        selectedRole === role.id
+                      aria-pressed={selectedIntent === chip.id}
+                      onClick={() => setSelectedIntent(chip.id)}
+                      className={`min-h-11 shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                        selectedIntent === chip.id
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Role & Category Filters — Collapsible drawer on mobile, always expanded on desktop */}
+                <div
+                  id="forms-advanced-filters-panel"
+                  className={`${filtersDrawerOpen ? "space-y-3 border-t border-slate-100 pt-3" : "hidden lg:block lg:space-y-3 lg:border-t lg:border-slate-100 lg:pt-3"}`}
+                >
+                  {/* Role Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="تصفية حسب الدور الوظيفي">
+                    <span className="ml-1 inline-flex items-center gap-1 text-xs font-bold text-slate-600">
+                      <Users className="h-3.5 w-3.5" />
+                      الدور:
+                    </span>
+                    <button
+                      type="button"
+                      aria-pressed={selectedRole === "all"}
+                      onClick={() => setSelectedRole("all")}
+                      className={`min-h-11 rounded-full px-3 py-1.5 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                        selectedRole === "all"
                           ? "bg-teal-700 text-white"
                           : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                       }`}
                     >
-                      {role.label}
+                      الكل ({OFFICIAL_FORMS_CATALOG.length})
                     </button>
-                  ))}
-                </div>
+                    {OFFICIAL_FORM_ROLES.map(role => (
+                      <button
+                        key={role.id}
+                        type="button"
+                        aria-pressed={selectedRole === role.id}
+                        onClick={() => setSelectedRole(role.id)}
+                        className={`min-h-11 rounded-full px-3 py-1.5 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                          selectedRole === role.id
+                            ? "bg-teal-700 text-white"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        {role.label}
+                      </button>
+                    ))}
+                  </div>
 
-                {/* Category Chips */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="ml-1 inline-flex items-center gap-1 text-xs font-bold text-slate-500">
-                    <FileText className="h-3.5 w-3.5" />
-                    التصنيف:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory("all")}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                      selectedCategory === "all"
-                        ? "bg-emerald-700 text-white"
-                        : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    جميع التصنيفات
-                  </button>
-                  {OFFICIAL_FORM_CATEGORIES.map(cat => (
+                  {/* Category Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="تصفية حسب التصنيف">
+                    <span className="ml-1 inline-flex items-center gap-1 text-xs font-bold text-slate-600">
+                      <FileText className="h-3.5 w-3.5" />
+                      التصنيف:
+                    </span>
                     <button
-                      key={cat.id}
                       type="button"
-                      onClick={() => setSelectedCategory(cat.id)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                        selectedCategory === cat.id
+                      aria-pressed={selectedCategory === "all"}
+                      onClick={() => setSelectedCategory("all")}
+                      className={`min-h-11 rounded-lg px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+                        selectedCategory === "all"
                           ? "bg-emerald-700 text-white"
                           : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                       }`}
                     >
-                      {cat.label}
+                      جميع التصنيفات
                     </button>
-                  ))}
-                </div>
-              </section>
-
-              {/* Forms Grid */}
-              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredForms.map(form => (
-                  <article
-                    key={form.slug}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-teal-400 hover:shadow-md"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-md bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-800">
-                          {form.code}
-                        </span>
-                        <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-500">
-                          {form.photoSlots > 0 && (
-                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
-                              {form.photoSlots} صور
-                            </span>
-                          )}
-                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
-                            QR + A4
-                          </span>
-                        </div>
-                      </div>
-                      <h2 className="mt-2.5 text-base font-extrabold text-slate-900">{form.title}</h2>
-                      <p className="mt-1.5 text-xs leading-5 text-slate-600">{form.description}</p>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-                      <span className="text-[11px] text-slate-500">
-                        {form.metaFields.length} حقول بيانات · {form.defaultSigners.length} تواقيع
-                      </span>
+                    {OFFICIAL_FORM_CATEGORIES.map(cat => (
                       <button
+                        key={cat.id}
                         type="button"
-                        onClick={() => navigate(`/forms/${form.slug}`)}
-                        className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-teal-800"
+                        aria-pressed={selectedCategory === cat.id}
+                        onClick={() => setSelectedCategory(cat.id)}
+                        className={`min-h-11 rounded-lg px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+                          selectedCategory === cat.id
+                            ? "bg-emerald-700 text-white"
+                            : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
                       >
-                        تعبئة وطباعة A4
+                        {cat.label}
                       </button>
-                    </div>
-                  </article>
-                ))}
+                    ))}
+                  </div>
+                </div>
+
+                {/* Compact Document Families Quick Reference Toggle (A22) */}
+                <div className="border-t border-slate-100 pt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-700">
+                    النتائج: {filteredForms.length} من {OFFICIAL_FORMS_CATALOG.length} نموذج
+                  </span>
+                  <button
+                    type="button"
+                    aria-expanded={familiesGuideOpen}
+                    onClick={() => setFamiliesGuideOpen(prev => !prev)}
+                    className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-xs font-bold text-teal-800 hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                  >
+                    <span>الفرق بين أنواع الوثائق (بطاقة ≠ تقرير ≠ NIEPD)</span>
+                    <ChevronDown className={`h-4 w-4 transition-transform ${familiesGuideOpen ? "rotate-180" : ""}`} />
+                  </button>
+                </div>
+
+                {familiesGuideOpen && (
+                  <div className="grid gap-2 pt-1 sm:grid-cols-2 lg:grid-cols-4">
+                    {(
+                      [
+                        OFFICIAL_DOCUMENT_FAMILY_SPECS.activity_implementation_card,
+                        OFFICIAL_DOCUMENT_FAMILY_SPECS.activity_narrative_report,
+                        OFFICIAL_DOCUMENT_FAMILY_SPECS.niepd_pd_lesson_report,
+                        OFFICIAL_DOCUMENT_FAMILY_SPECS.niepd_pd_activity_attendance_card,
+                      ] as const
+                    ).map(spec => (
+                      <div key={spec.intent} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                        <p className="text-xs font-extrabold text-teal-900">{spec.labelAr}</p>
+                        <p className="mt-1 text-[11px] leading-5 text-slate-600">{spec.sourceReferenceAr}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </section>
+
+              {/* Smart Top Suggestions vs Full Catalog Toggle (R74-R01) */}
+              {(() => {
+                const isFiltering = Boolean(
+                  searchQuery.trim() ||
+                    selectedRole !== "all" ||
+                    selectedCategory !== "all" ||
+                    selectedIntent !== "all",
+                );
+                const visibleForms =
+                  isFiltering || showAllCatalogForms ? filteredForms : filteredForms.slice(0, 6);
+                return (
+                  <>
+                    {!isFiltering && filteredForms.length > 6 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-teal-200 bg-teal-50/70 px-4 py-2.5 text-xs">
+                        <span className="font-bold text-teal-950">
+                          {showAllCatalogForms
+                            ? `عرض المكتبة الكاملة (${filteredForms.length} نموذجًا)`
+                            : `أهم الاقتراحات الذكية (${visibleForms.length} من ${filteredForms.length} نموذجًا) — ابحث بالعنوان أو اعرض الكل`}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="toggle-all-forms-btn"
+                          onClick={() => setShowAllCatalogForms(prev => !prev)}
+                          className="min-h-10 rounded-xl border border-teal-300 bg-white px-3 py-1.5 font-bold text-teal-900 hover:bg-teal-100"
+                        >
+                          {showAllCatalogForms
+                            ? "العودة لأهم الاقتراحات"
+                            : `عرض كل النماذج (${filteredForms.length})`}
+                        </button>
+                      </div>
+                    )}
+                    <section data-testid="forms-catalog-grid" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {visibleForms.map(form => {
+                        const isFav = favoriteSlugs.includes(form.slug);
+                        const profile = getOfficialFormProfile(form);
+                        const tierBadge =
+                          profile.sourceCategory === "official_issuer"
+                            ? { label: "نموذج جهة موثّق", cls: "bg-slate-900 text-white" }
+                            : profile.sourceCategory === "licensed_upgrade"
+                              ? { label: "تصميم الترقية", cls: "bg-violet-100 text-violet-900" }
+                              : { label: "تنظيمي · اقتصادي للطباعة", cls: "bg-emerald-50 text-emerald-800" };
+                        return (
+                          <article
+                            key={form.slug}
+                            className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-teal-400 hover:shadow-md"
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="rounded-md bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-800">
+                                  {form.code}
+                                </span>
+                                <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                                  {form.photoSlots > 0 && (
+                                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                                      {form.photoSlots} صور
+                                    </span>
+                                  )}
+                                  <span className={`rounded px-1.5 py-0.5 font-bold ${tierBadge.cls}`}>
+                                    {tierBadge.label}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={isFav ? `إزالة ${form.title} من المفضلة` : `إضافة ${form.title} إلى المفضلة`}
+                                    aria-pressed={isFav}
+                                    onClick={() => toggleFavoriteSlug(form.slug)}
+                                    className={`flex h-11 w-11 items-center justify-center rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                                      isFav
+                                        ? "border-amber-300 bg-amber-50 text-amber-600"
+                                        : "border-slate-200 bg-white text-slate-400 hover:text-amber-600"
+                                    }`}
+                                  >
+                                    <Star className={`h-4 w-4 ${isFav ? "fill-current" : ""}`} />
+                                  </button>
+                                </div>
+                              </div>
+                              <h2 className="mt-2 text-base font-extrabold text-slate-900">{form.title}</h2>
+                              <p className="mt-1.5 text-xs leading-5 text-slate-600">{form.description}</p>
+                            </div>
+
+                            <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+                              <span className="text-[11px] text-slate-600">
+                                {form.metaFields.length} حقول · {form.defaultSigners.length} تواقيع
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/forms/${form.slug}`)}
+                                className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                              >
+                                تعبئة وطباعة A4
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </section>
+                  </>
+                );
+              })()}
 
               {filteredForms.length === 0 && (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
@@ -627,8 +2005,9 @@ export default function OfficialFormsStudioPage() {
                       setSearchQuery("");
                       setSelectedRole("all");
                       setSelectedCategory("all");
+                      setSelectedIntent("all");
                     }}
-                    className="mt-3 rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white"
+                    className="mt-3 min-h-11 rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                   >
                     عرض جميع النماذج ({OFFICIAL_FORMS_CATALOG.length})
                   </button>
@@ -644,7 +2023,7 @@ export default function OfficialFormsStudioPage() {
                   <button
                     type="button"
                     onClick={() => navigate("/forms")}
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                     aria-label="العودة لمكتبة النماذج"
                   >
                     <ArrowRight className="h-4 w-4" />
@@ -654,136 +2033,513 @@ export default function OfficialFormsStudioPage() {
                       <span className="rounded bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-800">
                         {activeForm.code}
                       </span>
+                      {savedWorkId !== null && (
+                        <>
+                          <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                            عمل محفوظ #{savedWorkId} · مراجعة {savedRevision}
+                            {lastSavedAt ? ` (${lastSavedAt})` : ""}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="forms-link-to-evidence-btn"
+                            onClick={() => navigate(`/performance-evidence?workId=${savedWorkId}`)}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                          >
+                            <Link2 className="h-3.5 w-3.5" />
+                            ربط بشاهد أداء وظيفي
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="forms-open-work-detail-btn"
+                            onClick={() => navigate(`/work/${savedWorkId}`)}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                          >
+                            فتح في أعمالي
+                          </button>
+                        </>
+                      )}
+                      {demoMode && (
+                        <span
+                          data-testid="demo-mode-badge"
+                          className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-950"
+                        >
+                          وضع معاينة تجريبي (بيانات افتراضية)
+                        </span>
+                      )}
                       <h1 className="truncate text-base font-black text-slate-900 sm:text-lg">
                         {activeForm.title}
                       </h1>
                     </div>
-                    <p className="text-xs text-slate-500">{activeForm.description}</p>
+                    <p className="text-xs text-slate-600">
+                      {activeForm.description}
+                      {activeProfile ? ` — ${activeProfile.sourceAuthorityAr}` : ""}
+                    </p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!isAuthenticated) {
-                        toast.info("التعبئة الذكية بالذكاء الاصطناعي تتطلب تسجيل الدخول — يمكنك استخدام «تعبئة نموذجية» مجاناً");
-                        return;
-                      }
-                      setAiPanelOpen(prev => !prev);
-                    }}
-                    disabled={fillOfficialForm.isPending}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-gradient-to-l from-violet-700 to-indigo-700 px-3 py-2 text-xs font-bold text-white shadow-sm hover:from-violet-800 hover:to-indigo-800 disabled:opacity-60"
+                <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
+                  {/* Single clean primary action row on mobile; full toolbar on desktop */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePrintPdf}
+                      disabled={demoMode || Boolean(themeCompatibility?.guardedRefusal)}
+                      className="inline-flex min-h-11 flex-1 lg:flex-none items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Printer className="h-3.5 w-3.5 shrink-0" />
+                      <span className="sm:hidden">طباعة PDF</span>
+                      <span className="hidden sm:inline">طباعة / حفظ PDF رسمي A4</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveToCloud}
+                      disabled={savingCloud || demoMode || Boolean(themeCompatibility?.guardedRefusal)}
+                      className="inline-flex min-h-11 flex-1 lg:flex-none items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {savingCloud ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      ) : (
+                        <CloudUpload className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="sm:hidden">{savedWorkId !== null ? "تحديث" : "حفظ سحابي"}</span>
+                      <span className="hidden sm:inline">{savedWorkId !== null ? "حفظ التحديث السحابي" : "حفظ في سحابة أعمالي"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="forms-editor-more-actions"
+                      aria-expanded={mobileMoreActionsOpen}
+                      aria-controls="forms-editor-secondary-actions"
+                      aria-label="خيارات إضافية للتصدير والصياغة"
+                      onClick={() => setMobileMoreActionsOpen(prev => !prev)}
+                      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 lg:hidden ${
+                        mobileMoreActionsOpen
+                          ? "border-teal-600 bg-teal-50 text-teal-800"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Secondary actions: collapsed cleanly on mobile until opened, always visible on desktop */}
+                  <div
+                    id="forms-editor-secondary-actions"
+                    className={`${mobileMoreActionsOpen ? "flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2" : "hidden lg:flex lg:flex-wrap lg:items-center lg:gap-2"}`}
                   >
-                    {fillOfficialForm.isPending ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Wand2 className="h-3.5 w-3.5" />
-                    )}
-                    تعبئة ذكية بالذكاء الاصطناعي
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleQuickSampleFill}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    تعبئة نموذجية
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePrintPdf}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-teal-800"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    طباعة / حفظ PDF رسمي A4
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportWord}
-                    disabled={exportDocx.isPending}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
-                  >
-                    {exportDocx.isPending ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <FileDown className="h-3.5 w-3.5" />
-                    )}
-                    تصدير Word (.docx)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveToCloud}
-                    disabled={savingCloud}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
-                  >
-                    {savingCloud ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CloudUpload className="h-3.5 w-3.5" />
-                    )}
-                    حفظ في سحابة أعمالي
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleExportWord}
+                      disabled={exportDocx.isPending || demoMode || Boolean(themeCompatibility?.guardedRefusal)}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-900 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {exportDocx.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FileDown className="h-3.5 w-3.5" />
+                      )}
+                      تصدير Word (.docx)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isAuthenticated) {
+                          toast.info("الصياغة الذكية تتطلب تسجيل الدخول — يمكنك التحرير اليدوي أو المعاينة التجريبية مجانًا");
+                          return;
+                        }
+                        setAiPanelOpen(prev => !prev);
+                      }}
+                      disabled={fillOfficialForm.isPending}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-gradient-to-l from-violet-700 to-indigo-700 px-3 py-2 text-xs font-bold text-white shadow-sm hover:from-violet-800 hover:to-indigo-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-600 disabled:opacity-60"
+                    >
+                      {fillOfficialForm.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Wand2 className="h-3.5 w-3.5" />
+                      )}
+                      صياغة مقترحة بالذكاء الاصطناعي
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleQuickSampleFill}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      معاينة ببيانات تجريبية
+                    </button>
+                  </div>
                 </div>
               </header>
 
+              {/* Pillar 3: Title-First Allowed Profile Fill & Missing-Only Fields Cue */}
+              {startedFromTitle && (() => {
+                const missingLabels: string[] = [];
+                if (!schoolName.trim()) missingLabels.push("اسم المدرسة");
+                if (!hijriDate.trim()) missingLabels.push("التاريخ");
+                for (const mf of activeForm.metaFields) {
+                  if (!(metaValues[mf.key] ?? "").trim()) {
+                    missingLabels.push(mf.label);
+                    if (missingLabels.length >= 5) break;
+                  }
+                }
+                const firstEmptyContent = activeForm.contentFields.find(
+                  cf => !(contentValues[cf.key] ?? "").trim(),
+                );
+                if (firstEmptyContent) missingLabels.push(firstEmptyContent.label);
+
+                return (
+                  <div
+                    role="status"
+                    data-testid="forms-missing-fields-guide"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-xs text-teal-950"
+                  >
+                    <div className="space-y-1">
+                      <p className="font-extrabold">
+                        بدأنا من عنوانك مباشرةً
+                        {autoFilledFields.length > 0
+                          ? ` — استرجعنا بياناتك المسموحة (${autoFilledFields.join("، ")})`
+                          : ""}
+                      </p>
+                      <p className="text-[11px] text-teal-900">
+                        {missingLabels.length > 0
+                          ? `الحقول المتبقية لإكمال الوثيقة فقط: ${missingLabels.join(" · ")}`
+                          : "جميع الحقول الأساسية مكتملة وجاهزة للمعاينة والحفظ."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStartedFromTitle(false)}
+                      className="min-h-10 rounded-lg border border-teal-300 bg-white px-3 py-1 text-xs font-bold text-teal-900 hover:bg-teal-100"
+                    >
+                      إخفاء التوجيه
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {/* A58: Declared partial photo restore banner when an asset-backed photo is missing on reopen */}
+              {partialRestoreNotice && (
+                <div
+                  role="alert"
+                  data-testid="official-partial-restore-banner"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <div>
+                      <p className="font-extrabold">استعادة جزئية للشواهد المصوّرة</p>
+                      <p className="mt-0.5">{partialRestoreNotice}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPartialRestoreNotice(null)}
+                    className="min-h-10 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    إغلاق التنبيه
+                  </button>
+                </div>
+              )}
+
+              {/* A12: Explicit Demo Mode Lockout Banner */}
+              {demoMode && (
+                <div
+                  role="alert"
+                  data-testid="demo-mode-banner"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <div>
+                      <p className="font-extrabold">وضع معاينة تجريبي (بيانات افتراضية)</p>
+                      <p className="mt-0.5">
+                        التصدير الرسمي (PDF / Word) والحفظ السحابي موقوفان تلقائيًا حتى لا تتسرب بيانات تجريبية إلى مستندك الرسمي. امسح البيانات التجريبية أو عدّلها ببياناتك الفعلية ثم أكّد الاعتماد.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleClearDemoMode}
+                      className="min-h-11 rounded-xl bg-amber-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                    >
+                      مسح البيانات التجريبية والبدء فارغًا
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmUserEditedFromDemo}
+                      className="min-h-11 rounded-xl border border-amber-400 bg-white px-3.5 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                    >
+                      أؤكد استبدالها ببياناتي الفعلية
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* A11: Guarded Theme Refusal Banner with 1-click safe alternative (no content loss!) */}
+              {themeCompatibility?.guardedRefusal && (
+                <div
+                  role="alert"
+                  data-testid="theme-guarded-refusal"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-950"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
+                    <div>
+                      <p className="font-extrabold">حماية توافق الهوية الرسمية (دليل هوية وزارة التعليم v1.4)</p>
+                      <p className="mt-0.5">{themeCompatibility.reasonAr}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setThemeId(themeCompatibility.recommendedThemeId);
+                      toast.success(
+                        `تم التبديل إلى البديل المعتمد (${getOfficialA4Theme(themeCompatibility.recommendedThemeId).label}) مع الاحتفاظ بكل بياناتك`,
+                      );
+                    }}
+                    className="min-h-11 shrink-0 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                  >
+                    التبديل إلى البديل المعتمد ({getOfficialA4Theme(themeCompatibility.recommendedThemeId).label})
+                  </button>
+                </div>
+              )}
+
+              {/* V03: Obsolete pre-2015 Ministry Name Guard */}
+              {obsoleteMinistryHeadingDetected && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-950"
+                >
+                  <span>
+                    تم رصد التسمية القديمة الملغاة «وزارة التربية والتعليم»؛ يجب استخدام التسمية الرسمية المعتمدة «وزارة التعليم».
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleFixObsoleteMinistryHeading}
+                    className="min-h-11 rounded-xl bg-rose-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-800"
+                  >
+                    استبدال تلقائي بـ «وزارة التعليم»
+                  </button>
+                </div>
+              )}
+
+              {/* A10: Cloud CAS Conflict Banner */}
+              {cloudConflictNotice && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+                >
+                  <span className="font-bold">{cloudConflictNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hydratedWorkIdRef.current = null;
+                      void cloudDraftQuery.refetch();
+                    }}
+                    className="min-h-11 rounded-xl bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800"
+                  >
+                    تحديث النسخة السحابية
+                  </button>
+                </div>
+              )}
+
+              {/* A26: Role-Aware AI Panel + Non-Destructive Per-Field Diff Review */}
               {aiPanelOpen && (
-                <section className="rounded-2xl border border-violet-200 bg-violet-50/70 p-4 shadow-sm">
+                <section className="space-y-3 rounded-2xl border border-violet-200 bg-violet-50/70 p-4 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Wand2 className="h-4 w-4 text-violet-700" />
                       <h2 className="text-sm font-extrabold text-violet-950">
-                        تعبئة ذكية بالذكاء الاصطناعي ({activeForm.contentFields.length} حقول)
+                        مقترحات الصياغة الذكية ({activeForm.contentFields.length} حقول — مراجعة قبل الاعتماد)
                       </h2>
                     </div>
                     <button
                       type="button"
                       onClick={() => setAiPanelOpen(false)}
-                      aria-label="إغلاق لوحة التعبئة الذكية"
-                      className="rounded-lg p-1 text-violet-700 hover:bg-violet-100"
+                      aria-label="إغلاق لوحة الصياغة الذكية"
+                      className="flex h-11 w-11 items-center justify-center rounded-lg text-violet-700 hover:bg-violet-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-600"
                     >
                       <X className="h-4 w-4" />
                     </button>
                   </div>
-                  <p className="mt-1 text-xs text-violet-900/80">
-                    اكتب نبذة مختصرة عن البرنامج أو النشاط أو الواقعة (دون أسماء طلاب أو أرقام هوية — تُنقّح البيانات الحساسة تلقائياً قبل الإرسال)، وسيصيغ الذكاء الاصطناعي جميع حقول هذا النموذج بلغة رسمية سعودية.
+                  <p className="text-xs text-violet-900/90">
+                    اختر دورك الوظيفي الفعلي واكتب نبذة مختصرة دون أسماء طلاب أو أرقام هوية؛ ستظهر المقترحات للمقارنة حقلًا بحقل دون استبدال نصوصك تلقائيًا.
                   </p>
-                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                    <label className="sm:col-span-4">
+                      <span className="sr-only">الدور الوظيفي للصياغة الذكية</span>
+                      <select
+                        aria-label="الدور الوظيفي للصياغة الذكية"
+                        value={activeAiRole}
+                        onChange={e => setActiveAiRole(e.target.value as OfficialFormRole)}
+                        className="min-h-11 w-full rounded-xl border border-violet-200 bg-white px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-violet-500 focus-visible:ring-2 focus-visible:ring-violet-600"
+                      >
+                        {activeForm.roles.map(roleId => {
+                          const roleLabel =
+                            OFFICIAL_FORM_ROLES.find(r => r.id === roleId)?.label ?? roleId;
+                          return (
+                            <option key={roleId} value={roleId}>
+                              الدور: {roleLabel}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
                     <input
                       type="text"
                       value={aiTopicContext}
                       onChange={e => setAiTopicContext(e.target.value)}
-                      placeholder={`مثال: تنفيذ ${activeForm.title} للصف الخامس بمشاركة 28 طالباً لمدة ساعتين...`}
-                      className="min-h-10 flex-1 rounded-xl border border-violet-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-violet-500"
+                      placeholder={`مثال: تنفيذ ${activeForm.title} للصف الخامس بمشاركة 28 طالبًا...`}
+                      className="min-h-11 rounded-xl border border-violet-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-violet-500 focus-visible:ring-2 focus-visible:ring-violet-600 sm:col-span-5"
                     />
                     <button
                       type="button"
                       onClick={handleAiAutoFill}
                       disabled={fillOfficialForm.isPending}
-                      className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-violet-700 px-4 py-2 text-xs font-bold text-white hover:bg-violet-800 disabled:opacity-60"
+                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-violet-700 px-4 py-2 text-xs font-bold text-white hover:bg-violet-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-600 disabled:opacity-60 sm:col-span-3"
                     >
                       {fillOfficialForm.isPending ? (
                         <>
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          جاري الصياغة الرسمية...
+                          جاري تجهيز المقترحات...
                         </>
                       ) : (
                         <>
                           <Sparkles className="h-3.5 w-3.5" />
-                          صياغة وتعبئة الآن
+                          توليد مقترحات للمراجعة
                         </>
                       )}
                     </button>
                   </div>
+
+                  {/* Per-Field AI Diff Review Panel (A26) */}
+                  {Object.keys(aiProposals).length > 0 && (
+                    <div
+                      data-testid="ai-diff-review-panel"
+                      className="space-y-3 rounded-xl border border-violet-300 bg-white p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                        <span className="text-xs font-extrabold text-slate-900">
+                          مقارنة الفروقات قبل الاعتماد ({pendingProposalsCount} قيد المراجعة)
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {pendingProposalsCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleAcceptAllPendingProposals}
+                              className="min-h-10 rounded-lg bg-emerald-700 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-800"
+                            >
+                              قبول جميع المقترحات المتبقية
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setAiProposals({})}
+                            className="min-h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            إغلاق المقارنة
+                          </button>
+                        </div>
+                      </div>
+
+                      {Object.values(aiProposals).map(proposal => (
+                        <div
+                          key={proposal.key}
+                          className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-slate-900">{proposal.label}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                proposal.status === "accepted"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : proposal.status === "rejected"
+                                    ? "bg-slate-200 text-slate-700"
+                                    : "bg-violet-100 text-violet-800"
+                              }`}
+                            >
+                              {proposal.status === "accepted"
+                                ? "تم القبول"
+                                : proposal.status === "rejected"
+                                  ? "مرفوض"
+                                  : "بانتظار قرارك"}
+                            </span>
+                          </div>
+                          <div className="grid gap-2 md:grid-cols-2">
+                            <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                              <p className="text-[10px] font-bold text-slate-500">نصك الحالي</p>
+                              <p className="mt-1 whitespace-pre-line text-xs text-slate-700">
+                                {proposal.previousValue.trim() || "— (فارغ)"}
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-2.5">
+                              <label className="block">
+                                <span className="text-[10px] font-bold text-violet-800">
+                                  المقترح الذكي (قابل للتعديل قبل القبول)
+                                </span>
+                                <textarea
+                                  rows={3}
+                                  value={proposal.proposedValue}
+                                  onChange={e =>
+                                    setAiProposals(prev => ({
+                                      ...prev,
+                                      [proposal.key]: {
+                                        ...proposal,
+                                        proposedValue: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-violet-500 focus:outline-none"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {proposal.status !== "accepted" && (
+                              <button
+                                type="button"
+                                onClick={() => handleAcceptProposal(proposal.key)}
+                                className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                قبول الحقل
+                              </button>
+                            )}
+                            {proposal.status === "pending" && (
+                              <button
+                                type="button"
+                                onClick={() => handleRejectProposal(proposal.key)}
+                                className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                رفض
+                              </button>
+                            )}
+                            {proposal.status === "accepted" && (
+                              <button
+                                type="button"
+                                onClick={() => handleUndoProposal(proposal.key)}
+                                className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-950 hover:bg-amber-100"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                تراجع (Undo)
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
               )}
 
-              {/* Mobile Switcher */}
+              {/* Mobile Switcher (P07 Concept A: single column + position-preserving toggle) */}
               <div className="grid grid-cols-2 gap-2 xl:hidden">
                 <button
                   type="button"
-                  onClick={() => setMobileTab("editor")}
-                  className={`min-h-10 rounded-xl text-xs font-bold ${
+                  aria-pressed={mobileTab === "editor"}
+                  onClick={() => switchMobileTab("editor")}
+                  className={`min-h-11 rounded-xl text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
                     mobileTab === "editor"
                       ? "bg-teal-700 text-white"
                       : "border border-slate-200 bg-white text-slate-700"
@@ -793,8 +2549,9 @@ export default function OfficialFormsStudioPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMobileTab("preview")}
-                  className={`min-h-10 rounded-xl text-xs font-bold ${
+                  aria-pressed={mobileTab === "preview"}
+                  onClick={() => switchMobileTab("preview")}
+                  className={`min-h-11 rounded-xl text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
                     mobileTab === "preview"
                       ? "bg-teal-700 text-white"
                       : "border border-slate-200 bg-white text-slate-700"
@@ -809,95 +2566,150 @@ export default function OfficialFormsStudioPage() {
                 <div className={`space-y-4 xl:col-span-5 ${mobileTab === "preview" ? "hidden xl:block" : ""}`}>
                   {/* Theme & Official Header Card */}
                   <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-                      <Palette className="h-4 w-4 text-teal-700" />
-                      الهوية البصرية والترويسة الرسمية
+                    <h2 className="flex items-center justify-between gap-2 text-sm font-extrabold text-slate-900">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Palette className="h-4 w-4 text-teal-700" />
+                        الهوية البصرية والترويسة الرسمية
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="grayscale-print-toggle"
+                        aria-pressed={grayscalePrint}
+                        onClick={() => setGrayscalePrint(prev => !prev)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                          grayscalePrint
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {grayscalePrint ? "اقتصادي للطباعة (رمادي A4) ✓" : "اقتصادي للطباعة"}
+                      </button>
                     </h2>
-                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                      {OFFICIAL_A4_THEMES.map(t => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setThemeId(t.id)}
-                          className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-right text-[11px] font-bold transition ${
-                            themeId === t.id
-                              ? "border-slate-900 bg-slate-900 text-white"
-                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                          }`}
-                        >
-                          <span
-                            className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/50"
-                            style={{ backgroundColor: t.primary }}
-                          />
-                          <span className="truncate">{t.label}</span>
-                        </button>
-                      ))}
+                    {hasNewerEditsAfterSave && (
+                      <div
+                        role="status"
+                        data-testid="newer-edits-preserved-banner"
+                        className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-950"
+                      >
+                        توجد تعديلات أو تغييرات سمة أحدث من آخر حفظ — محفوظة محليًا ولن تُستبدل، اضغط «حفظ سحابي» لتثبيتها.
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="group" aria-label="اختيار ثيم الورقة">
+                      {OFFICIAL_A4_THEMES.map(t => {
+                        const compat = evaluateFormThemeCompatibility(activeForm, t.id);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            aria-pressed={themeId === t.id}
+                            onClick={() => {
+                              setThemeId(t.id);
+                              if (compat.guardedRefusal) {
+                                announceStatus(compat.reasonAr ?? "الثيم المختار مقيد لهذا النموذج الرسمي");
+                              }
+                            }}
+                            className={`flex min-h-11 items-center gap-2 rounded-xl border px-2.5 py-2 text-right text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                              themeId === t.id
+                                ? "border-slate-900 bg-slate-900 text-white"
+                                : compat.guardedRefusal
+                                  ? "border-rose-200 bg-rose-50/60 text-rose-900 hover:bg-rose-100"
+                                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                            }`}
+                          >
+                            <span
+                              className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/50"
+                              style={{ backgroundColor: t.primary }}
+                            />
+                            <span className="truncate">{t.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <label className="block">
-                        <span className="text-[11px] font-bold text-slate-600">إدارة التعليم</span>
+                        <span className="text-[11px] font-bold text-slate-700">إدارة التعليم</span>
                         <input
+                          id="field-education-department"
                           type="text"
                           value={educationDepartment}
                           onChange={e => setEducationDepartment(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500"
+                          placeholder="أدخل إدارة التعليم (مثال: تعليم الرياض)"
+                          className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[11px] font-bold text-slate-600">اسم المدرسة</span>
+                        <span className="text-[11px] font-bold text-slate-700">اسم المدرسة</span>
                         <input
+                          id="field-school-name"
                           type="text"
                           value={schoolName}
                           onChange={e => setSchoolName(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500"
+                          placeholder="أدخل اسم مدرستك الفعلي"
+                          className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[11px] font-bold text-slate-600">التاريخ الهجري</span>
+                        <span className="text-[11px] font-bold text-slate-700">التاريخ الهجري / الميلادي</span>
                         <input
+                          id="field-hijri-date"
                           type="text"
                           value={hijriDate}
                           onChange={e => setHijriDate(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500"
+                          placeholder="أدخل التاريخ الفعلي عند الإصدار"
+                          className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[11px] font-bold text-slate-600">الفصل الدراسي</span>
+                        <span className="text-[11px] font-bold text-slate-700">الفصل الدراسي</span>
                         <input
+                          id="field-academic-term"
                           type="text"
                           value={academicTerm}
                           onChange={e => setAcademicTerm(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500"
+                          placeholder="أدخل الفصل الدراسي الفعلي"
+                          className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                         />
                       </label>
                     </div>
+
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={showMinistryLogo}
+                        onChange={e => setShowMinistryLogo(e.target.checked)}
+                        className="h-4 w-4 accent-teal-700"
+                      />
+                      <span>إظهار شعار وزارة التعليم في الترويسة (عند التفويض المدرسي المعتمد فقط)</span>
+                    </label>
                   </section>
 
                   {/* Metadata Fields */}
                   <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                     <h2 className="text-sm font-extrabold text-slate-900">البيانات الأساسية للنموذج</h2>
                     <label className="block">
-                      <span className="text-[11px] font-bold text-slate-600">عنوان الوثيقة الرسمي</span>
+                      <span className="text-[11px] font-bold text-slate-700">عنوان الوثيقة الرسمي</span>
                       <input
+                        id="field-custom-title"
                         type="text"
                         value={customTitle}
                         onChange={e => setCustomTitle(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold outline-none focus:border-teal-500"
+                        className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                       />
                     </label>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       {activeForm.metaFields.map(field => (
                         <label key={field.key} className="block">
-                          <span className="text-[11px] font-bold text-slate-600">{field.label}</span>
+                          <span className="text-[11px] font-bold text-slate-700">{field.label}</span>
                           <input
+                            id={`meta-${field.key}`}
                             type="text"
                             value={metaValues[field.key] ?? ""}
                             onChange={e =>
                               setMetaValues(prev => ({ ...prev, [field.key]: e.target.value }))
                             }
                             placeholder={field.placeholder}
-                            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500"
+                            className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                           />
                         </label>
                       ))}
@@ -909,39 +2721,97 @@ export default function OfficialFormsStudioPage() {
                     <h2 className="text-sm font-extrabold text-slate-900">محتوى وتفاصيل التقرير / السجل</h2>
                     {activeForm.contentFields.map(field => (
                       <label key={field.key} className="block">
-                        <span className="text-[11px] font-bold text-slate-600">{field.label}</span>
+                        <span className="text-[11px] font-bold text-slate-700">{field.label}</span>
                         <textarea
+                          id={`content-${field.key}`}
                           rows={field.rows ?? 3}
                           value={contentValues[field.key] ?? ""}
                           onChange={e =>
                             setContentValues(prev => ({ ...prev, [field.key]: e.target.value }))
                           }
                           placeholder={field.placeholder}
-                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-5 outline-none focus:border-teal-500"
+                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-5 outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                         />
                       </label>
                     ))}
                   </section>
 
-                  {/* Photos Upload (if supported) */}
+                  {/* Photos Upload (A22 MOE-RPT-02 + A39 Keyboard/Touch WCAG 2.2 AA — ZERO hidden inputs, ZERO hover-only controls!) */}
                   {activeForm.photoSlots > 0 && (
                     <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
                           <ImagePlus className="h-4 w-4 text-teal-700" />
                           الشواهد المصوّرة ({photos.length} / {activeForm.photoSlots})
                         </h2>
-                        <label className="cursor-pointer rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100">
-                          إضافة صور
+                        <div className="flex items-center gap-2">
                           <input
+                            ref={photoInputRef}
+                            id="official-form-photo-upload"
                             type="file"
                             accept="image/png,image/jpeg,image/webp"
                             multiple
+                            aria-label={`رفع صور شواهد للنموذج ${activeForm.title} (الحد الأقصى ${activeForm.photoSlots} صور)`}
                             onChange={handlePhotoUpload}
-                            className="hidden"
+                            className="sr-only"
                           />
-                        </label>
+                          <button
+                            type="button"
+                            onClick={() => photoInputRef.current?.click()}
+                            aria-controls="official-form-photo-upload"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+                          >
+                            <ImagePlus className="h-4 w-4" />
+                            إضافة صور شواهد
+                          </button>
+                        </div>
                       </div>
+
+                      {/* Slot Guide & MOE-RPT-02 Dual-Slot Transparency Notice (A22) */}
+                      {photoSlotEvaluation && (
+                        <div className="space-y-1.5">
+                          {photoSlotEvaluation.requiresPreExportNotice && photoSlotEvaluation.noticeAr && (
+                            <p
+                              role="status"
+                              className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-950"
+                            >
+                              {photoSlotEvaluation.noticeAr}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-1.5">
+                            {photoSlotEvaluation.slotAssignments.map(slot => (
+                              <span
+                                key={slot.slotIndex}
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                                  slot.filled
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                    : "border-slate-200 bg-slate-50 text-slate-600"
+                                }`}
+                              >
+                                خانة {slot.slotIndex}: {slot.labelAr}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {lastDeletedPhoto && (
+                        <div
+                          role="status"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+                        >
+                          <span>تم حذف الصورة «{lastDeletedPhoto.photo.caption}»</span>
+                          <button
+                            type="button"
+                            onClick={handleUndoDeletePhoto}
+                            className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-amber-700 px-3 py-1 text-xs font-bold text-white hover:bg-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                          >
+                            <Undo2 className="h-3.5 w-3.5" />
+                            تراجع عن الحذف
+                          </button>
+                        </div>
+                      )}
+
                       {photos.length > 0 && (
                         <div className="space-y-2">
                           {photos.map((photo, idx) => (
@@ -951,11 +2821,12 @@ export default function OfficialFormsStudioPage() {
                             >
                               <img
                                 src={photo.dataUrl}
-                                alt={photo.caption}
-                                className="h-12 w-16 rounded object-cover"
+                                alt={photo.caption || `شاهد رقم ${idx + 1}`}
+                                className="h-12 w-16 rounded border border-slate-200 bg-white object-contain"
                               />
                               <input
                                 type="text"
+                                aria-label={`وصف الصورة رقم ${idx + 1}`}
                                 value={photo.caption}
                                 onChange={e =>
                                   setPhotos(prev =>
@@ -964,14 +2835,14 @@ export default function OfficialFormsStudioPage() {
                                     ),
                                   )
                                 }
-                                placeholder="وصف الصورة"
-                                className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                                placeholder={`وصف الشاهد رقم ${idx + 1}`}
+                                className="min-h-11 flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-teal-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
                               />
                               <button
                                 type="button"
-                                aria-label="حذف الصورة"
-                                onClick={() => setPhotos(prev => prev.filter((_, i) => i !== idx))}
-                                className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
+                                aria-label={`حذف الصورة رقم ${idx + 1}`}
+                                onClick={() => handleDeletePhoto(idx)}
+                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600"
                               >
                                 <Trash2 className="h-4 w-4" />
                               </button>
@@ -982,54 +2853,62 @@ export default function OfficialFormsStudioPage() {
                     </section>
                   )}
 
-                  {/* Inline QR & Signers */}
+                  {/* Inline QR & Ordered Signers (ALL 2 or 3 signatories preserved!) */}
                   <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                     <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
                       <QrCode className="h-4 w-4 text-teal-700" />
-                      رمز QR المرفق والتواقيع الرسمية
+                      رمز QR المرفق والتواقيع الرسمية ({signers.length})
                     </h2>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <label className="block">
-                        <span className="text-[11px] font-bold text-slate-600">
+                        <span className="text-[11px] font-bold text-slate-700">
                           رابط الشاهد (Drive / OneDrive / SERS)
                         </span>
                         <input
+                          id="field-qr-url"
                           type="url"
                           dir="ltr"
                           value={qrUrl}
                           onChange={e => setQrUrl(e.target.value)}
                           placeholder="https://drive.google.com/..."
-                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500"
+                          className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[11px] font-bold text-slate-600">وصف رمز QR</span>
+                        <span className="text-[11px] font-bold text-slate-700">وصف رمز QR</span>
                         <input
+                          id="field-qr-label"
                           type="text"
                           value={qrLabel}
                           onChange={e => setQrLabel(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500"
+                          className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
                         />
                       </label>
                     </div>
 
                     <div className="space-y-2 border-t border-slate-100 pt-2">
-                      <span className="text-[11px] font-bold text-slate-600">خانات التوقيع والاعتماد:</span>
+                      <span className="text-[11px] font-bold text-slate-700">
+                        خانات التوقيع والاعتماد (تُحفظ جميعها بالترتيب في السحابة والطباعة وWord):
+                      </span>
                       {signers.map((signer, idx) => (
-                        <div key={idx} className="grid grid-cols-2 gap-2">
+                        <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <input
+                            id={`signer-role-${idx + 1}`}
                             type="text"
+                            aria-label={`صفة الموقع رقم ${idx + 1}`}
                             value={signer.roleTitle}
                             onChange={e =>
                               setSigners(prev =>
                                 prev.map((s, i) => (i === idx ? { ...s, roleTitle: e.target.value } : s)),
                               )
                             }
-                            placeholder="الصفة (معد التقرير / مدير المدرسة)"
-                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                            placeholder="الصفة (معد التقرير / رائد النشاط / مدير المدرسة)"
+                            className="min-h-11 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-teal-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
                           />
                           <input
+                            id={`signer-name-${idx + 1}`}
                             type="text"
+                            aria-label={`اسم الموقع رقم ${idx + 1}`}
                             value={signer.name}
                             onChange={e =>
                               setSigners(prev =>
@@ -1037,7 +2916,7 @@ export default function OfficialFormsStudioPage() {
                               )
                             }
                             placeholder="الاسم الثلاثي"
-                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                            className="min-h-11 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-teal-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
                           />
                         </div>
                       ))}
@@ -1049,8 +2928,8 @@ export default function OfficialFormsStudioPage() {
                 <div className={`xl:col-span-7 ${mobileTab === "editor" ? "hidden xl:block" : ""}`}>
                   <div className="sticky top-4 rounded-2xl border border-slate-200 bg-slate-200/80 p-3 shadow-inner">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
-                      <span className="text-xs font-bold text-slate-700">
-                        معاينة حية لورقة A4 الرسمية (تتحدث فورياً)
+                      <span className="text-xs font-bold text-slate-800">
+                        معاينة حية لورقة A4 الرسمية (تتحدث فوريًا)
                       </span>
                       <div className="flex items-center gap-1.5">
                         <div className="flex items-center rounded-lg border border-slate-300 bg-white p-0.5 text-[11px] font-bold text-slate-700">
@@ -1058,14 +2937,15 @@ export default function OfficialFormsStudioPage() {
                             type="button"
                             onClick={zoomOut}
                             aria-label="تصغير المعاينة"
-                            className="rounded px-1.5 py-0.5 hover:bg-slate-100"
+                            className="flex h-9 w-9 items-center justify-center rounded hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                           >
                             <ZoomOut className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
                             onClick={resetZoom}
-                            className="px-1.5 py-0.5 hover:bg-slate-100"
+                            aria-label="إعادة ضبط التكبير"
+                            className="min-h-9 px-2 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                           >
                             {zoomLevel}%
                           </button>
@@ -1073,7 +2953,7 @@ export default function OfficialFormsStudioPage() {
                             type="button"
                             onClick={zoomIn}
                             aria-label="تكبير المعاينة"
-                            className="rounded px-1.5 py-0.5 hover:bg-slate-100"
+                            className="flex h-9 w-9 items-center justify-center rounded hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                           >
                             <ZoomIn className="h-3.5 w-3.5" />
                           </button>
@@ -1081,7 +2961,8 @@ export default function OfficialFormsStudioPage() {
                         <button
                           type="button"
                           onClick={handlePrintPdf}
-                          className="rounded-lg bg-teal-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-teal-800"
+                          disabled={demoMode || Boolean(themeCompatibility?.guardedRefusal)}
+                          className="min-h-10 rounded-lg bg-teal-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 disabled:opacity-50"
                         >
                           طباعة / PDF
                         </button>

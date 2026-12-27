@@ -159,7 +159,7 @@ export const commerceRouter = router({
       }
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: "الشراء المباشر غير مسموح (O001)؛ يتم منح الترخيص عبر بوابة الدفع التجريبية الموثقة (handleSandboxWebhook) فقط.",
+        message: "الشراء المباشر غير مسموح؛ يتم منح الترخيص عبر بوابة الدفع التجريبية الموثقة فقط.",
       });
     }),
 });

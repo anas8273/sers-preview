@@ -292,7 +292,7 @@ export default function EduToolsHubPage() {
       <AppSidebar currentPath={location} />
 
       <main className="lg:mr-72">
-        <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+        <div className="mx-auto max-w-6xl space-y-6 px-4 pt-16 pb-6 sm:px-6 sm:pt-16 sm:pb-8 lg:py-8">
           {/* Header Banner */}
           <section className="rounded-3xl bg-gradient-to-l from-slate-900 via-teal-900 to-emerald-900 p-6 text-white shadow-lg sm:p-8">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">

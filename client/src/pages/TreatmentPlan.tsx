@@ -421,7 +421,7 @@ export default function TreatmentPlan() {
                 info.department ? `الإدارة العامة للتعليم بـ ${info.department}` : "الإدارة العامة للتعليم بـ ................",
               ]}
               schoolName={info.school || undefined}
-              logoUrl="https://d2xsxph8kpxj0f.cloudfront.net/310519663047121386/h34s4aPNVyHXdtjgZ7eNNf/moe-logo_b9fec681.png"
+              logoUrl=""
               variant="full"
               accentColor={C.teal}
               headerBg={`linear-gradient(135deg, ${C.tealDark} 0%, ${C.teal} 50%, ${C.green} 100%)`}

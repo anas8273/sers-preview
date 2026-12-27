@@ -469,14 +469,14 @@ suite("M7b-2 MySQL integration — LAB-INV, LRC-INV, ADM-CORR, SURV-POLL, SAFE-L
     const orgAAsset = await callers(deputySchool).domain.asset.createReference({
       title: "صورة طفايات السلامة",
       kind: "link",
-      externalUrl: "https://example.test/safety-proof.png",
+      externalUrl: "https://sers-test.edu.sa/safety-proof.png",
       ownerType: "organization",
       organizationId: orgAId,
     });
     const orgBAsset = await callers(ofoqUser).domain.asset.createReference({
       title: "شاهد مدرسة أخرى",
       kind: "link",
-      externalUrl: "https://example.test/other-org.png",
+      externalUrl: "https://sers-test.edu.sa/other-org.png",
       ownerType: "organization",
       organizationId: orgBId,
     });
@@ -699,13 +699,13 @@ suite("M7b-2 MySQL integration — LAB-INV, LRC-INV, ADM-CORR, SURV-POLL, SAFE-L
     const ofoqPersonalAsset = await callers(ofoqUser).domain.asset.createReference({
       title: "شاهد شخصي خاص",
       kind: "link",
-      externalUrl: "https://example.test/ofoq-private.png",
+      externalUrl: "https://sers-test.edu.sa/ofoq-private.png",
       ownerType: "personal",
     });
     const tch1PersonalAsset = await callers(teacher1).domain.asset.createReference({
       title: "شاهد شخصي للمعلم الأول",
       kind: "link",
-      externalUrl: "https://example.test/tch1-private.png",
+      externalUrl: "https://sers-test.edu.sa/tch1-private.png",
       ownerType: "personal",
     });
     expect(ofoqPersonalAsset).toBeDefined();

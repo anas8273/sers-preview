@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   AlignmentType, BorderStyle, Document, Footer, Header, HeadingLevel, ImageRun,
-  Packer, PageNumber, Paragraph, ShadingType, Table, TableCell, TableLayoutType,
+  Packer, PageNumber, PageOrientation, Paragraph, ShadingType, SimpleField, Table, TableCell, TableLayoutType,
   TableRow, TextRun, VerticalAlign, WidthType, type IParagraphOptions,
 } from "docx";
 import JSZip from "jszip";
@@ -22,6 +22,17 @@ import type { ModuleRecordFrozenSnapshot } from "../shared/school-modules-contra
 import { coerceDiagPairSnapshot } from "../shared/m7a-diagnostics-contracts";
 import { sanitizeInlinePng } from "./work-version-inline-image";
 import { reportFontAssets, reportInstitutionLogos } from "./work-version-report-assets";
+import {
+  computeWorkVersionDigest,
+  redactReportSnapshotForRecipient,
+  REPORT_LAYOUT_MASTERS,
+  type ReportLayoutMasterId,
+  type ReportRenderOptions,
+} from "./work-version-report-renderer";
+import {
+  renderExecutivePortfolioDocx,
+  type ExecutivePortfolioDocumentInput,
+} from "./portfolio-document-renderer";
 
 export class ReportDocxValidationError extends Error {}
 type ReportSnapshot = {
@@ -30,6 +41,16 @@ type ReportSnapshot = {
   reportDraft?: Record<string, unknown>;
   assets?: ReportProjectionAsset[]; capturedAt?: string;
   shareReference?: { url?: string; label?: string };
+  redaction?: {
+    audience?: "owner" | "recipient";
+    excludedAssetIds?: number[];
+    redactMarkers?: string[];
+  };
+  reissueMetadata?: {
+    predecessorRevoked?: boolean;
+    predecessorVersionNumber?: number;
+    reasonAr?: string;
+  };
 };
 function text(value: unknown, max = 40_000) {
   if (value === undefined || value === null) return "";
@@ -45,6 +66,32 @@ function normalize(value: unknown) {
 }
 function normalizeFrozenDraft(value: Record<string, unknown>) {
   return normalizeReportDraft(value);
+}
+
+async function stabilizeExternalHyperlinkIds(zip: JSZip) {
+  const relsPath = "word/_rels/document.xml.rels";
+  const docPath = "word/document.xml";
+  const relsFile = zip.file(relsPath);
+  const docFile = zip.file(docPath);
+  if (!relsFile || !docFile) return;
+  let relsXml = await relsFile.async("string");
+  let docXml = await docFile.async("string");
+  const matches = Array.from(
+    relsXml.matchAll(/<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTargetMode="External"[^>]*\/?>/g),
+  );
+  if (matches.length === 0) return;
+  let seq = 0;
+  for (const m of matches) {
+    const oldId = m[1];
+    if (!oldId) continue;
+    seq += 1;
+    const newId = `rIdSersLink${seq}`;
+    if (oldId === newId) continue;
+    relsXml = relsXml.split(`Id="${oldId}"`).join(`Id="${newId}"`);
+    docXml = docXml.split(`r:id="${oldId}"`).join(`r:id="${newId}"`);
+  }
+  zip.file(relsPath, relsXml);
+  zip.file(docPath, docXml);
 }
 
 async function embedReportFonts(zip: JSZip, family: ReportFontFamily) {
@@ -187,6 +234,7 @@ async function renderSelfEvaluationWorkVersionDocx(snapshot: SelfEvaluationFroze
   });
   const packed = await Packer.toBuffer(doc);
   const zip = await JSZip.loadAsync(packed);
+  await stabilizeExternalHyperlinkIds(zip);
   await embedReportFonts(zip, font);
   const corePath = "docProps/core.xml";
   const core = await zip.file(corePath)!.async("string");
@@ -316,10 +364,27 @@ async function renderModuleRecordWorkVersionDocx(snapshot: ModuleRecordFrozenSna
     const reference = snapshot.shareReference;
     let url: URL;
     try { url = new URL(text(reference.url, 512)); } catch { throw new ReportDocxValidationError("Invalid report share reference"); }
-    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)) throw new ReportDocxValidationError("Invalid report share reference");
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      (url.search && url.search !== "?mode=supervisor") ||
+      !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)
+    ) throw new ReportDocxValidationError("Invalid report share reference");
     const qr = await QRCode.toBuffer(url.href, { type: "png", width: 256, margin: 2, errorCorrectionLevel: "M" });
     const label = text(reference.label, 255) || "رابط النسخة المشتركة";
-    contents.push(heading(label), new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, children: [new ImageRun({ type: "png", data: qr, transformation: { width: 136, height: 136 }, altText: { name: "module-share-qr", title: label } })] }), paragraph(url.href, { alignment: AlignmentType.CENTER, children: [new TextRun({ text: url.href, font, size: 16, rightToLeft: false })] }));
+    contents.push(
+      heading(label),
+      new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, children: [new ImageRun({ type: "png", data: qr, transformation: { width: 136, height: 136 }, altText: { name: "module-share-qr", title: label } })] }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 120, line: 280 },
+        children: [
+          new SimpleField(`HYPERLINK "${url.href}"`, url.href),
+        ],
+      }),
+    );
   }
 
   const runningTitle = (institution.schoolName || title).slice(0, 64);
@@ -334,6 +399,7 @@ async function renderModuleRecordWorkVersionDocx(snapshot: ModuleRecordFrozenSna
   });
   const packed = await Packer.toBuffer(doc);
   const zip = await JSZip.loadAsync(packed);
+  await stabilizeExternalHyperlinkIds(zip);
   await embedReportFonts(zip, font);
   const corePath = "docProps/core.xml";
   const core = await zip.file(corePath)!.async("string");
@@ -343,21 +409,411 @@ async function renderModuleRecordWorkVersionDocx(snapshot: ModuleRecordFrozenSna
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
 }
 
+/**
+ * V11 / A47 / NEW-10: Standalone 1-page landscape A4 certificate DOCX renderer.
+ * - Draft certificates carry ZERO verification QR and display a clear draft notice.
+ * - Issued certificates include inline verification QR + clickable text URL + integrity notice.
+ */
+export async function renderStandaloneCertificateDocx(
+  value: unknown,
+  versionNumber: number,
+  renderOptions?: ReportRenderOptions,
+): Promise<Buffer> {
+  if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new ReportDocxValidationError("Invalid version number");
+  }
+  if (!value || typeof value !== "object") {
+    throw new ReportDocxValidationError("Missing certificate snapshot");
+  }
+  const rawMod = value as Partial<ModuleRecordFrozenSnapshot>;
+  const isModuleCert = rawMod.kind === "module_record" && rawMod.moduleCode === "CERT-BATCH";
+  const rawSnap = value as ReportSnapshot;
+  const draftRaw = rawSnap.reportDraft ?? {};
+  const institution = reportInstitution(
+    (draftRaw.reportIdentity as Parameters<typeof reportInstitution>[0]) ??
+      (rawMod.reportIdentity as Parameters<typeof reportInstitution>[0]),
+  );
+  const font = reportFontFamily(draftRaw.fontFamily, "Cairo");
+  const title = text(rawSnap.work?.title, 255) || (isModuleCert ? rawMod.moduleTitleAr : undefined) || "شهادة شكر وتقدير";
+  const fieldsObj = (draftRaw.fields ?? {}) as Record<string, unknown>;
+  const bodyLines = isModuleCert
+    ? (rawMod.sections ?? [])
+        .flatMap(sec => [...(sec.paragraphs ?? []), ...(sec.items ?? [])])
+        .map(v => text(v, 1000))
+        .filter(Boolean)
+    : [fieldsObj.summary, fieldsObj.results, fieldsObj.implementation, fieldsObj.objectives]
+        .flatMap(v => (typeof v === "string" ? v.split(/\r?\n/) : []))
+        .map(v => v.trim())
+        .filter(Boolean);
+  if (bodyLines.length === 0) {
+    bodyLines.push("تقديرًا للجهود المتميزة والمشاركة الفاعلة.");
+  }
+
+  const captured = rawSnap.capturedAt || (draftRaw.updatedAt as string | undefined);
+  const timestamp = captured && Number.isFinite(Date.parse(captured)) ? new Date(captured) : new Date("2000-01-01T00:00:00Z");
+  const dateLabel = new Intl.DateTimeFormat("ar-SA", { calendar: "gregory", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(timestamp);
+
+  const certificateStatus = renderOptions?.certificateStatus ?? "issued";
+  const isDraft = certificateStatus === "draft";
+  const digestShort = computeWorkVersionDigest(value, versionNumber).slice(0, 12).toUpperCase();
+
+  const certRun = (str: string, opts: { bold?: boolean; size?: number; color?: string } = {}) =>
+    new TextRun({
+      text: str,
+      font,
+      bold: opts.bold,
+      boldComplexScript: opts.bold,
+      size: opts.size ?? 24,
+      sizeComplexScript: opts.size ?? 24,
+      color: opts.color ?? "1E293B",
+      rightToLeft: true,
+      language: { value: "ar-SA", bidirectional: "ar-SA" },
+    });
+
+  const frameChildren: (Paragraph | Table)[] = [
+    new Paragraph({
+      bidirectional: true,
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 80, after: 120 },
+      children: [
+        certRun(
+          `المملكة العربية السعودية · وزارة التعليم${institution.schoolName ? ` · ${institution.schoolName}` : ""}`,
+          { bold: true, size: 22, color: "006D5E" },
+        ),
+      ],
+    }),
+    new Paragraph({
+      bidirectional: true,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 140 },
+      children: [certRun(`إصدار V${versionNumber} · ${dateLabel}`, { size: 18, color: "475569" })],
+    }),
+    new Paragraph({
+      bidirectional: true,
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 100, after: 150 },
+      children: [certRun(title, { bold: true, size: title.length > 65 ? 32 : title.length > 45 ? 38 : 44, color: "006D5E" })],
+    }),
+    ...bodyLines.slice(0, 6).map(
+      line =>
+        new Paragraph({
+          bidirectional: true,
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 90, line: 310 },
+          children: [certRun(line, { size: bodyLines.join(" ").length > 260 ? 22 : 25, color: "0F172A" })],
+        }),
+    ),
+  ];
+
+  const reissueNoticeText =
+    renderOptions?.reissueNoticeAr ||
+    (rawSnap.reissueMetadata?.predecessorRevoked
+      ? `تنبيه إعادة الإصدار: تم إبطال النسخة السابقة${rawSnap.reissueMetadata.predecessorVersionNumber ? ` (نسخة ${rawSnap.reissueMetadata.predecessorVersionNumber})` : ""} واستبدالها بهذه النسخة المعتمدة.${rawSnap.reissueMetadata.reasonAr ? ` (${rawSnap.reissueMetadata.reasonAr})` : ""}`
+      : "");
+  if (reissueNoticeText) {
+    frameChildren.push(
+      new Paragraph({
+        bidirectional: true,
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 80, after: 120 },
+        children: [certRun(text(reissueNoticeText, 1000), { size: 18, color: "92400E" })],
+      }),
+    );
+  }
+
+  if (institution.signers.length > 0) {
+    const colWidth = Math.floor(13200 / institution.signers.length);
+    const noBorders = Object.fromEntries(
+      ["top", "bottom", "left", "right", "insideHorizontal", "insideVertical"].map(k => [k, { style: BorderStyle.NONE }]),
+    );
+    frameChildren.push(
+      new Table({
+        visuallyRightToLeft: true,
+        width: { size: 13200, type: WidthType.DXA },
+        columnWidths: institution.signers.map(() => colWidth),
+        layout: TableLayoutType.FIXED,
+        borders: noBorders,
+        rows: [
+          new TableRow({
+            cantSplit: true,
+            children: institution.signers.map(
+              ({ label, name }) =>
+                new TableCell({
+                  width: { size: colWidth, type: WidthType.DXA },
+                  margins: { top: 100, bottom: 80, left: 140, right: 140 },
+                  children: [
+                    new Paragraph({
+                      bidirectional: true,
+                      alignment: AlignmentType.CENTER,
+                      spacing: { after: 40 },
+                      children: [certRun(label, { bold: true, size: 20, color: "006D5E" })],
+                    }),
+                    new Paragraph({
+                      bidirectional: true,
+                      alignment: AlignmentType.CENTER,
+                      spacing: { after: 60 },
+                      children: [certRun(name || "........................", { size: 20 })],
+                    }),
+                  ],
+                }),
+            ),
+          }),
+        ],
+      }),
+    );
+  }
+
+  if (isDraft) {
+    frameChildren.push(
+      new Paragraph({
+        bidirectional: true,
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 140, after: 40 },
+        children: [
+          certRun("مسودة شهادة قابلة للتحرير — غير مُصدرة رسميًا ولا تحمل رمز تحقق بعد.", {
+            bold: true,
+            size: 18,
+            color: "92400E",
+          }),
+        ],
+      }),
+    );
+  } else if (rawSnap.shareReference?.url) {
+    let url: URL;
+    try {
+      url = new URL(text(rawSnap.shareReference.url, 512));
+    } catch {
+      throw new ReportDocxValidationError("Invalid certificate share reference");
+    }
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      (url.search && url.search !== "?mode=supervisor") ||
+      !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)
+    ) {
+      throw new ReportDocxValidationError("Invalid certificate share reference");
+    }
+    const qrPng = await QRCode.toBuffer(url.href, {
+      type: "png",
+      width: 180,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    });
+    const label = text(rawSnap.shareReference.label, 255) || "رمز التحقق المعتمد";
+    frameChildren.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 100, after: 40 },
+        children: [
+          new ImageRun({
+            type: "png",
+            data: qrPng,
+            transformation: { width: 82, height: 82 },
+            altText: { name: "certificate-qr", title: label },
+          }),
+        ],
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 40 },
+        children: [new SimpleField(`HYPERLINK "${url.href}"`, url.href)],
+      }),
+      new Paragraph({
+        bidirectional: true,
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 20 },
+        children: [
+          certRun(
+            `${label} (V${versionNumber} · ${digestShort}) — لا يُصادق هذا الرمز على أي نسخة Word معدّلة محليًا بعد التنزيل.`,
+            { size: 16, color: "475569" },
+          ),
+        ],
+      }),
+    );
+  }
+
+  const framedTable = new Table({
+    visuallyRightToLeft: true,
+    width: { size: 14800, type: WidthType.DXA },
+    columnWidths: [14800],
+    layout: TableLayoutType.FIXED,
+    borders: {
+      top: { style: BorderStyle.DOUBLE, size: 12, color: "006D5E" },
+      bottom: { style: BorderStyle.DOUBLE, size: 12, color: "006D5E" },
+      left: { style: BorderStyle.DOUBLE, size: 12, color: "006D5E" },
+      right: { style: BorderStyle.DOUBLE, size: 12, color: "006D5E" },
+      insideHorizontal: { style: BorderStyle.NONE },
+      insideVertical: { style: BorderStyle.NONE },
+    },
+    rows: [
+      new TableRow({
+        cantSplit: true,
+        children: [
+          new TableCell({
+            width: { size: 14800, type: WidthType.DXA },
+            margins: { top: 260, bottom: 260, left: 420, right: 420 },
+            verticalAlign: VerticalAlign.CENTER,
+            children: frameChildren,
+          }),
+        ],
+      }),
+    ],
+  });
+
+  const doc = new Document({
+    creator: "SERS",
+    lastModifiedBy: "SERS",
+    title,
+    subject: `شهادة نسخة ${versionNumber}`,
+    revision: versionNumber,
+    sections: [
+      {
+        properties: {
+          page: {
+            // docx@9 swaps width and height internally when PageOrientation.LANDSCAPE is set,
+            // so supply portrait A4 dimensions (11906x16838 twips) to emit w:w="16838" w:h="11906" w:orient="landscape".
+            size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE },
+            margin: { top: 720, bottom: 720, left: 900, right: 900 },
+          },
+        },
+        children: [framedTable],
+      },
+    ],
+  });
+
+  const packed = await Packer.toBuffer(doc);
+  const zip = await JSZip.loadAsync(packed);
+  await stabilizeExternalHyperlinkIds(zip);
+  await embedReportFonts(zip, font);
+  const corePath = "docProps/core.xml";
+  const core = await zip.file(corePath)!.async("string");
+  zip.file(
+    corePath,
+    core.replace(
+      /(<dcterms:(?:created|modified)[^>]*>)[^<]*(<\/dcterms:(?:created|modified)>)/g,
+      `$1${timestamp.toISOString()}$2`,
+    ),
+  );
+  const epoch = new Date("2000-01-01T00:00:00Z");
+  for (const item of Object.values(zip.files)) item.date = epoch;
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
+}
+
 /** All text comes from the immutable snapshot. No HTML evaluation, external
  * relationship, file URL or storage key is fetched or copied into the document. */
-export async function renderReportWorkVersionDocx(value: unknown, versionNumber: number) {
+export async function renderReportWorkVersionDocx(
+  value: unknown,
+  versionNumber: number,
+  renderOptions?: ReportRenderOptions,
+) {
   if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) throw new ReportDocxValidationError("Invalid version number");
+  if (value && typeof value === "object" && (value as { kind?: unknown }).kind === "portfolio") {
+    const pSnap = value as {
+      executivePortfolio?: ExecutivePortfolioDocumentInput;
+      portfolioDraft?: { introduction?: string; entries?: Array<{ id?: string; sectionTitle?: string; kind?: string; note?: string }> };
+      resolvedReferences?: Array<{ id?: string; sectionTitle?: string; kind?: string; title?: string; note?: string }>;
+      work?: { title?: string };
+      capturedAt?: string;
+      shareReference?: { url?: string; label?: string };
+    };
+    if (pSnap.executivePortfolio) {
+      return renderExecutivePortfolioDocx({
+        ...pSnap.executivePortfolio,
+        versionNumber,
+        edition: renderOptions?.audience === "recipient" ? "reviewer_redacted" : pSnap.executivePortfolio.edition,
+        layoutMaster: renderOptions?.layoutMaster ?? pSnap.executivePortfolio.layoutMaster,
+        redactMarkers: renderOptions?.redactMarkers ?? pSnap.executivePortfolio.redactMarkers,
+      });
+    }
+    if (pSnap.portfolioDraft && Array.isArray(pSnap.portfolioDraft.entries)) {
+      const refs = Array.isArray(pSnap.resolvedReferences) ? pSnap.resolvedReferences : [];
+      const bySection = new Map<string, typeof refs>();
+      for (const item of refs) {
+        const key = item.sectionTitle?.trim() || "شواهد الأداء المهني";
+        const list = bySection.get(key) ?? [];
+        list.push(item);
+        bySection.set(key, list);
+      }
+      const criteria = Array.from(bySection.entries()).map(([secTitle, items], idx) => ({
+        ordinal: idx + 1,
+        title: secTitle,
+        evidences: items.map(it => ({
+          title: it.title?.trim() || secTitle,
+          documentedPractice: it.note?.trim() || it.title?.trim() || "ممارسة مهنية موثّقة.",
+          executionDate: "مُثبت في المرجع",
+          criterionLinkage: `مرتبط بقسم «${secTitle}»`,
+          proofLabel: it.title?.trim() || "شاهد مرفق",
+          proofKind: it.kind === "work" ? ("report" as const) : ("document" as const),
+          reviewerDecision: "pending_review" as const,
+          reviewerReason: "مشمول في نسخة ملف الإنجاز المجمّعة.",
+          measuredImpact: null,
+        })),
+      }));
+      return renderExecutivePortfolioDocx({
+        title: pSnap.work?.title || "ملف الإنجاز المهني",
+        edition: renderOptions?.audience === "recipient" ? "reviewer_redacted" : "owner",
+        roleKind: "teacher",
+        roleLabelAr: "معلم / معلمة",
+        ownerName: "صاحب الملف",
+        schoolName: "المدرسة",
+        academicYear: "العام الدراسي الحالي",
+        cycleLabel: "دورة الأداء الوظيفي",
+        periodLabel: "الفصل الدراسي",
+        generatedAt: pSnap.capturedAt || new Date().toISOString(),
+        versionNumber,
+        introduction: pSnap.portfolioDraft.introduction,
+        criteria,
+        ...(pSnap.shareReference?.url
+          ? { qrReference: { url: pSnap.shareReference.url, label: pSnap.shareReference.label || "رمز التحقق المعتمد" } }
+          : {}),
+        layoutMaster: renderOptions?.layoutMaster,
+        redactMarkers: renderOptions?.redactMarkers,
+      });
+    }
+  }
   if (value && typeof value === "object" && (value as { kind?: unknown }).kind === "self_evaluation") {
     return renderSelfEvaluationWorkVersionDocx(value as SelfEvaluationFrozenSnapshot, versionNumber);
   }
   if (value && typeof value === "object" && (value as { kind?: unknown }).kind === "module_record") {
-    return renderModuleRecordWorkVersionDocx(value as ModuleRecordFrozenSnapshot, versionNumber);
+    const modSnap = value as ModuleRecordFrozenSnapshot;
+    if (modSnap.moduleCode === "CERT-BATCH" || renderOptions?.certificateMode === true) {
+      return renderStandaloneCertificateDocx(value, versionNumber, {
+        ...renderOptions,
+        certificateMode: true,
+      });
+    }
+    return renderModuleRecordWorkVersionDocx(modSnap, versionNumber);
   }
   const coercedDiagPair = coerceDiagPairSnapshot(value);
   if (coercedDiagPair) {
     return renderModuleRecordWorkVersionDocx(coercedDiagPair, versionNumber);
   }
-  const snapshot = normalize(value);
+  const rawSnapObj = value && typeof value === "object" ? (value as ReportSnapshot) : undefined;
+  const isCertificateSnapshot =
+    renderOptions?.certificateMode === true ||
+    (rawSnapObj?.reportDraft as { documentRole?: unknown } | undefined)?.documentRole === "certificate" ||
+    Boolean(rawSnapObj?.reissueMetadata && /شهادة/.test(String(rawSnapObj?.work?.title ?? "")));
+  if (isCertificateSnapshot) {
+    return renderStandaloneCertificateDocx(value, versionNumber, {
+      ...renderOptions,
+      certificateMode: true,
+    });
+  }
+  const effectiveAudience =
+    renderOptions?.audience ?? rawSnapObj?.redaction?.audience ?? "owner";
+  const workingValue =
+    effectiveAudience === "recipient" ||
+    renderOptions?.layoutMaster === "upgrade-formal-frame" ||
+    (rawSnapObj?.reportDraft as { layoutMaster?: unknown } | undefined)?.layoutMaster === "upgrade-formal-frame"
+      ? redactReportSnapshotForRecipient(value, {
+          excludedAssetIds: renderOptions?.excludedAssetIds,
+          redactMarkers: renderOptions?.redactMarkers,
+        })
+      : value;
+
+  const snapshot = normalize(workingValue);
   let draft;
   let model;
   try {
@@ -367,6 +823,15 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
     if (error instanceof ReportDocxValidationError) throw error;
     throw new ReportDocxValidationError(error instanceof Error ? error.message : "Invalid report document");
   }
+  const draftLayoutMaster =
+    typeof snapshot.reportDraft?.layoutMaster === "string" &&
+    (REPORT_LAYOUT_MASTERS as readonly string[]).includes(snapshot.reportDraft.layoutMaster)
+      ? (snapshot.reportDraft.layoutMaster as ReportLayoutMasterId)
+      : undefined;
+  const layoutMaster = renderOptions?.layoutMaster ?? draftLayoutMaster;
+  const isLowInk = layoutMaster === "low-ink-print";
+  const headingColor = isLowInk ? "111827" : layoutMaster === "official-moe-card" ? "134E4A" : "000000";
+  const tableHeaderFill = isLowInk ? "FFFFFF" : layoutMaster === "upgrade-formal-frame" ? "E9F6F3" : "EAF1F8";
   const title = text(snapshot.work!.title, 255) || "تقرير";
   const font = reportFontFamily(draft.fontFamily, "Arial");
   const institution = model.identity;
@@ -387,7 +852,7 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
   const dateLabel = new Intl.DateTimeFormat("ar-SA", { calendar: "gregory", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(timestamp);
   const numericRange = /^[0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+$/;
   const runs = (value: string, options: { bold?: boolean; color?: string; size?: number } = {}) =>
-    value.split(/([0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+|[A-Za-z0-9]+(?:[ \t]*[A-Za-z0-9.,:%/–—_-]+)*)/g).filter(Boolean).map(part => new TextRun({
+    value.split(/([0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+|[A-Za-z0-9]+(?:[ \t]+[A-Za-z0-9._-]+|[.,:%/_-][A-Za-z0-9.,:%/_-]*|%)*)/g).filter(Boolean).map(part => new TextRun({
       // Explicit LTR direction alone does not preserve AN-class Arabic digits
       // across separators. Apply an override to numeric-only ranges, with a
       // closing PDF control so it cannot affect the surrounding Arabic text.
@@ -402,7 +867,7 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
   });
   const heading = (value: string, pageBreakBefore = false) => paragraph(value, {
     heading: HeadingLevel.HEADING_1, pageBreakBefore, keepNext: true,
-    spacing: { before: 260, after: 180 }, children: runs(value, { bold: true, size: 32, color: "000000" }),
+    spacing: { before: 260, after: 180 }, children: runs(value, { bold: true, size: 32, color: headingColor }),
   });
   const contents: (Paragraph | Table)[] = [
     paragraph(model.template.label, { alignment: AlignmentType.CENTER, spacing: { before: compactCover ? 300 : 900, after: compactCover ? 200 : 360, line: 280 }, children: runs(model.template.label, { bold: true, color: "000000", size: 28 }) }),
@@ -426,6 +891,26 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
   const termLabel = text(snapshot.academicContext?.termLabel, 100);
   if (yearLabel) contents.push(paragraph(`العام الدراسي ${yearLabel}`, { alignment: AlignmentType.CENTER }));
   if (termLabel) contents.push(paragraph(termLabel, { alignment: AlignmentType.CENTER }));
+  if (layoutMaster === "narrative-executive") {
+    contents.push(
+      heading("بطاقة الملخص التنفيذي", false),
+      paragraph(`عدد المحاور: ${model.fields.length} · الشواهد المرتبطة: ${model.evidence.length} · نسخة ${versionNumber}`),
+    );
+  }
+  const showDocxToc =
+    renderOptions?.includeToc === true ||
+    layoutMaster === "narrative-executive" ||
+    layoutMaster === "portfolio-grid" ||
+    layoutMaster === "upgrade-formal-frame";
+  if (showDocxToc && model.fields.length > 0) {
+    contents.push(heading("فهرس المحتويات", false));
+    model.fields.forEach((f, idx) => {
+      contents.push(paragraph(`${idx + 1}. ${f.label}`, { spacing: { after: 60, line: 280 } }));
+    });
+    if (model.evidence.length > 0) {
+      contents.push(paragraph(`${model.fields.length + 1}. الشواهد المستخدمة`, { spacing: { after: 100, line: 280 } }));
+    }
+  }
   let populated = 0, totalText = 0;
   for (const field of model.fields) {
     const content = text(formatReportFieldValue(field.value));
@@ -443,7 +928,7 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
     contents.push(heading("الشواهد المستخدمة", !shortReport));
     const cell = (value: string, header = false, width = 4500) => new TableCell({
       width: { size: width, type: WidthType.DXA }, verticalAlign: VerticalAlign.CENTER, margins: { top: 100, bottom: 100, left: 140, right: 140 },
-      shading: header ? { type: ShadingType.CLEAR, fill: "EAF1F8" } : undefined,
+      shading: header ? { type: ShadingType.CLEAR, fill: tableHeaderFill } : undefined,
       children: [paragraph(value, { children: runs(value, { bold: header, size: 22 }), spacing: { after: 0, line: 320 } })],
     });
     const rows = [new TableRow({ tableHeader: true, cantSplit: true, children: [cell("الشاهد والدور", true, 2500), cell("الوصف وتاريخ الملاحظة", true, 2300), cell("الفحص التقني", true, 1700), cell("التحقق البشري", true, 2500)] })];
@@ -508,14 +993,49 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
       borders,
     }));
   }
+  const reissueNoticeText =
+    renderOptions?.reissueNoticeAr ||
+    (snapshot.reissueMetadata?.predecessorRevoked
+      ? `تنبيه إعادة الإصدار: تم إبطال النسخة السابقة${snapshot.reissueMetadata.predecessorVersionNumber ? ` (نسخة ${snapshot.reissueMetadata.predecessorVersionNumber})` : ""} واستبدالها بهذه النسخة المعتمدة.${snapshot.reissueMetadata.reasonAr ? ` (${snapshot.reissueMetadata.reasonAr})` : ""}`
+      : "");
+  if (reissueNoticeText) {
+    contents.push(paragraph(text(reissueNoticeText, 1000), { spacing: { before: 120, after: 120, line: 320 } }));
+  }
+
   if (snapshot.shareReference) {
     const reference = snapshot.shareReference;
     let url: URL;
     try { url = new URL(text(reference.url, 512)); } catch { throw new ReportDocxValidationError("Invalid report share reference"); }
-    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)) throw new ReportDocxValidationError("Invalid report share reference");
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      (url.search && url.search !== "?mode=supervisor") ||
+      !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)
+    ) throw new ReportDocxValidationError("Invalid report share reference");
     const qr = await QRCode.toBuffer(url.href, { type: "png", width: 256, margin: 2, errorCorrectionLevel: "M" });
     const label = text(reference.label, 255) || "رابط النسخة المشتركة";
-    contents.push(heading(label), new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, children: [new ImageRun({ type: "png", data: qr, transformation: { width: 136, height: 136 }, altText: { name: "report-share-qr", title: label } })] }), paragraph(url.href, { alignment: AlignmentType.CENTER, children: [new TextRun({ text: url.href, font, size: 16, rightToLeft: false })] }));
+    const digestShort = computeWorkVersionDigest(workingValue, versionNumber).slice(0, 12).toUpperCase();
+    contents.push(
+      heading(label),
+      new Paragraph({ alignment: AlignmentType.CENTER, keepNext: true, children: [new ImageRun({ type: "png", data: qr, transformation: { width: 136, height: 136 }, altText: { name: "report-share-qr", title: label } })] }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 120, line: 280 },
+        children: [
+          new SimpleField(`HYPERLINK "${url.href}"`, url.href),
+        ],
+      }),
+    );
+    if (renderOptions?.includeIntegrityNotice !== false) {
+      contents.push(
+        paragraph(
+          `تحقق الأصالة: يرتبط رمز QR بالنسخة الخادمية الثابتة رقم (V${versionNumber}) وبصمتها (${digestShort})، ولا يُصادق على أي نسخة Word معدّلة محليًا بعد التنزيل.`,
+          { alignment: AlignmentType.CENTER, spacing: { after: 100, line: 280 }, children: runs(`تحقق الأصالة: يرتبط رمز QR بالنسخة الخادمية الثابتة رقم (V${versionNumber}) وبصمتها (${digestShort})، ولا يُصادق على أي نسخة Word معدّلة محليًا بعد التنزيل.`, { size: 18, color: "475569" }) },
+        ),
+      );
+    }
   }
 
   const doc = new Document({ creator: "SERS", lastModifiedBy: "SERS", title, subject: `نسخة التقرير ${versionNumber}`, revision: versionNumber,
@@ -530,6 +1050,7 @@ export async function renderReportWorkVersionDocx(value: unknown, versionNumber:
   // prevents concurrent retries from writing byte-distinct copies of one version.
   const packed = await Packer.toBuffer(doc);
   const zip = await JSZip.loadAsync(packed);
+  await stabilizeExternalHyperlinkIds(zip);
   await embedReportFonts(zip, font);
   const corePath = "docProps/core.xml";
   const core = await zip.file(corePath)!.async("string");

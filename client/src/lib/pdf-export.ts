@@ -37,7 +37,8 @@ export const DEFAULT_TEMPLATE: PdfTemplate = {
 export async function exportToPDF(
   elementId: string,
   filename: string = "document.pdf",
-  onProgress?: (current: number, total: number) => void
+  onProgress?: (current: number, total: number) => void,
+  options?: { landscape?: boolean }
 ): Promise<boolean> {
   const element = document.getElementById(elementId);
   if (!element) throw new Error("Element not found: " + elementId);
@@ -57,7 +58,11 @@ export async function exportToPDF(
     const response = await fetch('/api/export-pdf', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ html: htmlContent, filename }),
+      body: JSON.stringify({
+        html: htmlContent,
+        filename,
+        ...(options?.landscape === true ? { landscape: true } : {}),
+      }),
     });
 
     if (!response.ok) {

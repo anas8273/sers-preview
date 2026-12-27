@@ -17,6 +17,7 @@ import AppSidebar from "@/components/AppSidebar";
 import { ConflictRecoveryAlert } from "@/components/ConflictRecoveryAlert";
 import { extractConflictMessage, isTrpcConflictError } from "@/lib/conflict-recovery";
 import { trpc } from "@/lib/trpc";
+import { evaluateLabReadinessGap } from "@shared/teacher-performance-model";
 import type { InventoryTxType, TrainingKitVariant } from "@shared/m7b-support-contracts";
 
 type SupportTabId =
@@ -292,6 +293,11 @@ export default function SupportModulesPage() {
   const [labQuantity, setLabQuantity] = useState("20");
   const [labResult, setLabResult] = useState<any>(null);
   const [labMessage, setLabMessage] = useState<string | null>(null);
+  // A57: Authoritative lab readiness sufficiency inputs (usable kits vs required student groups)
+  const [labRequiredGroups, setLabRequiredGroups] = useState("6");
+  const [labHasReceipt, setLabHasReceipt] = useState(true);
+  const [labHasOperationalCheck, setLabHasOperationalCheck] = useState(false);
+  const [labHasContingencyPlan, setLabHasContingencyPlan] = useState(false);
 
   // LRC-INV state
   const [lrcItemCode, setLrcItemCode] = useState("BOOK-01");
@@ -389,13 +395,39 @@ export default function SupportModulesPage() {
 
   const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, { retry: false });
   const orgs = orgsQuery.data ?? [];
-  const activeOrgId = selectedOrgId ?? orgs[0]?.id;
+  // X005 / A14: Require explicit school selection when user belongs to multiple schools (never blindly auto-select orgs[0])
+  const needsSchoolSelection = orgs.length > 1 && selectedOrgId === undefined;
+  const activeOrgId = selectedOrgId ?? (orgs.length === 1 ? orgs[0]?.id : undefined);
   const activeOrgName = orgs.find(o => o.id === activeOrgId)?.name ?? "المدرسة";
 
+  const parsedRequiredGroups = Math.max(0, Number.parseInt(labRequiredGroups, 10) || 0);
   const labSummaryQuery = trpc.domain.schoolModules.labInventory.getSummary.useQuery(
-    { organizationId: activeOrgId ?? 0 },
+    {
+      organizationId: activeOrgId ?? 0,
+      requiredGroups: parsedRequiredGroups,
+      hasInventoryReceipt: labHasReceipt,
+      hasOperationalCheck: labHasOperationalCheck,
+      hasContingencyPlan: labHasContingencyPlan,
+    },
     { enabled: Boolean(activeOrgId) && activeTab === "lab-inv", retry: false },
   );
+  const labReadinessEvaluation = useMemo(() => {
+    if (labSummaryQuery.data?.labReadiness) return labSummaryQuery.data.labReadiness;
+    const usable = labSummaryQuery.data?.operationalUsableKits ?? labSummaryQuery.data?.totalAvailableBalance ?? 0;
+    return evaluateLabReadinessGap({
+      requiredGroups: parsedRequiredGroups,
+      usableKits: usable,
+      hasInventoryReceipt: labHasReceipt,
+      hasOperationalCheck: labHasOperationalCheck,
+      hasContingencyPlan: labHasContingencyPlan,
+    });
+  }, [
+    labSummaryQuery.data,
+    parsedRequiredGroups,
+    labHasReceipt,
+    labHasOperationalCheck,
+    labHasContingencyPlan,
+  ]);
   const lrcSummaryQuery = trpc.domain.schoolModules.lrcInventory.getSummary.useQuery(
     { organizationId: activeOrgId ?? 0 },
     { enabled: Boolean(activeOrgId) && activeTab === "lrc-inv", retry: false },
@@ -780,6 +812,7 @@ export default function SupportModulesPage() {
                   onChange={e => setSelectedOrgId(Number(e.target.value) || undefined)}
                   className="mt-1 block w-full sm:w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                 >
+                  {orgs.length > 1 && <option value="">اختر المدرسة أولًا...</option>}
                   {orgs.map(o => (
                     <option key={o.id} value={o.id}>
                       {o.name}
@@ -789,6 +822,16 @@ export default function SupportModulesPage() {
               </label>
             )}
           </div>
+          {needsSchoolSelection && (
+            <section
+              role="status"
+              aria-label="يلزم اختيار المدرسة"
+              className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs leading-6 text-amber-950"
+            >
+              <p className="font-bold">لديك عضوية نشطة في أكثر من مدرسة — يرجى اختيار المدرسة صراحةً أولًا</p>
+              <p className="mt-1">لا يتم اختيار أول مدرسة تلقائيًا لمنع تداخل سجلات العهد والمختبر بين المدارس.</p>
+            </section>
+          )}
 
           <nav role="tablist" aria-label="أقسام وحدات الكادر المساند" className="flex flex-wrap gap-2">
             {tabs.map(t => {
@@ -879,7 +922,7 @@ export default function SupportModulesPage() {
             <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-black text-slate-900">
-                  جرد وعهد المختبر (LAB-INV)
+                  جرد وعهد المختبر وفحص الجاهزية
                 </h2>
                 <button
                   type="button"
@@ -889,6 +932,82 @@ export default function SupportModulesPage() {
                   <FileSpreadsheet className="h-4 w-4" />
                   تصدير سجل العهد XLSX
                 </button>
+              </div>
+
+              {/* A57: Server-wired Lab Readiness & Sufficiency Gap Check (MoE Guide 2nd Ed. p.40) */}
+              <div
+                data-lab-readiness-panel="true"
+                className={`rounded-xl border p-3.5 text-xs space-y-3 ${
+                  labReadinessEvaluation.sufficient && labReadinessEvaluation.ready
+                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                    : "border-amber-300 bg-amber-50/80 text-amber-950"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold">
+                    تقييم كفاية وجاهزية المختبر الفعلية (دليل الأداء ص 40)
+                  </p>
+                  <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-bold border border-current/20">
+                    {labReadinessEvaluation.deficit > 0
+                      ? `عجز بمقدار ${labReadinessEvaluation.deficit} طقم/مجموعة · الحد الأقصى للمستوى: ${labReadinessEvaluation.maxRubricLevel}/5`
+                      : labReadinessEvaluation.ready
+                        ? `كافٍ وجاهز تشغيليًا · مستوى حتى ${labReadinessEvaluation.maxRubricLevel}/5`
+                        : `كافٍ عدديًا بانتظار فحص التشغيل · الحد الأقصى للمستوى: ${labReadinessEvaluation.maxRubricLevel}/5`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-center">
+                  <label className="font-bold">
+                    عدد المجموعات / الحصص المطلوبة
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      value={labRequiredGroups}
+                      onChange={e => setLabRequiredGroups(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                  </label>
+                  <div className="rounded-lg bg-white/80 px-3 py-2 border border-slate-200 text-slate-800">
+                    <div className="text-[11px] text-slate-500">الأطقم الصالحة من السجل</div>
+                    <div className="text-sm font-black">
+                      {labReadinessEvaluation.usableKits} / {labReadinessEvaluation.requiredGroups} ({labReadinessEvaluation.sufficiencyPercent}%)
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={labHasReceipt}
+                      onChange={e => setLabHasReceipt(e.target.checked)}
+                      className="h-4 w-4 accent-teal-700"
+                    />
+                    يتوفر إيصال جرد / استلام
+                  </label>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={labHasOperationalCheck}
+                        onChange={e => setLabHasOperationalCheck(e.target.checked)}
+                        className="h-4 w-4 accent-teal-700"
+                      />
+                      فحص تشغيل مؤرخ
+                    </label>
+                    <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={labHasContingencyPlan}
+                        onChange={e => setLabHasContingencyPlan(e.target.checked)}
+                        className="h-4 w-4 accent-teal-700"
+                      />
+                      خطة بديلة للتعطل
+                    </label>
+                  </div>
+                </div>
+                {labReadinessEvaluation.warningAr && (
+                  <p role="alert" className="rounded-lg bg-white/90 px-3 py-2 text-[11px] font-bold leading-5 text-amber-950 border border-amber-300">
+                    {labReadinessEvaluation.warningAr}
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <label className="text-xs font-bold text-slate-700">

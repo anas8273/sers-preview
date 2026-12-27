@@ -4,6 +4,16 @@ import { invokeLLM, type Message } from "./_core/llm";
 import { aiProcedure } from "./ai-admission";
 import { AI_MAX_OUTPUT_TOKENS } from "./ai-provider-policy";
 import { aiResponseContent } from "./ai-contracts";
+import {
+  applyQuestionEditsToPack,
+  exportIsolatedStudioArtifacts,
+  generateDifferentiatedTeachingPack,
+  tryDeterministicMathRecompute,
+} from "./ai-resource-generator";
+import {
+  getSharedCuratedReferenceLibrary,
+  normalizeCuratedRoleKey,
+} from "./curated-reference-library";
 import { exportStructuredPptx } from "./pptx-exporter";
 import { exportStudioDocx, studioDocxInputSchema } from "./studio-docx-exporter";
 
@@ -21,6 +31,8 @@ const lessonPlanInputSchema = z.object({
   grade: z.string().trim().min(2).max(120),
   topic: z.string().trim().min(2).max(200),
   stage: z.enum(["ابتدائي", "متوسط", "ثانوي", "رياض أطفال"]).default("ابتدائي"),
+  role: z.string().trim().max(120).optional(),
+  schoolId: z.number().int().positive().nullable().optional(),
   framework: z.enum(["5e", "bloom", "active", "kg-weekly"]).default("5e"),
   durationMinutes: z.number().int().min(15).max(180).default(45),
   notes: z.string().max(2000).optional(),
@@ -31,6 +43,8 @@ const worksheetInputSchema = z.object({
   subject: z.string().trim().min(2).max(120),
   grade: z.string().trim().min(2).max(120),
   topic: z.string().trim().min(2).max(200),
+  role: z.string().trim().max(120).optional(),
+  schoolId: z.number().int().positive().nullable().optional(),
   objective: z.string().max(600).optional(),
   ...optionalMediaFields,
 });
@@ -39,6 +53,8 @@ const slidesInputSchema = z.object({
   subject: z.string().trim().min(2).max(120),
   grade: z.string().trim().min(2).max(120),
   topic: z.string().trim().min(2).max(200),
+  role: z.string().trim().max(120).optional(),
+  schoolId: z.number().int().positive().nullable().optional(),
   slideCount: z.number().int().min(4).max(15).default(7),
   schoolName: z.string().max(160).optional(),
   presenter: z.string().max(160).optional(),
@@ -59,6 +75,7 @@ const fillOfficialFormInputSchema = z.object({
   formTitle: z.string().trim().min(2).max(200),
   formCategory: z.string().trim().min(1).max(120),
   roleTitle: z.string().trim().min(2).max(120).default("معلم"),
+  schoolId: z.number().int().positive().nullable().optional(),
   topicOrContext: z.string().trim().min(3).max(2500),
   contentFieldKeys: z
     .array(
@@ -71,6 +88,51 @@ const fillOfficialFormInputSchema = z.object({
     .max(20),
 });
 
+const differentiatedPackInputSchema = z.object({
+  title: z.string().trim().min(2).max(200),
+  subject: z.string().trim().min(2).max(120),
+  grade: z.string().trim().min(2).max(120),
+  stage: z.enum(["ابتدائي", "متوسط", "ثانوي", "رياض أطفال"]).default("ابتدائي"),
+  role: z.string().trim().max(120).optional(),
+  schoolId: z.number().int().positive().nullable().optional(),
+  objective: z.string().trim().min(3).max(600),
+  learnerNeedsProfile: z
+    .enum(["remedial_reading", "visual_scaffolding", "gifted_extension", "mixed_ability", "kinesthetic_applied"])
+    .default("mixed_ability"),
+  learnerNeedsDescriptionAr: z.string().trim().min(2).max(800),
+  availableResources: z.array(z.string().trim().min(1).max(120)).max(10).optional(),
+  curriculumAlignment: z
+    .object({
+      source: z.string().trim().min(2).max(200),
+      edition: z.string().trim().min(1).max(80),
+      unit: z.string().trim().min(1).max(160),
+      objectiveCode: z.string().trim().min(1).max(120),
+    })
+    .optional(),
+  schoolName: z.string().max(160).optional(),
+  presenter: z.string().max(160).optional(),
+  questionOverrides: z
+    .array(
+      z.object({
+        questionId: z.string().trim().min(1).max(120).optional(),
+        number: z.number().int().min(1).max(20),
+        promptAr: z.string().trim().min(2).max(1000),
+        verifiedAnswer: z
+          .object({
+            correctAnswerAr: z.string().trim().min(1).max(1500),
+            solutionStepsAr: z.string().trim().min(1).max(2000),
+            studentHintAr: z.string().trim().max(600).optional(),
+            rubricAr: z.string().trim().max(1000).optional(),
+            teacherNoteAr: z.string().trim().max(1000).optional(),
+            humanVerified: z.literal(true),
+          })
+          .optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
+});
+
 export const studioInputSchemas = {
   lessonPlanInputSchema,
   worksheetInputSchema,
@@ -78,6 +140,7 @@ export const studioInputSchemas = {
   nafsDrillInputSchema,
   studioDocxInputSchema,
   fillOfficialFormInputSchema,
+  differentiatedPackInputSchema,
 };
 
 function buildStudioMediaParts(input: { imageDataUrl?: string; pdfDataUrl?: string }) {
@@ -117,6 +180,26 @@ const trainingKitInputSchema = z.object({
   objectives: z.string().max(1500).optional(),
   schoolName: z.string().max(160).optional(),
   presenter: z.string().max(160).optional(),
+  questionOverrides: z
+    .array(
+      z.object({
+        questionId: z.string().trim().min(1).max(120).optional(),
+        number: z.number().int().min(1).max(20),
+        promptAr: z.string().trim().min(2).max(1000),
+        verifiedAnswer: z
+          .object({
+            correctAnswerAr: z.string().trim().min(1).max(1500),
+            solutionStepsAr: z.string().trim().min(1).max(2000),
+            studentHintAr: z.string().trim().max(600).optional(),
+            rubricAr: z.string().trim().max(1000).optional(),
+            teacherNoteAr: z.string().trim().max(1000).optional(),
+            humanVerified: z.literal(true),
+          })
+          .optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
 });
 
 function safeParseJsonObject(raw: unknown): Record<string, unknown> {
@@ -144,8 +227,52 @@ function safeParseJsonObject(raw: unknown): Record<string, unknown> {
   return {};
 }
 
+function buildGovernedRetrievalBlock(params: {
+  userId: number;
+  schoolId?: number | null;
+  role?: string;
+  subject?: string;
+}): {
+  promptBlock: string;
+  retrievedReferences: Array<{ id: string; titleAr: string; source: string; version: string; scope: string }>;
+} {
+  const library = getSharedCuratedReferenceLibrary();
+  const roleKey = normalizeCuratedRoleKey(params.role);
+  const records = library.retrieve({
+    userId: params.userId,
+    schoolId: params.schoolId ?? null,
+    role: roleKey,
+    academicYear: "1447-1448",
+    subject: params.subject,
+  });
+  const verified = records
+    .filter(r => !r.isWeakCounterexample)
+    .map(r => library.verifyDisplayAccess(r.id, {
+      userId: params.userId,
+      schoolId: params.schoolId ?? null,
+      role: roleKey,
+      academicYear: "1447-1448",
+      subject: params.subject,
+    }))
+    .filter((r): r is NonNullable<typeof r> => r !== null)
+    .slice(0, 3);
+
+  const retrievedReferences = verified.map(r => ({
+    id: r.id,
+    titleAr: r.titleAr,
+    source: r.source,
+    version: r.version,
+    scope: r.scope,
+  }));
+  const promptBlock =
+    verified.length > 0
+      ? `\n\nأنماط مرجعية منقّحة ومجرّدة من أي بيانات مدرسية (للاسترشاد البنيوي فقط دون نسخ حرفي):\n${verified.map(r => `- [${r.version}] ${r.titleAr}: ${r.patternSummaryAr}`).join("\n")}`
+      : "";
+  return { promptBlock, retrievedReferences };
+}
+
 export const studioRouter = router({
-  generateLessonPlan: aiProcedure("generateLessonPlan", lessonPlanInputSchema).mutation(async ({ input }) => {
+  generateLessonPlan: aiProcedure("generateLessonPlan", lessonPlanInputSchema).mutation(async ({ ctx, input }) => {
     const frameworkLabel = input.framework === "5e"
       ? "دورة التعلم الخماسية 5E (التهيئة، الاستكشاف، الشرح، التوسع، التقويم)"
       : input.framework === "bloom"
@@ -153,11 +280,17 @@ export const studioRouter = router({
         : input.framework === "kg-weekly"
           ? "خطة وحدة أسبوعية لرياض الأطفال (الحلقة، الأركان التعليمية، اللقاء الأخير، اللعب بالخارج، القصة، الملاحظة النمائية)"
           : "التعلم النشط والتمايز";
+    const retrieval = buildGovernedRetrievalBlock({
+      userId: ctx.user.id,
+      schoolId: input.schoolId ?? null,
+      role: input.role,
+      subject: input.subject,
+    });
 
     const userParts: Message["content"] = [
       {
         type: "text",
-        text: `أعد تحضير درس سعودي احترافي متكامل بصيغة JSON فقط للمادة: "${input.subject}"، الصف: "${input.grade}" (${input.stage})، عنوان الدرس: "${input.topic}"، المدة: ${input.durationMinutes} دقيقة، وفق إطار: ${frameworkLabel}.${input.notes ? `\nملاحظات المعلم: ${input.notes}` : ""}
+        text: `أعد تحضير درس سعودي احترافي متكامل بصيغة JSON فقط للمادة: "${input.subject}"، الصف: "${input.grade}" (${input.stage})، عنوان الدرس: "${input.topic}"، المدة: ${input.durationMinutes} دقيقة، وفق إطار: ${frameworkLabel}.${input.notes ? `\nملاحظات المعلم: ${input.notes}` : ""}${retrieval.promptBlock}
 أرجع JSON دقيق يحتوي على الحقول:
 - title (string)
 - warmup (string)
@@ -181,14 +314,20 @@ export const studioRouter = router({
     });
 
     const data = safeParseJsonObject(aiResponseContent(res));
-    return { success: true as const, plan: data };
+    return { success: true as const, plan: data, retrievedReferences: retrieval.retrievedReferences };
   }),
 
-  generateWorksheet: aiProcedure("generateWorksheet", worksheetInputSchema).mutation(async ({ input }) => {
+  generateWorksheet: aiProcedure("generateWorksheet", worksheetInputSchema).mutation(async ({ ctx, input }) => {
+    const retrieval = buildGovernedRetrievalBlock({
+      userId: ctx.user.id,
+      schoolId: input.schoolId ?? null,
+      role: input.role,
+      subject: input.subject,
+    });
     const userParts: Message["content"] = [
       {
         type: "text",
-        text: `أنشئ ورقة عمل متمايزة بـ 3 مستويات لمادة "${input.subject}"، الصف "${input.grade}"، الدرس "${input.topic}".${input.objective ? ` الهدف: ${input.objective}` : ""}
+        text: `أنشئ ورقة عمل متمايزة بـ 3 مستويات لمادة "${input.subject}"، الصف "${input.grade}"، الدرس "${input.topic}".${input.objective ? ` الهدف: ${input.objective}` : ""}${retrieval.promptBlock}
 أرجع JSON يحتوي على:
 - title (string)
 - keyVocabulary (array of { term: string, definition: string })
@@ -212,14 +351,20 @@ export const studioRouter = router({
       responseFormat: { type: "json_object" },
     });
 
-    return { success: true as const, worksheet: safeParseJsonObject(aiResponseContent(res)) };
+    return { success: true as const, worksheet: safeParseJsonObject(aiResponseContent(res)), retrievedReferences: retrieval.retrievedReferences };
   }),
 
-  generateSlides: aiProcedure("generateSlides", slidesInputSchema).mutation(async ({ input }) => {
+  generateSlides: aiProcedure("generateSlides", slidesInputSchema).mutation(async ({ ctx, input }) => {
+    const retrieval = buildGovernedRetrievalBlock({
+      userId: ctx.user.id,
+      schoolId: input.schoolId ?? null,
+      role: input.role,
+      subject: input.subject,
+    });
     const userParts: Message["content"] = [
       {
         type: "text",
-        text: `صمّم عرضاً تقديمياً تعليمياً من ${input.slideCount} شرائح لمادة "${input.subject}"، الصف "${input.grade}"، موضوع "${input.topic}".
+        text: `صمّم عرضاً تقديمياً تعليمياً من ${input.slideCount} شرائح لمادة "${input.subject}"، الصف "${input.grade}"، موضوع "${input.topic}".${retrieval.promptBlock}
 أرجع JSON يحتوي على:
 - title (string)
 - subtitle (string)
@@ -416,10 +561,15 @@ ${input.transcriptText ? `\nالنص المُملَى:\n${input.transcriptText}`
     };
   }),
 
-  fillOfficialForm: aiProcedure("fillOfficialForm", fillOfficialFormInputSchema).mutation(async ({ input }) => {
+  fillOfficialForm: aiProcedure("fillOfficialForm", fillOfficialFormInputSchema).mutation(async ({ ctx, input }) => {
     const fieldLines = input.contentFieldKeys
       .map(f => `- المفتاح "${f.key}" (${f.label})`)
       .join("\n");
+    const retrieval = buildGovernedRetrievalBlock({
+      userId: ctx.user.id,
+      schoolId: input.schoolId ?? null,
+      role: input.roleTitle,
+    });
 
     const res = await invokeLLM({
       messages: [
@@ -432,7 +582,7 @@ ${input.transcriptText ? `\nالنص المُملَى:\n${input.transcriptText}`
           role: "user",
           content: `النموذج الرسمي: "${input.formTitle}" (التصنيف: ${input.formCategory})
 الدور الوظيفي للمُعِد: ${input.roleTitle}
-الموضوع أو السياق المختصر: ${input.topicOrContext}
+الموضوع أو السياق المختصر: ${input.topicOrContext}${retrieval.promptBlock}
 
 المطلوب: تعبئة الحقول التالية بصياغة رسمية سعودية احترافية (نقاط واضحة أو فقرة موجزة مناسبة للطباعة على ورقة A4):
 ${fieldLines}
@@ -464,6 +614,7 @@ ${fieldLines}
     return {
       success: true as const,
       fields,
+      retrievedReferences: retrieval.retrievedReferences,
     };
   }),
 
@@ -471,5 +622,145 @@ ${fieldLines}
     .input(studioDocxInputSchema)
     .mutation(async ({ input }) => {
       return exportStudioDocx(input);
+    }),
+
+  /**
+   * Offline-capable deterministic answer-key recomputation endpoint for live Studio preview (F02 / K02).
+   */
+  recomputeQuestionKey: protectedProcedure
+    .input(z.object({ promptAr: z.string().trim().min(1).max(1200) }))
+    .mutation(({ input }) => {
+      const res = tryDeterministicMathRecompute(input.promptAr);
+      if (!res.recomputed) {
+        return {
+          recomputed: false as const,
+          requiresHumanVerification: true as const,
+          messageAr: "لا يمكن إعادة حساب هذا السؤال آليًا بشكل حتمي؛ أدخل الإجابة الصحيحة وأكّد التحقق البشري قبل تصدير دليل المعلم.",
+        };
+      }
+      const { recomputed: _ignored, ...recomputedDetails } = res;
+      return {
+        recomputed: true as const,
+        requiresHumanVerification: false as const,
+        ...recomputedDetails,
+      };
+    }),
+
+  /**
+   * Lists governed, scope-verified curated references for the active user/role/school (A32 / F07).
+   */
+  listCuratedReferences: protectedProcedure
+    .input(z.object({
+      role: z.string().trim().max(120).optional(),
+      schoolId: z.number().int().positive().nullable().optional(),
+      subject: z.string().trim().max(120).optional(),
+    }).optional())
+    .query(({ ctx, input }) => {
+      const library = getSharedCuratedReferenceLibrary();
+      const roleKey = normalizeCuratedRoleKey(input?.role);
+      const retrievalCtx = {
+        userId: ctx.user.id,
+        schoolId: input?.schoolId ?? null,
+        role: roleKey,
+        academicYear: "1447-1448",
+        subject: input?.subject,
+      };
+      const items = library
+        .retrieve(retrievalCtx)
+        .map(r => library.verifyDisplayAccess(r.id, retrievalCtx))
+        .filter((r): r is NonNullable<typeof r> => r !== null);
+      return {
+        roleKey,
+        items: items.map(r => ({
+          id: r.id,
+          titleAr: r.titleAr,
+          source: r.source,
+          version: r.version,
+          category: r.category,
+          scope: r.scope,
+          patternSummaryAr: r.patternSummaryAr,
+        })),
+      };
+    }),
+
+  /**
+   * Generates a differentiated pedagogical pack (V06) and exports three strictly isolated
+   * artifacts (V07): student worksheet DOCX (zero answers), independent teacher answer key DOCX,
+   * and editable Arabic RTL student PPTX slideshow (zero teacher notes/answers). Works offline/manual
+   * even when optional external AI generation is unavailable (A25/A27).
+   */
+  generateDifferentiatedPack: protectedProcedure
+    .input(differentiatedPackInputSchema)
+    .mutation(async ({ ctx, input }) => {
+      const curatedLibrary = getSharedCuratedReferenceLibrary();
+      const roleKey = normalizeCuratedRoleKey(input.role);
+      const basePack = generateDifferentiatedTeachingPack({
+        title: input.title,
+        subject: input.subject,
+        grade: input.grade,
+        stage: input.stage,
+        role: input.role,
+        objective: input.objective,
+        learnerNeeds: {
+          profile: input.learnerNeedsProfile,
+          descriptionAr: input.learnerNeedsDescriptionAr,
+          availableResources: input.availableResources,
+        },
+        curriculumAlignment: input.curriculumAlignment,
+        schoolName: input.schoolName,
+        presenter: input.presenter,
+        curatedLibrary,
+        retrievalContext: {
+          userId: ctx.user.id,
+          schoolId: input.schoolId ?? null,
+          role: roleKey,
+          academicYear: "1447-1448",
+          subject: input.subject,
+        },
+      });
+      const finalPack =
+        input.questionOverrides && input.questionOverrides.length > 0
+          ? applyQuestionEditsToPack(basePack, input.questionOverrides)
+          : basePack;
+      const bundle = await exportIsolatedStudioArtifacts(finalPack, {
+        allowBlockedTeacherKey: true,
+      });
+      return {
+        success: true as const,
+        pack: bundle.pack,
+        teacherKeyExportBlocked: bundle.teacherKeyExportBlocked,
+        teacherKeyBlockReasonAr: bundle.teacherKeyBlockReasonAr,
+        studentWorksheetDocx: {
+          base64: bundle.studentWorksheetDocx.base64,
+          filename: bundle.studentWorksheetDocx.filename,
+          mimeType: bundle.studentWorksheetDocx.mimeType,
+          containsAnswers: false as const,
+        },
+        teacherAnswerKeyDocx: bundle.teacherAnswerKeyDocx.blocked
+          ? {
+              blocked: true as const,
+              blockReasonAr: bundle.teacherAnswerKeyDocx.blockReasonAr,
+              base64: "" as const,
+              filename: "" as const,
+              mimeType: "" as const,
+              containsAnswers: false as const,
+            }
+          : {
+              blocked: false as const,
+              blockReasonAr: null,
+              base64: bundle.teacherAnswerKeyDocx.base64,
+              filename: bundle.teacherAnswerKeyDocx.filename,
+              mimeType: bundle.teacherAnswerKeyDocx.mimeType,
+              containsAnswers: true as const,
+            },
+        studentSlidesPptx: {
+          base64: bundle.studentSlidesPptx.base64,
+          filename: bundle.studentSlidesPptx.filename,
+          mimeType: bundle.studentSlidesPptx.mimeType,
+          slideCount: bundle.studentSlidesPptx.slideCount,
+          sha256: bundle.studentSlidesPptx.sha256,
+          containsTeacherKeyOrNotes: false as const,
+        },
+      };
     }),
 });

@@ -78,6 +78,74 @@ export function resolveCatalogCardStatus(
   return "local_tool";
 }
 
+/**
+ * Strips internal audit/governance tracking codes (O001, O007, O008, O009,
+ * ADJ-01..07, A25, A34, A45, A52, A57, V07, V12, DIAG-PAIR, NAFS-PLAN) from
+ * user-facing Arabic UI copy so internal QA identifiers never leak to end users.
+ */
+export function stripInternalAuditCodes(text: string): string {
+  return text
+    .replace(/\s*\(\s*(?:(?:O0\d\d|ADJ-\d+|A\d\d|V\d\d|DIAG-PAIR|NAFS-PLAN|CERT-BATCH|ShareGrant)\s*(?:\/|-|—|,)?\s*)+\)/gi, "")
+    .replace(/\s*[—–-]\s*(?:O0\d\d|ADJ-\d+|A\d\d|V\d\d)\b/gi, "")
+    .replace(/\b(?:O0\d\d|ADJ-\d+)\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([:،.])/g, "$1")
+    .trim();
+}
+
+export const USER_FACING_CATALOG_META: Readonly<Record<CatalogHonestStatus, CatalogStatusMeta>> = {
+  cloud_saved: CATALOG_HONEST_META.cloud_saved,
+  local_tool: {
+    ...CATALOG_HONEST_META.local_tool,
+    description: "تعمل محليًا على جهازك مع مزامنة سحابية تلقائية لأدواتك السريعة",
+  },
+  store_pending_o001: {
+    label: "قريبًا في المتجر",
+    description: "عنصر كتالوج قادم ضمن المتجر عند تفعيل الخدمة",
+    className: "bg-amber-50 text-amber-800 border-amber-200",
+    executable: false,
+  },
+  planned: CATALOG_HONEST_META.planned,
+  excluded: {
+    label: "خارج النطاق",
+    description: "خارج نطاق الإصدار الحالي وفق ضوابط الخصوصية والتكامل المعتمدة",
+    className: "bg-rose-50 text-rose-700 border-rose-200",
+    executable: false,
+  },
+};
+
+export function resolveUserFacingCatalogBoundaryNote(serviceId: string): string | undefined {
+  if (ADJ07_IDS.has(serviceId)) {
+    return "غير متاح: لا يُسمح بالسحب الآلي أو التكامل غير المصرح به مع المنصات الخارجية";
+  }
+  if (ADJ01_IDS.has(serviceId)) {
+    return "خارج نطاق الإصدار الحالي";
+  }
+  return undefined;
+}
+
+export function resolveUserFacingSectionStatus(
+  section: {
+    id: string;
+    comingSoon?: boolean;
+    services: ReadonlyArray<{ id: string; mode: string; comingSoon?: boolean }>;
+  },
+  hasSectionRoute: boolean,
+): {
+  primaryStatus: CatalogHonestStatus;
+  label: string;
+  className: string;
+} {
+  const resolved = resolveSectionHonestStatus(section, hasSectionRoute);
+  if (resolved.primaryStatus === "store_pending_o001") {
+    return { ...resolved, label: USER_FACING_CATALOG_META.store_pending_o001.label };
+  }
+  if (resolved.primaryStatus === "excluded") {
+    return { ...resolved, label: USER_FACING_CATALOG_META.excluded.label };
+  }
+  return { ...resolved, label: stripInternalAuditCodes(resolved.label) };
+}
+
 export function resolveCatalogBoundaryNote(serviceId: string): string | undefined {
   if (ADJ07_IDS.has(serviceId)) {
     return "محجوب وفق ADJ-07 — لا يوجد فتح منشور";

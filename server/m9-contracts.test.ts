@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import JSZip from "jszip";
 import { afterAll, describe, expect, it } from "vitest";
@@ -677,7 +678,7 @@ describe("M9 Release Engineering & Traceability Snapshot", () => {
 
     if (!existsSync(path.join(REPO_ROOT, "dist", "index.js"))) return;
 
-    const appData = process.env.LOCALAPPDATA || process.env.USERPROFILE || REPO_ROOT;
+    const appData = process.env.LOCALAPPDATA || process.env.USERPROFILE || tmpdir();
     const tmpBase = path.join(appData, ".sers-m9-release-test");
     const outDir = path.join(tmpBase, `candidate-${Date.now()}`);
     mkdirSync(tmpBase, { recursive: true });
@@ -703,7 +704,7 @@ describe("M9 Release Engineering & Traceability Snapshot", () => {
   }, 180_000);
 
   it("scans .sh scripts, >2MB files, and non-loopback mysql:// URLs in buildLocalCandidate", () => {
-    const appData = process.env.LOCALAPPDATA || process.env.USERPROFILE || REPO_ROOT;
+    const appData = process.env.LOCALAPPDATA || process.env.USERPROFILE || tmpdir();
     const tmpBase = path.join(appData, `.sers-m9-scan-${Date.now()}`);
     const makeMiniRepo = (files: Record<string, string>) => {
       const repoDir = path.join(tmpBase, `repo-${Math.random().toString(36).slice(2, 8)}`);

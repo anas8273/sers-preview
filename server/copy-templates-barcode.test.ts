@@ -8,13 +8,30 @@
  * ينشئ قالب DB إضافيًا واحدًا باسم «بطاقات - شريط جانبي».
  */
 import { describe as describeIntegration, expect, it, beforeAll } from "vitest";
+import { eq } from "drizzle-orm";
+import { pdfTemplates } from "../drizzle/schema";
 import { appRouter } from "./routers";
+import { getDb, seedDefaultTemplates } from "./db";
 import type { TrpcContext } from "./_core/context";
 import { assertDisposableMySQL } from "../tests/fixtures/assert-disposable-mysql";
 
 const integrationEnabled = process.env.SERS_INTEGRATION === "1";
 const describe = describeIntegration.skipIf(!integrationEnabled);
-beforeAll(() => { if (integrationEnabled) assertDisposableMySQL(); });
+beforeAll(async () => {
+  if (!integrationEnabled) return;
+  assertDisposableMySQL();
+  const db = await getDb();
+  if (!db) return;
+  const canonical = await db
+    .select({ id: pdfTemplates.id })
+    .from(pdfTemplates)
+    .where(eq(pdfTemplates.name, "بطاقات - شريط جانبي"))
+    .limit(1);
+  if (canonical.length === 0) {
+    await db.delete(pdfTemplates);
+    await seedDefaultTemplates();
+  }
+});
 
 type AuthenticatedUser = NonNullable<TrpcContext["user"]>;
 

@@ -1,18 +1,35 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import QRCode from "qrcode";
 import { trpc } from "@/lib/trpc";
 import { useUserStore } from "@/stores/userStore";
-import { adaptNafsQuestionsToOnlineExam } from "@shared/nafs-exam-adapter";
+import { resolveTruthfulAiBadge } from "@/lib/ai-classification-client";
+import { adaptNafsQuestionsWithValidation } from "@shared/nafs-exam-adapter";
 import {
   Sparkles, BookOpen, Layers, Presentation, ClipboardCheck, Mic, Square,
   Copy, Download, Save, Upload, GraduationCap, CheckCircle2, AlertTriangle, Loader2, ArrowRight,
-  FileText, QrCode, ExternalLink, X,
+  FileText, QrCode, ExternalLink, X, Eye, EyeOff, RotateCcw, RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 type StudioTab = "lesson" | "worksheet" | "slides" | "nafs" | "voice" | "training";
+
+function normalizeNafsRawQuestionsForValidation(rawQuestions: unknown): unknown {
+  if (!Array.isArray(rawQuestions)) return rawQuestions;
+  // N01: Normalize Arabic/European decimal comma ("٢,٥" -> "2.5") before adapter resolution
+  return rawQuestions.map(item => {
+    if (!item || typeof item !== "object") return item;
+    const rec = item as Record<string, unknown>;
+    const normDecimalComma = (v: unknown) =>
+      typeof v === "string" ? v.replace(/([\d٠-٩])[,،]([\d٠-٩])/g, "$1.$2") : v;
+    return {
+      ...rec,
+      correctAnswer: normDecimalComma(rec.correctAnswer),
+      options: Array.isArray(rec.options) ? rec.options.map(normDecimalComma) : rec.options,
+    };
+  });
+}
 
 function downloadBase64File(base64: string, filename: string, mimeType: string) {
   const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
@@ -74,26 +91,141 @@ export default function TeacherStudioPage() {
   const [trnTitle, setTrnTitle] = useState("");
   const [trnAudience, setTrnAudience] = useState("معلمو ومعلمات المدرسة");
   const [trnHours, setTrnHours] = useState(4);
+  const [learnerNeedsProfile, setLearnerNeedsProfile] = useState<
+    "remedial_reading" | "visual_scaffolding" | "gifted_extension" | "mixed_ability" | "kinesthetic_applied"
+  >("mixed_ability");
+  const [learnerNeedsDescriptionAr, setLearnerNeedsDescriptionAr] = useState(
+    "تفاوت مستويات الإتقان داخل الصف والحاجة لسقالات تعلم متدرجة",
+  );
+  const [worksheetObjective, setWorksheetObjective] = useState("");
+  const [showTeacherKeyPreview, setShowTeacherKeyPreview] = useState(false);
+  const [nafsValidationErrors, setNafsValidationErrors] = useState<Array<{ index: number; id: string; reason: string }>>([]);
+  const [recomputingQuestionNo, setRecomputingQuestionNo] = useState<number | null>(null);
+  const [savedStudioWorkId, setSavedStudioWorkId] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    const raw = new URLSearchParams(window.location.search).get("workId");
+    const num = raw ? Number(raw) : NaN;
+    return Number.isInteger(num) && num > 0 ? num : null;
+  });
 
   // Outputs
   const [lessonResult, setLessonResult] = useState<Record<string, any> | null>(null);
   const [worksheetResult, setWorksheetResult] = useState<Record<string, any> | null>(null);
+  const [differentiatedBundle, setDifferentiatedBundle] = useState<{
+    teacherKeyExportBlocked?: boolean;
+    teacherKeyBlockReasonAr?: string | null;
+    pack: {
+      title: string;
+      subject: string;
+      grade: string;
+      objective: string;
+      differentiationRationaleAr: string;
+      scaffoldingStepsAr: string[];
+      followUpPlanAr: string[];
+      curriculumAlignmentNoteAr: string;
+      questions: Array<{
+        questionId?: string;
+        number: number;
+        revision?: number;
+        promptHash?: string;
+        answerKeyStatus?: "verified" | "recomputed_auto" | "stale_requires_verification";
+        invalidationReasonAr?: string | null;
+        tier: string;
+        promptAr: string;
+        studentHintAr: string;
+        correctAnswerAr: string;
+        solutionStepsAr: string;
+        rubricAr?: string;
+        teacherNoteAr: string;
+      }>;
+      studentSlides: Array<{ slideNumber: number; title: string; bullets: string[]; studentNavigationCueAr: string }>;
+      evidenceContract: { role: "supporting_material"; countsAsExecutionProof: false; noticeAr: string };
+      retrievedReferences?: Array<{ id: string; titleAr: string; source: string; version: string }>;
+    };
+    studentWorksheetDocx: { base64: string; filename: string; mimeType: string; containsAnswers: false };
+    teacherAnswerKeyDocx: { blocked?: boolean; blockReasonAr?: string | null; base64: string; filename: string; mimeType: string; containsAnswers: boolean };
+    studentSlidesPptx: { base64: string; filename: string; mimeType: string; slideCount: number; containsTeacherKeyOrNotes: false };
+  } | null>(null);
+  const [previousQuestionEdit, setPreviousQuestionEdit] = useState<{
+    number: number;
+    promptAr: string;
+    correctAnswerAr: string;
+    solutionStepsAr: string;
+    studentHintAr: string;
+    rubricAr?: string;
+    teacherNoteAr: string;
+    answerKeyStatus?: "verified" | "recomputed_auto" | "stale_requires_verification";
+  } | null>(null);
+  const [verifiedAnswerDrafts, setVerifiedAnswerDrafts] = useState<
+    Record<number, { correctAnswerAr: string; solutionStepsAr: string; humanVerified: boolean }>
+  >({});
+  const [bundleEditedDirty, setBundleEditedDirty] = useState(false);
   const [slidesResult, setSlidesResult] = useState<{ title: string; subtitle: string; slides: Array<{ title: string; bullets: string[]; notes?: string }>; pptxBase64: string; filename: string; slideCount: number } | null>(null);
   const [nafsResult, setNafsResult] = useState<Record<string, any> | null>(null);
   const [voiceResult, setVoiceResult] = useState<Record<string, any> | null>(null);
   const [trnResult, setTrnResult] = useState<{ kit: Record<string, any>; pptxBase64: string; filename: string; slideCount: number } | null>(null);
 
+  const aiStatusQuery = trpc.aiAccess.status.useQuery(undefined, { retry: false });
+  const studioAiBadge = resolveTruthfulAiBadge(aiStatusQuery.data);
   const lessonMut = trpc.studio.generateLessonPlan.useMutation();
   const worksheetMut = trpc.studio.generateWorksheet.useMutation();
+  const differentiatedPackMut = trpc.studio.generateDifferentiatedPack.useMutation();
+  const recomputeKeyMut = trpc.studio.recomputeQuestionKey.useMutation();
   const slidesMut = trpc.studio.generateSlides.useMutation();
   const nafsMut = trpc.studio.generateNafsDrill.useMutation();
   const voiceMut = trpc.studio.voiceToEvidence.useMutation();
   const trnMut = trpc.studio.generateTrainingKit.useMutation();
   const exportDocxMut = trpc.studio.exportDocx.useMutation();
   const createWorkMut = trpc.domain.work.create.useMutation();
+  const createReferenceAssetMut = trpc.domain.asset.createReference.useMutation();
+  const linkAssetToWorkMut = trpc.domain.asset.linkToWork.useMutation();
   const saveReportDraftMut = trpc.domain.reportDraft.save.useMutation();
   const createOnlineExamMut = trpc.onlineExam.create.useMutation();
   const trpcUtils = trpc.useUtils();
+  const hydratedDraftRef = useRef<number | null>(null);
+
+  // K02: Rehydrate saved Studio differentiated pack from cloud draft when opened via ?workId=...
+  const savedDraftQuery = trpc.domain.reportDraft.get.useQuery(
+    { workItemId: savedStudioWorkId ?? 0 },
+    { enabled: Boolean(savedStudioWorkId), retry: false, refetchOnWindowFocus: false },
+  );
+  useEffect(() => {
+    const workId = savedStudioWorkId;
+    const fields = savedDraftQuery.data?.draft?.fields as Record<string, unknown> | undefined;
+    if (!workId || !fields || hydratedDraftRef.current === workId) return;
+    const rawPack = typeof fields.studioPackJson === "string" ? fields.studioPackJson : "";
+    if (!rawPack) return;
+    try {
+      const parsed = JSON.parse(rawPack) as {
+        pack?: NonNullable<typeof differentiatedBundle>["pack"];
+        learnerNeedsProfile?: typeof learnerNeedsProfile;
+        learnerNeedsDescriptionAr?: string;
+      };
+      if (parsed?.pack && Array.isArray(parsed.pack.questions)) {
+        hydratedDraftRef.current = workId;
+        setTab("worksheet");
+        setTopic(parsed.pack.title || "");
+        setSubject(parsed.pack.subject || subject);
+        setGrade(parsed.pack.grade || grade);
+        setWorksheetObjective(parsed.pack.objective || "");
+        if (parsed.learnerNeedsProfile) setLearnerNeedsProfile(parsed.learnerNeedsProfile);
+        if (parsed.learnerNeedsDescriptionAr) setLearnerNeedsDescriptionAr(parsed.learnerNeedsDescriptionAr);
+        const hasStale = parsed.pack.questions.some(q => q.answerKeyStatus === "stale_requires_verification");
+        setDifferentiatedBundle({
+          teacherKeyExportBlocked: hasStale,
+          teacherKeyBlockReasonAr: hasStale ? "توجد أسئلة معدّلة في المسودة المحفوظة تحتاج إعادة حساب أو تحقق المعلم." : null,
+          pack: parsed.pack,
+          studentWorksheetDocx: { base64: "", filename: "", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", containsAnswers: false },
+          teacherAnswerKeyDocx: { blocked: hasStale, blockReasonAr: null, base64: "", filename: "", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", containsAnswers: !hasStale },
+          studentSlidesPptx: { base64: "", filename: "", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", slideCount: parsed.pack.studentSlides?.length ?? 6, containsTeacherKeyOrNotes: false },
+        });
+        setBundleEditedDirty(true);
+        toast.info("تمت استعادة حزمة الاستوديو المحفوظة — يمكنك تعديل الأسئلة وإعادة الحساب قبل التصدير.");
+      }
+    } catch {
+      // Ignore malformed legacy draft JSON
+    }
+  }, [savedStudioWorkId, savedDraftQuery.data, subject, grade]);
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -171,9 +303,136 @@ export default function TeacherStudioPage() {
     }
   };
 
+  const handleRecomputeSingleQuestion = async (questionNumber: number, promptAr: string) => {
+    const trimmed = promptAr.trim();
+    if (!trimmed) {
+      toast.error("أدخل نص السؤال أولًا قبل إعادة الحساب.");
+      return;
+    }
+    setRecomputingQuestionNo(questionNumber);
+    try {
+      const res = await recomputeKeyMut.mutateAsync({ promptAr: trimmed });
+      if (res.recomputed) {
+        setDifferentiatedBundle(curr => {
+          if (!curr) return null;
+          const nextQuestions = curr.pack.questions.map(q =>
+            q.number === questionNumber
+              ? {
+                  ...q,
+                  promptAr: trimmed,
+                  answerKeyStatus: "recomputed_auto" as const,
+                  invalidationReasonAr: null,
+                  correctAnswerAr: res.correctAnswerAr,
+                  solutionStepsAr: res.solutionStepsAr,
+                  studentHintAr: res.studentHintAr,
+                  rubricAr: res.rubricAr,
+                  teacherNoteAr: res.teacherNoteAr,
+                }
+              : q,
+          );
+          const remainingStale = nextQuestions.filter(q => q.answerKeyStatus === "stale_requires_verification");
+          return {
+            ...curr,
+            teacherKeyExportBlocked: remainingStale.length > 0,
+            teacherKeyBlockReasonAr:
+              remainingStale.length > 0
+                ? `توجد أسئلة أخرى (${remainingStale.map(q => q.number).join("، ")}) بانتظار التحقق.`
+                : null,
+            pack: { ...curr.pack, questions: nextQuestions },
+          };
+        });
+        setBundleEditedDirty(true);
+        toast.success(`أُعيد حساب مفتاح السؤال ${questionNumber} تلقائيًا: ${res.correctAnswerAr}`);
+      } else {
+        toast.info(res.messageAr);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "تعذر إعادة حساب المفتاح");
+    } finally {
+      setRecomputingQuestionNo(null);
+    }
+  };
+
+  const downloadDifferentiatedArtifact = async (
+    kind: "studentWorksheetDocx" | "teacherAnswerKeyDocx" | "studentSlidesPptx",
+  ) => {
+    if (!differentiatedBundle) return;
+    let activeBundle = differentiatedBundle;
+    if (bundleEditedDirty || !differentiatedBundle[kind].base64) {
+      try {
+        const refreshed = await differentiatedPackMut.mutateAsync({
+          title: differentiatedBundle.pack.title,
+          subject: differentiatedBundle.pack.subject || subject.trim() || "مادة دراسية",
+          grade: differentiatedBundle.pack.grade || grade.trim() || "صف دراسي",
+          stage,
+          role: profile.jobTitle || "معلم",
+          objective: differentiatedBundle.pack.objective,
+          learnerNeedsProfile,
+          learnerNeedsDescriptionAr: learnerNeedsDescriptionAr.trim() || "تفاوت مستويات المتعلمين",
+          schoolName: schoolDisplayName,
+          presenter: profile.fullName || undefined,
+          questionOverrides: differentiatedBundle.pack.questions.map(q => {
+            const draft = verifiedAnswerDrafts[q.number];
+            return {
+              questionId: q.questionId,
+              number: q.number,
+              promptAr: q.promptAr.trim() || `سؤال ${q.number}`,
+              ...(draft?.humanVerified && draft.correctAnswerAr.trim()
+                ? {
+                    verifiedAnswer: {
+                      correctAnswerAr: draft.correctAnswerAr.trim(),
+                      solutionStepsAr: draft.solutionStepsAr.trim() || "تم التحقق البشري من الحل.",
+                      humanVerified: true as const,
+                    },
+                  }
+                : {}),
+            };
+          }),
+        });
+        setDifferentiatedBundle(refreshed);
+        setBundleEditedDirty(false);
+        activeBundle = refreshed;
+      } catch (err: any) {
+        toast.error(err?.message || "تعذر تحديث ملفات التصدير بعد التعديل");
+        return;
+      }
+    }
+    if (kind === "teacherAnswerKeyDocx" && (activeBundle.teacherKeyExportBlocked || activeBundle.teacherAnswerKeyDocx.blocked)) {
+      toast.error(
+        activeBundle.teacherKeyBlockReasonAr ||
+          activeBundle.teacherAnswerKeyDocx.blockReasonAr ||
+          "تم حجب تصدير دليل المعلم لأن أحد الأسئلة المعدّلة يحتاج تأكيد مفتاح إجابته أولًا.",
+      );
+      return;
+    }
+    const target = activeBundle[kind];
+    if (!target.base64) {
+      toast.error("الملف المطلوب غير جاهز للتصدير بعد.");
+      return;
+    }
+    downloadBase64File(target.base64, target.filename, target.mimeType);
+  };
+
   const handlePublishNafsCapsule = async () => {
     if (!nafsResult) return;
-    const adapted = adaptNafsQuestionsToOnlineExam(nafsResult.questions);
+    const validation = adaptNafsQuestionsWithValidation(
+      normalizeNafsRawQuestionsForValidation(nafsResult.questions),
+    );
+    const extraMissingFillBlanks = validation.questions
+      .map((q, idx) =>
+        q.type === "fill-blank" && !q.correctAnswer?.trim()
+          ? { index: idx, id: q.id, reason: `السؤال (${idx + 1}) من نوع إكمال الفراغ يفتقر إلى مفتاح إجابة محدد.` }
+          : null,
+      )
+      .filter((x): x is { index: number; id: string; reason: string } => x !== null);
+    const allErrors = [...validation.invalidQuestions, ...extraMissingFillBlanks];
+    if (allErrors.length > 0) {
+      setNafsValidationErrors(allErrors);
+      toast.error(`لا يمكن نشر الكبسولة قبل مراجعة (${allErrors.length}) سؤال بمفتاح إجابة ناقص أو ملتبس.`);
+      return;
+    }
+    setNafsValidationErrors([]);
+    const adapted = validation.gradableQuestions;
     if (adapted.length === 0) {
       toast.error("لا توجد أسئلة صالحة للنشر التفاعلي");
       return;
@@ -230,17 +489,61 @@ export default function TeacherStudioPage() {
     }
   };
 
-  const saveToCloudWork = async (title: string, summary: string, category: "report" | "evidence" | "plan" = "report", implementationText?: string) => {
+  const saveToCloudWork = async (
+    title: string,
+    summary: string,
+    category: "report" | "evidence" | "plan" = "report",
+    implementationText?: string,
+    structuredPackPayload?: Record<string, unknown>,
+  ) => {
     try {
       const workType = category === "evidence" ? "portfolio" : "report";
-      const created = await createWorkMut.mutateAsync({
-        type: workType,
-        title: title.slice(0, 180),
-      });
-      if (workType === "report" && created?.id) {
+      const targetWorkId =
+        savedStudioWorkId && workType === "report"
+          ? savedStudioWorkId
+          : (await createWorkMut.mutateAsync({
+              type: workType,
+              title: title.slice(0, 180),
+            }))?.id;
+      if (targetWorkId && workType === "report") {
+        setSavedStudioWorkId(targetWorkId);
+      }
+      // A25: Always persist Studio output as a durable supporting_material asset (NEVER execution_proof),
+      // linked explicitly to the work so generating or printing NEVER auto-upgrades to execution credit.
+      const supportingAssetText = [
+        "[مادة تعليمية مساندة — قبل التطبيق الفعلي | countsAsExecutionProof=false]",
+        `العنوان: ${title}`,
+        summary,
+        implementationText || "",
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+        .slice(0, 9_500);
+      let linkedAssetId: number | undefined;
+      let assetLinkWarning: string | null = null;
+      try {
+        const asset = await createReferenceAssetMut.mutateAsync({
+          title: `مادة مساندة: ${title}`.slice(0, 250),
+          kind: "text",
+          text: supportingAssetText,
+          ownerType: "personal",
+        });
+        if (asset?.id && targetWorkId) {
+          await linkAssetToWorkMut.mutateAsync({
+            workItemId: targetWorkId,
+            assetId: asset.id,
+            role: "supporting_material",
+            caption: "مادة تعليمية مساندة من الاستوديو — لا تُحتسب شاهد تنفيذ حتى توثيق التطبيق الفعلي.",
+          });
+          linkedAssetId = asset.id;
+        }
+      } catch (assetErr: any) {
+        assetLinkWarning = assetErr?.message || "تعذر ربط أصل المادة المساندة تلقائيًا؛ تحقق من قائمة الأدلة بعد الحفظ.";
+      }
+      if (workType === "report" && targetWorkId) {
         let expectedRevision = 0;
         try {
-          const existing = await trpcUtils.domain.reportDraft.get.fetch({ workItemId: created.id });
+          const existing = await trpcUtils.domain.reportDraft.get.fetch({ workItemId: targetWorkId });
           if (typeof existing?.draft?.revision === "number") {
             expectedRevision = existing.draft.revision;
           }
@@ -249,8 +552,11 @@ export default function TeacherStudioPage() {
         }
         const safeSummary = (summary || title).slice(0, 19_500);
         const safeImpl = (implementationText || "").slice(0, 19_500);
+        const studioPackJson = structuredPackPayload
+          ? JSON.stringify(structuredPackPayload).slice(0, 19_500)
+          : undefined;
         await saveReportDraftMut.mutateAsync({
-          workItemId: created.id,
+          workItemId: targetWorkId,
           expectedRevision,
           templateId: "custom",
           themeId: "classic",
@@ -258,13 +564,18 @@ export default function TeacherStudioPage() {
           fields: {
             summary: safeSummary,
             ...(safeImpl ? { implementation: safeImpl } : {}),
+            ...(studioPackJson ? { studioPackJson } : {}),
           },
-          evidenceAssetIds: [],
+          evidenceAssetIds: linkedAssetId ? [linkedAssetId] : [],
         });
       }
-      toast.success("تم الحفظ في سحابة أعمالك الرسمية بكامل المحتوى", created?.id ? {
-        action: { label: "فتح العمل", onClick: () => navigate(`/work/${created.id}`) },
-      } : undefined);
+      if (assetLinkWarning) {
+        toast.warning("حُفظت المسودة، لكن تعذر ربط أصل المادة المساندة", { description: assetLinkWarning });
+      } else {
+        toast.success("تم الحفظ في سحابة أعمالك بصفة «مادة مساندة» (لا تُحتسب تنفيذًا تلقائيًا)", targetWorkId ? {
+          action: { label: "فتح العمل", onClick: () => navigate(`/work/${targetWorkId}`) },
+        } : undefined);
+      }
     } catch (err: any) {
       toast.error("تعذر الحفظ السحابي", { description: err?.message || "تحقق من تسجيل الدخول" });
     }
@@ -297,10 +608,22 @@ export default function TeacherStudioPage() {
                 </p>
               </div>
             </div>
-            <Button variant="outline" size="sm" onClick={() => navigate("/")}>
-              <ArrowRight className="ml-1.5 h-4 w-4" />
-              العودة للرئيسية
-            </Button>
+            <div className="flex items-center gap-2">
+              <span
+                data-testid="studio-ai-provider-status"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
+                  studioAiBadge.available
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-amber-200 bg-amber-50 text-amber-900"
+                }`}
+              >
+                {studioAiBadge.labelAr}
+              </span>
+              <Button variant="outline" size="sm" className="min-h-11 px-3.5" onClick={() => navigate("/")}>
+                <ArrowRight className="ml-1.5 h-4 w-4" />
+                العودة للرئيسية
+              </Button>
+            </div>
           </div>
 
           <nav className="mt-4 flex flex-wrap gap-2" aria-label="أدوات الاستوديو">
@@ -312,7 +635,7 @@ export default function TeacherStudioPage() {
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`inline-flex min-h-10 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
+                  className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
                     active
                       ? "bg-teal-700 text-white shadow-sm"
                       : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -328,6 +651,21 @@ export default function TeacherStudioPage() {
       </header>
 
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+        <aside className="mb-5 flex items-start gap-3 rounded-2xl border border-teal-200 bg-teal-50/80 p-3.5 text-xs text-teal-950 print:hidden">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
+          <div className="space-y-1">
+            <p className="font-bold">
+              فصل المادة المساندة عن شاهد التنفيذ، وفصل ملفات الطالب عن دليل المعلم:
+            </p>
+            <p className="leading-5 text-teal-900">
+              كل ورقة عمل أو عرض تقديمي يُنشأ هنا يُحفظ بصفة «مادة مساندة» فقط ولا يُرقّى تلقائيًا إلى تنفيذ فعلي بمجرد الطباعة؛ كما تُصدَّر ورقة الطالب وعرض الطلاب دون أي إجابات أو ملاحظات للمعلم.
+              {aiStatusQuery.data && !aiStatusQuery.data.available && (
+                <span className="mr-1 font-bold text-amber-900"> (المساعد التلقائي غير مفعّل حاليًا — الحزمة المنظمة القابلة للتعديل اليدوي تعمل بالكامل بدون اتصال بالمزود.)</span>
+              )}
+            </p>
+          </div>
+        </aside>
+
         {/* Shared Lesson Context Bar for Lesson/Worksheet/Slides/NAFS */}
         {["lesson", "worksheet", "slides", "nafs"].includes(tab) && (
           <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -367,25 +705,25 @@ export default function TeacherStudioPage() {
             {/* Shared PDF + Image Attachment Bar across all 4 tabs */}
             <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2">
               <div className="flex items-center gap-2">
-                <label className="flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-white px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
+                <label className="flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-white px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
                   <FileText className="h-4 w-4 shrink-0" />
                   <span className="truncate">{pdfDataUrl ? `مرفق PDF: ${pdfFileName || "ملف الكتاب"} ✓` : "رفع PDF صفحة / وحدة من الكتاب (اختياري)"}</span>
                   <input type="file" accept="application/pdf,.pdf" onChange={handlePdfPick} className="hidden" />
                 </label>
                 {pdfDataUrl && (
-                  <button type="button" onClick={() => { setPdfDataUrl(undefined); setPdfFileName(undefined); }} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:text-rose-600" aria-label="إزالة ملف PDF">
+                  <button type="button" onClick={() => { setPdfDataUrl(undefined); setPdfFileName(undefined); }} className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:text-rose-600" aria-label="إزالة ملف PDF">
                     <X className="h-4 w-4" />
                   </button>
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <label className="flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-white px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
+                <label className="flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-teal-400 bg-white px-3 text-xs font-bold text-teal-800 hover:bg-teal-50">
                   <Upload className="h-4 w-4 shrink-0" />
                   <span>{imageDataUrl ? "تم إرفاق صورة صفحة الدرس ✓" : "رفع صورة صفحة الكتاب / مسألة (اختياري)"}</span>
                   <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleImagePick} className="hidden" />
                 </label>
                 {imageDataUrl && (
-                  <button type="button" onClick={() => setImageDataUrl(undefined)} className="rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:text-rose-600" aria-label="إزالة الصورة">
+                  <button type="button" onClick={() => setImageDataUrl(undefined)} className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:text-rose-600" aria-label="إزالة الصورة">
                     <X className="h-4 w-4" />
                   </button>
                 )}
@@ -446,9 +784,47 @@ export default function TeacherStudioPage() {
               </div>
             )}
 
+            {tab === "worksheet" && (
+              <div className="mt-4 grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">ملف حاجة المتعلمين (التمايز البيداغوجي)</label>
+                  <select
+                    value={learnerNeedsProfile}
+                    onChange={e => setLearnerNeedsProfile(e.target.value as typeof learnerNeedsProfile)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="mixed_ability">صف متعدد المستويات (تأسيسي / متوسط / إثرائي)</option>
+                    <option value="remedial_reading">دعم الفهم القرائي وتجزئة المهام</option>
+                    <option value="visual_scaffolding">سقالات بصرية ومنظمات تخطيطية</option>
+                    <option value="gifted_extension">إثراء وتوسّع استدلالي للمتقدمين</option>
+                    <option value="kinesthetic_applied">تطبيق عملي ومحطات تعلم حركية</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">الهدف التعليمي للدرس (يظهر في ورقة الطالب والشريحة 2)</label>
+                  <input
+                    value={worksheetObjective}
+                    onChange={e => setWorksheetObjective(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                    placeholder="مثال: حساب مساحة المستطيل بمعلومية طوله وعرضه بكتابة الوحدة المربعة"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-bold text-slate-700">وصف حاجة الصف وسياق المتعلمين</label>
+                  <input
+                    value={learnerNeedsDescriptionAr}
+                    onChange={e => setLearnerNeedsDescriptionAr(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                    placeholder="مثال: طلاب يحتاجون تفكيك قراءة الأبعاد وتمييز الطول والعرض قبل الحساب"
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="mt-4 flex flex-wrap items-center gap-3">
               {tab === "lesson" && (
                 <Button
+                  className="min-h-11"
                   disabled={lessonMut.isPending || !topic.trim()}
                   onClick={async () => {
                     try {
@@ -463,22 +839,56 @@ export default function TeacherStudioPage() {
                 </Button>
               )}
               {tab === "worksheet" && (
-                <Button
-                  disabled={worksheetMut.isPending || !topic.trim()}
-                  onClick={async () => {
-                    try {
-                      const res = await worksheetMut.mutateAsync({ subject, grade, topic, objective: notes || undefined, imageDataUrl, pdfDataUrl });
-                      setWorksheetResult(res.worksheet);
-                      toast.success("تم توليد ورقة العمل المتمايزة (3 مستويات)");
-                    } catch (err: any) { toast.error(err?.message || "تعذر توليد ورقة العمل"); }
-                  }}
-                >
-                  {worksheetMut.isPending ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Layers className="ml-2 h-4 w-4" />}
-                  توليد ورقة عمل بـ 3 مستويات
-                </Button>
+                <>
+                  <Button
+                    className="min-h-11"
+                    disabled={differentiatedPackMut.isPending || !topic.trim()}
+                    onClick={async () => {
+                      try {
+                        setPreviousQuestionEdit(null);
+                        const res = await differentiatedPackMut.mutateAsync({
+                          title: topic.trim(),
+                          subject: subject.trim() || "مادة دراسية",
+                          grade: grade.trim() || "صف دراسي",
+                          stage,
+                          role: profile.jobTitle || "معلم",
+                          objective: worksheetObjective.trim() || notes.trim() || `إتقان مهارة ${topic.trim()} وتطبيقها بدقة`,
+                          learnerNeedsProfile,
+                          learnerNeedsDescriptionAr: learnerNeedsDescriptionAr.trim() || "تفاوت مستويات المتعلمين",
+                          schoolName: schoolDisplayName,
+                          presenter: profile.fullName || undefined,
+                        });
+                        setDifferentiatedBundle(res);
+                        setBundleEditedDirty(false);
+                        setShowTeacherKeyPreview(false);
+                        toast.success("تم إنشاء الحزمة المتمايزة المفصولة (ورقة طالب + مفتاح معلم مستقل + عرض PPTX)");
+                      } catch (err: any) { toast.error(err?.message || "تعذر إنشاء الحزمة التعليمية"); }
+                    }}
+                  >
+                    {differentiatedPackMut.isPending ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Layers className="ml-2 h-4 w-4" />}
+                    إنشاء حزمة متمايزة (ورقة طالب + مفتاح معلم + PPTX)
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="min-h-11"
+                    disabled={worksheetMut.isPending || !topic.trim()}
+                    onClick={async () => {
+                      try {
+                        const res = await worksheetMut.mutateAsync({ subject, grade, topic, role: profile.jobTitle || "معلم", objective: worksheetObjective.trim() || notes || undefined, imageDataUrl, pdfDataUrl });
+                        setWorksheetResult(res.worksheet);
+                        setShowTeacherKeyPreview(false);
+                        toast.success("تم توليد ورقة العمل المتمايزة (3 مستويات)");
+                      } catch (err: any) { toast.error(err?.message || "تعذر توليد ورقة العمل"); }
+                    }}
+                  >
+                    {worksheetMut.isPending ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Sparkles className="ml-2 h-4 w-4" />}
+                    توليد إضافي بالمساعد الذكي
+                  </Button>
+                </>
               )}
               {tab === "slides" && (
                 <Button
+                  className="min-h-11"
                   disabled={slidesMut.isPending || !topic.trim()}
                   onClick={async () => {
                     try {
@@ -494,6 +904,7 @@ export default function TeacherStudioPage() {
               )}
               {tab === "nafs" && (
                 <Button
+                  className="min-h-11"
                   disabled={nafsMut.isPending || !topic.trim()}
                   onClick={async () => {
                     try {
@@ -527,7 +938,7 @@ export default function TeacherStudioPage() {
                 <input value={criterionHint} onChange={e => setCriterionHint(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               </div>
               <div className="flex items-end gap-2">
-                <Button type="button" variant={isRecording ? "destructive" : "outline"} onClick={toggleRecording} className="w-full">
+                <Button type="button" variant={isRecording ? "destructive" : "outline"} onClick={toggleRecording} className="min-h-11 w-full">
                   {isRecording ? <Square className="ml-2 h-4 w-4" /> : <Mic className="ml-2 h-4 w-4" />}
                   {isRecording ? "إيقاف التسجيل الصوتي" : audioDataUrl ? "إعادة التسجيل الصوتي ✓" : "بدء تسجيل صوتي (30 ثانية)"}
                 </Button>
@@ -545,6 +956,7 @@ export default function TeacherStudioPage() {
             </div>
             <div className="mt-4">
               <Button
+                className="min-h-11"
                 disabled={voiceMut.isPending || (!transcriptText.trim() && !audioDataUrl)}
                 onClick={async () => {
                   try {
@@ -585,6 +997,7 @@ export default function TeacherStudioPage() {
             </div>
             <div className="mt-4">
               <Button
+                className="min-h-11"
                 disabled={trnMut.isPending || !trnTitle.trim()}
                 onClick={async () => {
                   try {
@@ -689,19 +1102,295 @@ export default function TeacherStudioPage() {
           </section>
         )}
 
+        {tab === "worksheet" && differentiatedBundle && (
+          <section className="mb-6 rounded-2xl border border-teal-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+              <div>
+                <h2 className="text-lg font-black text-slate-900">{differentiatedBundle.pack.title}</h2>
+                <p className="text-xs text-slate-600">{differentiatedBundle.pack.differentiationRationaleAr}</p>
+                {Array.isArray(differentiatedBundle.pack.retrievedReferences) && differentiatedBundle.pack.retrievedReferences.length > 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-teal-800" data-testid="studio-retrieved-references">
+                    المراجع المعتمدة المسترجعة:{" "}
+                    {differentiatedBundle.pack.retrievedReferences.map(ref => `${ref.titleAr} (${ref.version})`).join(" • ")}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2 print:hidden">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={differentiatedPackMut.isPending}
+                  onClick={() => void downloadDifferentiatedArtifact("studentWorksheetDocx")}
+                >
+                  <FileText className="ml-1.5 h-4 w-4" />
+                  ورقة الطالب فقط (.docx بدون إجابات)
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={differentiatedPackMut.isPending}
+                  onClick={() => void downloadDifferentiatedArtifact("teacherAnswerKeyDocx")}
+                >
+                  <FileText className="ml-1.5 h-4 w-4" />
+                  دليل ومفتاح المعلم المستقل (.docx)
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={differentiatedPackMut.isPending}
+                  onClick={() => void downloadDifferentiatedArtifact("studentSlidesPptx")}
+                >
+                  <Presentation className="ml-1.5 h-4 w-4" />
+                  عرض الطلاب القابل للتعديل (.pptx · {differentiatedBundle.studentSlidesPptx.slideCount} شرائح)
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    saveToCloudWork(
+                      `مادة مساندة: ${differentiatedBundle.pack.title}`,
+                      `${differentiatedBundle.pack.objective}\n${differentiatedBundle.pack.differentiationRationaleAr}`,
+                      "plan",
+                      differentiatedBundle.pack.questions.map(q => `${q.number}. ${q.promptAr}`).join("\n"),
+                      {
+                        pack: differentiatedBundle.pack,
+                        learnerNeedsProfile,
+                        learnerNeedsDescriptionAr,
+                      },
+                    )
+                  }
+                >
+                  <Save className="ml-1.5 h-4 w-4" />
+                  حفظ كمادة مساندة
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 print:hidden">
+              <span>{differentiatedBundle.pack.evidenceContract.noticeAr}</span>
+              <div className="flex items-center gap-2">
+                {previousQuestionEdit && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const prev = previousQuestionEdit;
+                      setDifferentiatedBundle(curr => {
+                        if (!curr) return null;
+                        const restoredQuestions = curr.pack.questions.map(q =>
+                          q.number === prev.number
+                            ? {
+                                ...q,
+                                promptAr: prev.promptAr,
+                                correctAnswerAr: prev.correctAnswerAr,
+                                solutionStepsAr: prev.solutionStepsAr,
+                                studentHintAr: prev.studentHintAr,
+                                rubricAr: prev.rubricAr,
+                                teacherNoteAr: prev.teacherNoteAr,
+                                answerKeyStatus: prev.answerKeyStatus ?? "verified",
+                                invalidationReasonAr: null,
+                              }
+                            : q,
+                        );
+                        const remainingStale = restoredQuestions.filter(
+                          q => q.answerKeyStatus === "stale_requires_verification",
+                        );
+                        return {
+                          ...curr,
+                          teacherKeyExportBlocked: remainingStale.length > 0,
+                          teacherKeyBlockReasonAr:
+                            remainingStale.length > 0
+                              ? `توجد أسئلة (${remainingStale.map(q => q.number).join("، ")}) بانتظار التحقق.`
+                              : null,
+                          pack: {
+                            ...curr.pack,
+                            questions: restoredQuestions,
+                          },
+                        };
+                      });
+                      setPreviousQuestionEdit(null);
+                      setBundleEditedDirty(true);
+                      toast.info("تم التراجع عن تعديل السؤال واستعادة حالة المفتاح");
+                    }}
+                  >
+                    <RotateCcw className="ml-1 h-3.5 w-3.5" />
+                    تراجع عن آخر تعديل
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowTeacherKeyPreview(v => !v)}
+                >
+                  {showTeacherKeyPreview ? <EyeOff className="ml-1 h-3.5 w-3.5" /> : <Eye className="ml-1 h-3.5 w-3.5" />}
+                  {showTeacherKeyPreview ? "إخفاء مفتاح المعلم" : "معاينة مفتاح المعلم (للمعلم فقط)"}
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-3">
+              {differentiatedBundle.pack.questions.map(q => {
+                const isStale = q.answerKeyStatus === "stale_requires_verification";
+                const draft = verifiedAnswerDrafts[q.number] ?? {
+                  correctAnswerAr: q.correctAnswerAr,
+                  solutionStepsAr: q.solutionStepsAr,
+                  humanVerified: false,
+                };
+                return (
+                <div key={q.questionId ?? q.number} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-black text-teal-800">سؤال {q.number} · {q.tier}</span>
+                    {isStale ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
+                        <AlertTriangle className="h-3 w-3" />
+                        تم إبطال المفتاح القديم — يتطلب إعادة حساب أو تحقق المعلم
+                      </span>
+                    ) : q.answerKeyStatus === "recomputed_auto" ? (
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                        أُعيد حساب المفتاح تلقائيًا بعد التعديل
+                      </span>
+                    ) : null}
+                  </div>
+                  <textarea
+                    value={q.promptAr}
+                    onChange={e => {
+                      const nextPrompt = e.target.value;
+                      if (!previousQuestionEdit || previousQuestionEdit.number !== q.number) {
+                        setPreviousQuestionEdit({
+                          number: q.number,
+                          promptAr: q.promptAr,
+                          correctAnswerAr: q.correctAnswerAr,
+                          solutionStepsAr: q.solutionStepsAr,
+                          studentHintAr: q.studentHintAr,
+                          rubricAr: q.rubricAr,
+                          teacherNoteAr: q.teacherNoteAr,
+                          answerKeyStatus: q.answerKeyStatus,
+                        });
+                      }
+                      // F02/K02: Immediately invalidate stale answer key, solution, hint, and rubric in preview!
+                      setDifferentiatedBundle(curr =>
+                        curr
+                          ? {
+                              ...curr,
+                              teacherKeyExportBlocked: true,
+                              teacherKeyBlockReasonAr: `تم تعديل السؤال رقم (${q.number}) وأُبطل مفتاح الإجابة القديم؛ أعد الحساب أو اعتمد الإجابة الجديدة قبل تصدير دليل المعلم.`,
+                              pack: {
+                                ...curr.pack,
+                                questions: curr.pack.questions.map(item =>
+                                  item.number === q.number
+                                    ? {
+                                        ...item,
+                                        promptAr: nextPrompt,
+                                        answerKeyStatus: "stale_requires_verification" as const,
+                                        invalidationReasonAr:
+                                          "تم تعديل نص السؤال؛ أُبطل مفتاح الإجابة والحل والتلميح ومعيار التصحيح القديم حتى إعادة الحساب أو التحقق البشري.",
+                                        studentHintAr: "اقرأ نص السؤال المعدّل بتركيز وحدّد المعطيات المطلوبة قبل الحل.",
+                                        correctAnswerAr: "",
+                                        solutionStepsAr: "",
+                                        rubricAr: "",
+                                        teacherNoteAr: "",
+                                      }
+                                    : item,
+                                ),
+                              },
+                            }
+                          : null,
+                      );
+                      setVerifiedAnswerDrafts(prev => ({
+                        ...prev,
+                        [q.number]: { correctAnswerAr: "", solutionStepsAr: "", humanVerified: false },
+                      }));
+                      setBundleEditedDirty(true);
+                    }}
+                    rows={2}
+                    aria-label={`تحرير نص السؤال ${q.number}`}
+                    className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs font-semibold text-slate-900"
+                  />
+                  <p className="text-slate-600">{q.studentHintAr}</p>
+                  {isStale && (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 space-y-2 print:hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-bold">
+                          {q.invalidationReasonAr || "تم إبطال مفتاح الإجابة القديم بعد تعديل السؤال؛ لن يُصدّر أي مفتاح قديم."}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={recomputingQuestionNo === q.number}
+                          onClick={() => void handleRecomputeSingleQuestion(q.number, q.promptAr)}
+                          className="min-h-9 gap-1 border-teal-400 bg-white text-teal-900 hover:bg-teal-50 text-xs"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${recomputingQuestionNo === q.number ? "animate-spin" : ""}`} />
+                          إعادة حساب المفتاح آليًا
+                        </Button>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={draft.correctAnswerAr}
+                          onChange={e =>
+                            setVerifiedAnswerDrafts(prev => ({
+                              ...prev,
+                              [q.number]: { ...draft, correctAnswerAr: e.target.value },
+                            }))
+                          }
+                          placeholder="أدخل الإجابة الصحيحة الجديدة (أو اضغط تحديث لإعادة الحساب الآلي للمسائل الرياضية)..."
+                          className="rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={draft.solutionStepsAr}
+                          onChange={e =>
+                            setVerifiedAnswerDrafts(prev => ({
+                              ...prev,
+                              [q.number]: { ...draft, solutionStepsAr: e.target.value },
+                            }))
+                          }
+                          placeholder="خطوات الحل المختصرة..."
+                          className="rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 text-[11px] font-bold">
+                        <input
+                          type="checkbox"
+                          checked={draft.humanVerified}
+                          onChange={e =>
+                            setVerifiedAnswerDrafts(prev => ({
+                              ...prev,
+                              [q.number]: { ...draft, humanVerified: e.target.checked },
+                            }))
+                          }
+                        />
+                        أؤكد مراجعة واعتماد مفتاح الإجابة المحدّث لهذا السؤال
+                      </label>
+                    </div>
+                  )}
+                  {showTeacherKeyPreview && !isStale && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-emerald-950 print:hidden">
+                      <p className="font-bold">نموذج إجابة المعلم (لا يظهر في ورقة الطالب أو الطباعة): {q.correctAnswerAr}</p>
+                      <p className="mt-1 text-[11px]">{q.solutionStepsAr}</p>
+                      {q.rubricAr && <p className="mt-1 text-[11px] text-emerald-900">معيار التصحيح: {q.rubricAr}</p>}
+                      <p className="mt-1 text-[11px] text-emerald-800">ملاحظة المعلم: {q.teacherNoteAr}</p>
+                    </div>
+                  )}
+                </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {tab === "worksheet" && worksheetResult && (
           <section className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
               <h2 className="text-lg font-black text-slate-900">{String(worksheetResult.title ?? topic)}</h2>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 print:hidden">
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={exportDocxMut.isPending}
                   onClick={() =>
                     handleExportStudioDocx({
-                      title: String(worksheetResult.title ?? topic),
-                      subtitle: `ورقة عمل متمايزة — ${subject} — ${grade}`,
+                      title: `ورقة عمل الطالب: ${String(worksheetResult.title ?? topic)}`,
+                      subtitle: `نسخة الطالب (بدون إجابات) — ${subject} — ${grade}`,
                       sections: (["remedial", "standard", "enrichment"] as const)
                         .map(k => worksheetResult.levels?.[k])
                         .filter(Boolean)
@@ -709,16 +1398,55 @@ export default function TeacherStudioPage() {
                           heading: String(lvl.label ?? "مستوى"),
                           paragraphs: lvl.instructions ? [String(lvl.instructions)] : [],
                           bullets: Array.isArray(lvl.questions)
-                            ? lvl.questions.map((item: any, idx: number) => `${idx + 1}. ${String(item.q ?? item)}${item.answer ? ` — الإجابة: ${item.answer}` : ""}`)
+                            ? lvl.questions.map((item: any, idx: number) => `${idx + 1}. ${String(item.q ?? item)}`)
                             : [],
                         })),
                     })
                   }
                 >
                   <FileText className="ml-1.5 h-4 w-4" />
-                  تصدير Word (.docx)
+                  تصدير ورقة الطالب (.docx بدون إجابات)
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => window.print()}>طباعة ورقة العمل</Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={exportDocxMut.isPending}
+                  onClick={() =>
+                    handleExportStudioDocx({
+                      title: `نموذج إجابة المعلم: ${String(worksheetResult.title ?? topic)}`,
+                      subtitle: `نسخة المعلم المستقلة — ${subject} — ${grade}`,
+                      sections: (["remedial", "standard", "enrichment"] as const)
+                        .map(k => worksheetResult.levels?.[k])
+                        .filter(Boolean)
+                        .map((lvl: any) => ({
+                          heading: `إجابات ${String(lvl.label ?? "المستوى")}`,
+                          bullets: Array.isArray(lvl.questions)
+                            ? lvl.questions.map((item: any, idx: number) => `${idx + 1}. ${String(item.q ?? item)} — الإجابة: ${String(item.answer ?? "—")}`)
+                            : [],
+                        })),
+                    })
+                  }
+                >
+                  <FileText className="ml-1.5 h-4 w-4" />
+                  تصدير مفتاح المعلم المستقل (.docx)
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setShowTeacherKeyPreview(v => !v)}>
+                  {showTeacherKeyPreview ? "إخفاء الإجابات" : "عرض إجابات المعلم"}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => window.print()}>طباعة ورقة الطالب</Button>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    saveToCloudWork(
+                      `ورقة عمل: ${String(worksheetResult.title ?? topic)}`,
+                      `ورقة عمل متمايزة لمادة ${subject} (${grade}) — مادة مساندة قبل التطبيق.`,
+                      "plan",
+                    )
+                  }
+                >
+                  <Save className="ml-1.5 h-4 w-4" />
+                  حفظ كمادة مساندة
+                </Button>
               </div>
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -733,7 +1461,9 @@ export default function TeacherStudioPage() {
                       {Array.isArray(lvl.questions) && lvl.questions.map((item: any, idx: number) => (
                         <li key={idx}>
                           <p className="font-semibold">{String(item.q ?? item)}</p>
-                          {item.answer && <p className="mt-0.5 text-emerald-700">الإجابة: {String(item.answer)}</p>}
+                          {showTeacherKeyPreview && item.answer && (
+                            <p className="mt-0.5 text-emerald-700 print:hidden">إجابة المعلم: {String(item.answer)}</p>
+                          )}
                         </li>
                       ))}
                     </ol>
@@ -815,6 +1545,19 @@ export default function TeacherStudioPage() {
                 </Button>
               </div>
             </div>
+            {nafsValidationErrors.length > 0 && (
+              <div role="alert" data-testid="nafs-validation-errors" className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-950 space-y-1">
+                <p className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-700" />
+                  تم إيقاف نشر الكبسولة لحين استكمال مفاتيح الإجابة التالية:
+                </p>
+                <ul className="list-disc pr-5 space-y-0.5">
+                  {nafsValidationErrors.map(err => (
+                    <li key={err.id}>سؤال {err.index + 1}: {err.reason}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {publishedCapsule && (
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-300 bg-emerald-50/80 p-4">
                 <div className="space-y-2 flex-1 min-w-[220px]">

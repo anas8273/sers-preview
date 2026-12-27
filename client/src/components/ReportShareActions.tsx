@@ -279,7 +279,7 @@ function ReportShareSession({ workId }: { workId: number }) {
             )}
             {!personalWork && workQuery.isSuccess && (
               <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600">
-                تنبيه حوكمة (O008): اعتماد النسخة هنا هو اعتماد مؤسسي داخلي من المراجع المكلّف في المدرسة لإصدار المخرج الموثّق، وليس توقيعًا إلكترونيًا نظاميًا خارجيًا.
+                تنبيه حوكمة: اعتماد النسخة هنا هو اعتماد مؤسسي داخلي من المراجع المكلّف في المدرسة لإصدار المخرج الموثّق، وليس توقيعًا إلكترونيًا نظاميًا خارجيًا.
               </p>
             )}
 

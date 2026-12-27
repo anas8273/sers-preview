@@ -20,6 +20,7 @@ import {
   createSurveyPollForUser,
   createThoughtPlanForUser,
   createTrainingKitForUser,
+  evaluateLabReadinessForUser,
   exportInventoryXlsxForUser,
   exportSurveySummaryForUser,
   exportTrainingKitVariantForUser,
@@ -125,14 +126,49 @@ function makeInventoryRouter(moduleCode: "LAB-INV" | "LRC-INV") {
       }),
 
     getSummary: protectedProcedure
-      .input(z.object({ organizationId: idSchema }))
+      .input(
+        z.object({
+          organizationId: idSchema,
+          requiredGroups: z.number().int().nonnegative().max(1000).optional(),
+          hasInventoryReceipt: z.boolean().optional(),
+          hasOperationalCheck: z.boolean().optional(),
+          hasContingencyPlan: z.boolean().optional(),
+        }),
+      )
       .query(async ({ ctx, input }) => {
         try {
           return await getInventorySummaryForUser(
             ctx.user.id,
             moduleCode,
             input.organizationId,
+            input.requiredGroups !== undefined
+              ? {
+                  requiredGroups: input.requiredGroups,
+                  hasInventoryReceipt: input.hasInventoryReceipt,
+                  hasOperationalCheck: input.hasOperationalCheck,
+                  hasContingencyPlan: input.hasContingencyPlan,
+                }
+              : undefined,
           );
+        } catch (error) {
+          mapM7b2Error(error);
+        }
+      }),
+
+    evaluateReadiness: protectedProcedure
+      .input(
+        z.object({
+          organizationId: idSchema,
+          requiredGroups: z.number().int().nonnegative().max(1000),
+          usableKits: z.number().int().nonnegative().max(10000).optional(),
+          hasInventoryReceipt: z.boolean().optional(),
+          hasOperationalCheck: z.boolean().optional(),
+          hasContingencyPlan: z.boolean().optional(),
+        }),
+      )
+      .query(async ({ ctx, input }) => {
+        try {
+          return await evaluateLabReadinessForUser(ctx.user.id, input);
         } catch (error) {
           mapM7b2Error(error);
         }

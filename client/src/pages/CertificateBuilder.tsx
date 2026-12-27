@@ -3,7 +3,7 @@
  * هوية وزارة التعليم السعودية: ألوان مرجعية، مساحة آمنة للشعار، وتخطيط رسمي للطباعة.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Download, Languages, Palette, Printer, Type } from "lucide-react";
+import { ArrowLeft, Copy, Download, Languages, Palette, Printer, ShieldCheck, ShieldOff, Type } from "lucide-react";
 import { useLocation } from "wouter";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { generateQRDataURL } from "@/lib/qr-utils";
@@ -15,6 +15,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
 import { trpc } from "@/lib/trpc";
 import { REPORT_TEMPLATE_DEFINITIONS } from "@shared/report-projection";
+import { preflightCertificateBatch } from "@shared/m7a-diagnostics-contracts";
 import { toast } from "sonner";
 
 const CERTIFICATE_DRAFT_KEY = "sers:tool-draft:certificates:v1";
@@ -149,10 +150,49 @@ export default function CertificateBuilder() {
   const didAutoFillRef = useRef(false);
   const activeOrgId = orgsQuery.data?.[0]?.id;
   const createWorkMutation = trpc.domain.work.create.useMutation();
+  const createVersionMutation = trpc.domain.work.createVersion.useMutation();
   const saveReportDraftMutation = trpc.domain.reportDraft.save.useMutation();
+  const createShareOutputMutation = trpc.shareOutput.create.useMutation();
   const preflightCertMutation = trpc.domain.schoolModules.certBatch.preflight.useMutation();
   const generateCertMutation = trpc.domain.schoolModules.certBatch.generate.useMutation();
   const revokeOutputMutation = trpc.domain.output.revoke.useMutation();
+
+  // F06 / A47 / V11: Explicit separation between unissued editable draft and server-issued verifiable certificate
+  const [issuedCert, setIssuedCert] = useState<{
+    workItemId: number;
+    workVersionId: number;
+    outputId: number;
+    token: string;
+    verificationUrl: string;
+    revoked: boolean;
+  } | null>(null);
+  const [postEditDroppedNotice, setPostEditDroppedNotice] = useState<string | null>(null);
+  const [isIssuingCert, setIsIssuingCert] = useState(false);
+
+  // R74-R07: Post-edit on an issued certificate immediately drops prior signature & verification QR
+  const issuedSignatureFingerprintRef = useRef<string | null>(null);
+  const currentCertFingerprint = useMemo(
+    () => JSON.stringify({ typeId: selectedType.id, language, formData }),
+    [selectedType.id, language, formData],
+  );
+  useEffect(() => {
+    if (!issuedCert || issuedCert.revoked) {
+      issuedSignatureFingerprintRef.current = null;
+      return;
+    }
+    if (issuedSignatureFingerprintRef.current === null) {
+      issuedSignatureFingerprintRef.current = currentCertFingerprint;
+      return;
+    }
+    if (issuedSignatureFingerprintRef.current !== currentCertFingerprint) {
+      setIssuedCert(null);
+      issuedSignatureFingerprintRef.current = null;
+      setPostEditDroppedNotice(
+        "تم تعديل بيانات الشهادة بعد الإصدار — أُسقط التوقيع ورمز التحقق السابقان تلقائيًا حتى تعيد الإصدار المعتمد.",
+      );
+      toast.info("أُسقط التوقيع السابق تلقائيًا بعد التعديل — أعد الإصدار لاعتماد النسخة الجديدة");
+    }
+  }, [currentCertFingerprint, issuedCert]);
 
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchCsv, setBatchCsv] = useState(
@@ -160,10 +200,60 @@ export default function CertificateBuilder() {
   );
   const [batchPreflight, setBatchPreflight] = useState<any>(null);
   const [batchIssued, setBatchIssued] = useState<any[]>([]);
+  const liveBatchPreflight = useMemo(() => {
+    try {
+      return preflightCertificateBatch({ csvContent: batchCsv });
+    } catch (error) {
+      return {
+        canIssue: false,
+        valid: false,
+        blocked: true,
+        totalRows: 0,
+        cleanCount: 0,
+        blankCount: 0,
+        blankRows: 0,
+        missingTitleCount: 0,
+        duplicateCount: 0,
+        duplicateRows: 0,
+        formulaInjectionCount: 0,
+        detectedColumns: {
+          hasHeader: false,
+          headers: [],
+          nameColumn: null,
+          titleColumn: null,
+          dateColumn: null,
+          roleColumn: null,
+        },
+        errors: [{ rowNumber: 1, reason: error instanceof Error ? error.message : "تعذر قراءة CSV" }],
+        cleanRows: [],
+      };
+    }
+  }, [batchCsv]);
+
+  const activeBatchPreflight = batchPreflight ?? liveBatchPreflight;
+
+  const handleDownloadCertDocx = (cert: { recipientName: string; docxBase64?: string }) => {
+    if (!cert.docxBase64) return;
+    const bytes = Uint8Array.from(atob(cert.docxBase64), c => c.charCodeAt(0));
+    const blob = new Blob([bytes], {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `شهادة_${cert.recipientName.replace(/\s+/g, "_")}.docx`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleBatchPreflight = async () => {
     if (!activeOrgId) {
-      toast.error("تحتاج إلى عضوية مدرسة لفحص الدفعة الجماعية");
+      setBatchPreflight(liveBatchPreflight);
+      if (liveBatchPreflight.canIssue) {
+        toast.success(`فحص محلي ناجح: ${liveBatchPreflight.cleanCount} شهادة جاهزة (يلزم عضوية مدرسة للإصدار السحابي)`);
+      } else {
+        toast.error(`يوجد ${liveBatchPreflight.errors.length} ملاحظات في الكشف تمنع الإصدار`);
+      }
       return;
     }
     try {
@@ -183,6 +273,10 @@ export default function CertificateBuilder() {
   };
 
   const handleBatchGenerate = async () => {
+    if (!liveBatchPreflight.canIssue) {
+      toast.error(liveBatchPreflight.errors[0]?.reason || "توجد أخطاء في الكشف تمنع إصدار الدفعة");
+      return;
+    }
     if (!activeOrgId) {
       toast.error("تحتاج إلى عضوية مدرسة لإصدار الشهادات الجماعية");
       return;
@@ -423,6 +517,7 @@ export default function CertificateBuilder() {
     setCloudWorkId(null);
     setCloudRevision(null);
     setCloudConflictMessage(null);
+    setIssuedCert(null);
     setLastSavedAt(null);
     setFormData({
       recipientName: "",
@@ -437,12 +532,122 @@ export default function CertificateBuilder() {
     toast.info("تم مسح مسودة الشهادة");
   };
 
+  // A47 / V11: Issue a standalone verifiable certificate via immutable WorkVersion + server QR token
+  const handleIssueVerifiedCertificate = async () => {
+    if (!isAuthenticated) {
+      toast.info("يلزم تسجيل الدخول لإصدار شهادة معتمدة برمز تحقق خادمي");
+      navigate(`/login?returnTo=${encodeURIComponent("/certificates")}`);
+      return;
+    }
+    if (!formData.recipientName.trim()) {
+      toast.error("أدخل اسم المستلم قبل إصدار الشهادة الرسمية");
+      return;
+    }
+    setIsIssuingCert(true);
+    try {
+      const workTitle = `${selectedType.title} — ${formData.recipientName.trim()}`.slice(0, 255);
+      let targetWorkId = cloudWorkId;
+      if (!targetWorkId) {
+        const created = await createWorkMutation.mutateAsync({
+          title: workTitle,
+          type: "report",
+          ownerType: "personal",
+        });
+        targetWorkId = created?.id ?? null;
+      }
+      if (!targetWorkId) throw new Error("تعذر إنشاء سجل الشهادة");
+
+      const summaryLines = [
+        `المستلم: ${formData.recipientName.trim()}`,
+        formData.recipientTitle.trim() ? `الصفة: ${formData.recipientTitle.trim()}` : "",
+        formData.reason.trim() || selectedType.defaultText,
+        formData.date.trim() ? `التاريخ: ${formData.date.trim()}` : "",
+        formData.certNumber.trim() ? `الرقم: ${formData.certNumber.trim()}` : "",
+      ].filter(Boolean).join("\n");
+
+      const version = await createVersionMutation.mutateAsync({
+        id: targetWorkId,
+        reason: "إصدار شهادة شكر وتقدير معتمدة",
+        snapshot: {
+          kind: "report",
+          work: { id: targetWorkId, title: workTitle },
+          capturedAt: new Date().toISOString(),
+          reportDraft: {
+            schemaVersion: 2,
+            templateId: "custom",
+            templateVersionId: "custom@1",
+            themeId: "formal",
+            fontFamily: "Cairo",
+            documentRole: "certificate",
+            certificateStatus: "issued",
+            fields: { summary: summaryLines },
+            reportIdentity: {
+              version: "1",
+              ...(formData.organization.trim() ? { schoolName: formData.organization.trim() } : {}),
+              ...(formData.issuerName.trim() ? { reportPreparer: formData.issuerName.trim() } : {}),
+            },
+          },
+        },
+      });
+      const workVersionId = (version as { id?: number })?.id;
+      if (!workVersionId) throw new Error("تعذر تثبيت نسخة الشهادة");
+
+      const output = await createShareOutputMutation.mutateAsync({
+        workVersionId,
+        type: "qr",
+        visibility: "public",
+      });
+      if (!output?.token || !output?.id) throw new Error("تعذر إنشاء رمز التحقق المعتمد");
+
+      const origin =
+        typeof window !== "undefined" && /^https:\/\/(?!localhost|127\.0\.0\.1)/i.test(window.location.origin)
+          ? window.location.origin
+          : "https://sers.edu.sa";
+      const verificationUrl = `${origin}/output/${output.token}`;
+      setCloudWorkId(targetWorkId);
+      setPostEditDroppedNotice(null);
+      issuedSignatureFingerprintRef.current = currentCertFingerprint;
+      setIssuedCert({
+        workItemId: targetWorkId,
+        workVersionId,
+        outputId: output.id,
+        token: output.token,
+        verificationUrl,
+        revoked: false,
+      });
+      toast.success("تم إصدار الشهادة الرسمية برمز تحقق خادمي مستقل");
+    } catch (err: any) {
+      toast.error(err?.message || "تعذر إصدار الشهادة المعتمدة حاليًا");
+    } finally {
+      setIsIssuingCert(false);
+    }
+  };
+
+  const handleRevokeIssuedCertificate = async () => {
+    if (!issuedCert || issuedCert.revoked) return;
+    try {
+      await revokeOutputMutation.mutateAsync({ id: issuedCert.outputId });
+      setIssuedCert(prev => (prev ? { ...prev, revoked: true } : null));
+      toast.success("تم إبطال رمز التحقق لهذه الشهادة — لن يعود الرابط صالحًا بعد الآن");
+    } catch (err: any) {
+      toast.error(err?.message || "تعذر إبطال رمز التحقق لهذه الشهادة");
+    }
+  };
+
+  // A47 / V11: Editable copy NEVER inherits issued/revoked QR or output token!
+  const handleCreateEditableCopy = () => {
+    setIssuedCert(null);
+    setCloudWorkId(null);
+    setCloudRevision(null);
+    setCloudConflictMessage(null);
+    toast.info("تم إنشاء مسودة قابلة للتحرير دون وراثة رمز التحقق أو حالة الإصدار السابقة.");
+  };
+
+  // F06 / A47: Strictly ZERO fake offline QR on unissued drafts or revoked certificates!
+  const activeVerifiedQrUrl = issuedCert && !issuedCert.revoked ? issuedCert.verificationUrl : null;
   const qrData = useMemo(
-    () =>
-      generateQRDataURL(
-        `SERS-CERT|${formData.recipientName}|${selectedType.title}|${formData.date}|${formData.certNumber}`
-      ),
-    [formData.recipientName, selectedType.title, formData.date, formData.certNumber]
+    () => (activeVerifiedQrUrl ? generateQRDataURL(activeVerifiedQrUrl) : ""),
+    [activeVerifiedQrUrl],
   );
 
   const certificateCopy =
@@ -475,7 +680,9 @@ export default function CertificateBuilder() {
   const handleExportPDF = async () => {
     setIsExporting(true);
     try {
-      await exportToPDF("cert-preview", `${selectedType.title}_${formData.recipientName || "شهادة"}.pdf`);
+      await exportToPDF("cert-preview", `${selectedType.title}_${formData.recipientName || "شهادة"}.pdf`, undefined, {
+        landscape: true,
+      });
     } finally {
       setIsExporting(false);
     }
@@ -537,24 +744,126 @@ export default function CertificateBuilder() {
             />
           </div>
 
+          {/* F06 / A47 / V11: Explicit Certificate Authority Controls (Draft vs Issued vs Revoked vs Editable Copy) */}
+          <div className="mb-5 rounded-xl border border-[#DCE8E5] bg-[#F5F8F7] p-3 space-y-2.5" data-testid="certificate-authority-panel">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#006D5E]">حالة الإصدار والتحقق</span>
+              <span
+                data-testid="certificate-authority-status"
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                  issuedCert && !issuedCert.revoked
+                    ? "bg-emerald-100 text-emerald-800"
+                    : issuedCert?.revoked
+                      ? "bg-rose-100 text-rose-800"
+                      : "bg-amber-100 text-amber-900"
+                }`}
+              >
+                {issuedCert && !issuedCert.revoked
+                  ? "شهادة مُصدرة برمز تحقق"
+                  : issuedCert?.revoked
+                    ? "تم إبطال الشهادة"
+                    : "مسودة قابلة للتحرير (بلا QR)"}
+              </span>
+            </div>
+            {postEditDroppedNotice && (
+              <p
+                role="alert"
+                data-testid="cert-post-edit-dropped-banner"
+                className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-950"
+              >
+                {postEditDroppedNotice}
+              </p>
+            )}
+            {issuedCert && !issuedCert.revoked ? (
+              <div className="space-y-2">
+                <a
+                  href={issuedCert.verificationUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  dir="ltr"
+                  className="block truncate rounded border border-emerald-200 bg-white px-2 py-1 font-mono text-[10px] text-teal-800 underline"
+                >
+                  {issuedCert.verificationUrl}
+                </a>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokeIssuedCertificate()}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-800 hover:bg-rose-100"
+                  >
+                    <ShieldOff className="h-3.5 w-3.5" />
+                    إبطال هذه الشهادة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCreateEditableCopy}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[#DCE8E5] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#1E2C2A] hover:bg-slate-50"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    نسخة للتحرير بلا QR
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={isIssuingCert}
+                  onClick={() => void handleIssueVerifiedCertificate()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#006D5E] px-3 py-2 text-xs font-bold text-white hover:bg-[#00594D] disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {isIssuingCert ? "جاري الإصدار المعتمد..." : "إصدار شهادة رسمية برمز تحقق QR"}
+                </button>
+                {issuedCert?.revoked && (
+                  <button
+                    type="button"
+                    onClick={handleCreateEditableCopy}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#DCE8E5] bg-white px-3 py-1.5 text-[11px] font-bold text-[#1E2C2A] hover:bg-slate-50"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    إنشاء نسخة قابلة للتحرير (بدون وراثة QR المُبطل)
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="mb-5 rounded-xl border border-[#DCE8E5] bg-[#F5F8F7] p-3">
             <button
               type="button"
               onClick={() => setBatchOpen(v => !v)}
               className="flex w-full items-center justify-between text-xs font-bold text-[#006D5E]"
             >
-              <span>التوليد الجماعي من CSV/Excel (CERT-BATCH)</span>
+              <span>التوليد الجماعي للشهادات من CSV/Excel</span>
               <span>{batchOpen ? "إخفاء" : "فتح"}</span>
             </button>
             {batchOpen && (
               <div className="mt-3 space-y-2">
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[10px] leading-relaxed text-amber-950">
+                  تنبيه النطاق: شهادات التقدير الصادرة من المدرسة لا تُثبت حضورًا تدريبيًا بمفردها دون سجل حضور معتمد. يجب أن يتضمن الكشف عمود الاسم وعمود عنوان الشهادة بشكل صريح.
+                </p>
                 <textarea
                   rows={4}
                   value={batchCsv}
-                  onChange={e => setBatchCsv(e.target.value)}
+                  onChange={e => {
+                    setBatchCsv(e.target.value);
+                    setBatchPreflight(null);
+                  }}
                   dir="ltr"
+                  aria-label="بيانات دفعة الشهادات بصيغة CSV"
                   className="w-full rounded-lg border border-[#DCE8E5] bg-white p-2 font-mono text-[11px]"
                 />
+                {activeBatchPreflight?.detectedColumns && (
+                  <div className="rounded-lg border border-[#DCE8E5] bg-white px-2.5 py-2 text-[10px] text-[#34403D]">
+                    <div className="font-bold text-[#006D5E] mb-1">معاينة خريطة الأعمدة:</div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span>الاسم: {activeBatchPreflight.detectedColumns.nameColumn !== null ? `عمود ${activeBatchPreflight.detectedColumns.nameColumn + 1}` : "مفقود"}</span>
+                      <span>العنوان: {activeBatchPreflight.detectedColumns.titleColumn !== null ? `عمود ${activeBatchPreflight.detectedColumns.titleColumn + 1}` : "مفقود"}</span>
+                      <span>التاريخ: {activeBatchPreflight.detectedColumns.dateColumn !== null ? `عمود ${activeBatchPreflight.detectedColumns.dateColumn + 1}` : "افتراضي اليوم"}</span>
+                    </div>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -565,34 +874,73 @@ export default function CertificateBuilder() {
                   </button>
                   <button
                     type="button"
+                    disabled={!liveBatchPreflight.canIssue || generateCertMutation.isPending}
                     onClick={() => void handleBatchGenerate()}
-                    className="rounded-lg bg-[#006D5E] px-2.5 py-1.5 text-[11px] font-bold text-white"
+                    className="rounded-lg bg-[#006D5E] px-2.5 py-1.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     إصدار الدفعة مع QR
                   </button>
                 </div>
-                {batchPreflight && (
-                  <p className="text-[11px] text-[#34403D]">
-                    صالحة: {batchPreflight.cleanCount} · فارغة: {batchPreflight.blankCount} · مكررة: {batchPreflight.duplicateCount}
-                  </p>
+                {activeBatchPreflight && (
+                  <div
+                    className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                      activeBatchPreflight.canIssue
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                        : "border-rose-200 bg-rose-50 text-rose-950"
+                    }`}
+                  >
+                    <p className="font-bold">
+                      صالحة: {activeBatchPreflight.cleanCount} · فارغة: {activeBatchPreflight.blankCount} · عناوين ناقصة: {activeBatchPreflight.missingTitleCount ?? 0} · مكررة: {activeBatchPreflight.duplicateCount}
+                    </p>
+                    {Array.isArray(activeBatchPreflight.errors) && activeBatchPreflight.errors.length > 0 && (
+                      <ul className="mt-1 list-disc pr-4 space-y-0.5 text-[10px]">
+                        {activeBatchPreflight.errors.slice(0, 6).map((err: { rowNumber: number; reason: string }, i: number) => (
+                          <li key={`${err.rowNumber}-${i}`}>
+                            صف {err.rowNumber}: {err.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
                 {batchIssued.map(cert => (
                   <div
                     key={cert.outputId}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[#DCE8E5] bg-white px-2.5 py-1.5 text-[11px]"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#DCE8E5] bg-white px-2.5 py-1.5 text-[11px]"
                   >
                     <span className="truncate font-bold">{cert.recipientName}</span>
-                    {cert.revoked ? (
-                      <span className="text-rose-700 font-bold">ملغاة</span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleRevokeSingleCert(cert.outputId)}
-                        className="text-rose-700 underline"
-                      >
-                        إبطال QR
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {cert.outputToken && !cert.revoked && (
+                        <a
+                          href={`/output/${cert.outputToken}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[#006D5E] underline"
+                        >
+                          تحقق فردي
+                        </a>
+                      )}
+                      {cert.docxBase64 && (
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadCertDocx(cert)}
+                          className="text-[#008A76] underline"
+                        >
+                          DOCX
+                        </button>
+                      )}
+                      {cert.revoked ? (
+                        <span className="text-rose-700 font-bold">ملغاة</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeSingleCert(cert.outputId)}
+                          className="text-rose-700 underline"
+                        >
+                          إبطال QR
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -776,9 +1124,32 @@ export default function CertificateBuilder() {
 
               <footer className="grid grid-cols-[1fr_auto_1fr] items-end gap-4 text-[clamp(0.55rem,0.95vw,0.75rem)]" aria-label="بيانات الاعتماد">
                 <div className="flex flex-col items-start gap-1 text-right">
-                  <div className="rounded bg-white p-1" style={{ outline: `1px solid ${MOE_COLORS.line}` }}>
-                    <img src={qrData} alt="رمز تحقق الشهادة" className="h-[clamp(2.7rem,5.5vw,4rem)] w-[clamp(2.7rem,5.5vw,4rem)]" />
-                  </div>
+                  {activeVerifiedQrUrl && qrData ? (
+                    <>
+                      <div className="rounded bg-white p-1" style={{ outline: `1px solid ${MOE_COLORS.line}` }}>
+                        <img src={qrData} alt="رمز تحقق الشهادة المعتمد" className="h-[clamp(2.7rem,5.5vw,4rem)] w-[clamp(2.7rem,5.5vw,4rem)]" />
+                      </div>
+                      <a
+                        href={activeVerifiedQrUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        dir="ltr"
+                        className="max-w-[160px] break-all font-mono text-[8px] underline"
+                        style={{ color: MOE_COLORS.primaryDark }}
+                      >
+                        {activeVerifiedQrUrl}
+                      </a>
+                    </>
+                  ) : (
+                    <span
+                      data-testid="certificate-draft-banner"
+                      className="rounded border border-dashed border-amber-500 bg-amber-50 px-2 py-1 text-[9px] font-bold text-amber-900"
+                    >
+                      {issuedCert?.revoked
+                        ? "رمز التحقق مُبطل — غير صالح للتحقق"
+                        : "مسودة قابلة للتحرير — غير مُصدرة رسميًا ولا تحمل رمز تحقق بعد"}
+                    </span>
+                  )}
                   {formData.certNumber && <span className="font-medium" style={{ color: `${t.textColor}A6` }}>{formData.certNumber}</span>}
                 </div>
                 <div className="min-w-[clamp(8rem,18vw,11rem)] text-center">

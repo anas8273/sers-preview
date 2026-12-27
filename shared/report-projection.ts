@@ -1,5 +1,23 @@
 import type { AssetScanStatus, AssetVerificationStatus } from "./evidence-readiness";
 import {
+  assertNoObsoleteMinistryName,
+  evaluateFormThemeCompatibility,
+  evaluateFormPhotoSlots,
+  getCanonicalOfficialFormTemplateId,
+  getOfficialA4Theme,
+  getOfficialFormByCode,
+  getOfficialFormProfile,
+  getOfficialFormTemplateVersionId,
+  isOfficialA4ThemeId,
+  type OfficialA4ThemeId,
+  type OfficialDocumentIntent,
+  type OfficialFormDefinition,
+  type OfficialFormLayout,
+  type OfficialFormRole,
+  type OfficialFormSigner,
+  type OfficialFormSourceCategory,
+} from "./official-forms-catalog";
+import {
   isReportIdentityFieldKey,
   normalizeReportIdentity,
   REPORT_IDENTITY_KEYS,
@@ -71,11 +89,39 @@ const workshopFields: readonly ReportFieldDefinition[] = [
   { key: "materials", label: "المواد والأدوات", type: "list", maxLength: 2000 },
 ];
 
+const planFields: readonly ReportFieldDefinition[] = [
+  { key: "need", label: "الاحتياج والمبرر", type: "textarea", maxLength: 20_000, rows: 3 },
+  { key: "actionPlan", label: "الإجراء التنفيذي المقترح", type: "textarea", maxLength: 20_000, rows: 4 },
+  { key: "responsible", label: "المسؤول عن التنفيذ", type: "text", maxLength: 500 },
+  { key: "scheduledDate", label: "الموعد المستهدف", type: "date", maxLength: 32 },
+  { key: "followUpIndicator", label: "مؤشر المتابعة والتحقق", type: "text", maxLength: 1000 },
+];
+
+const activityCardFields: readonly ReportFieldDefinition[] = [
+  { key: "activityName", label: "اسم النشاط", type: "text", maxLength: 500 },
+  { key: "executionDate", label: "تاريخ تنفيذ النشاط", type: "date", maxLength: 32 },
+  { key: "targetGroup", label: "الفئة المستهدفة", type: "text", maxLength: 500 },
+  { key: "location", label: "مكان التنفيذ", type: "text", maxLength: 500 },
+  { key: "duration", label: "المدة الزمنية", type: "text", maxLength: 255 },
+  { key: "executor", label: "المنفذ", type: "text", maxLength: 500 },
+  { key: "briefSummary", label: "وصف موجز للتنفيذ", type: "textarea", maxLength: 10_000, rows: 3 },
+];
+
+const impactReportFields: readonly ReportFieldDefinition[] = [
+  { key: "programTitle", label: "البرنامج / التدخل المُقاس أثره", type: "text", maxLength: 500 },
+  { key: "executionDate", label: "تاريخ التنفيذ / القياس البعدي", type: "date", maxLength: 32 },
+  { key: "comparisonBaseline", label: "أساس المقارنة (القياس القبلي والبعدي)", type: "textarea", maxLength: 20_000, rows: 4 },
+  { key: "comparisonLimits", label: "حدود المقارنة وحجم العينة والاستبعادات", type: "textarea", maxLength: 20_000, rows: 3 },
+  { key: "measurementTool", label: "أداة القياس المعتمدة", type: "text", maxLength: 1000 },
+  { key: "measuredOutcome", label: "النتيجة المقاسة فعليًا", type: "textarea", maxLength: 20_000, rows: 4 },
+];
+
 const meetingFields: readonly ReportFieldDefinition[] = [
   { key: "meetingDate", label: "تاريخ الاجتماع", type: "date", maxLength: 32 },
   { key: "attendees", label: "الحاضرون", type: "text", maxLength: 2000 },
   { key: "agenda", label: "جدول الأعمال", type: "list", maxLength: 2000 },
   { key: "decisions", label: "القرارات", type: "textarea", maxLength: 20_000, rows: 5 },
+  { key: "decisionOwners", label: "المسؤول عن كل قرار وموعد المتابعة", type: "list", maxLength: 2000 },
   { key: "actionItems", label: "بنود المتابعة", type: "list", maxLength: 2000 },
 ];
 
@@ -153,7 +199,7 @@ export const REPORT_TEMPLATE_DEFINITIONS: Readonly<Record<string, ReportTemplate
   "program-report": { id: "program-report", label: "تقرير برنامج", version: 1, fields: mergeFields(programFields) },
   "initiative-report": { id: "initiative-report", label: "تقرير مبادرة", version: 1, fields: mergeFields(initiativeFields) },
   "workshop-report": { id: "workshop-report", label: "تقرير ورشة", version: 1, fields: mergeFields(workshopFields) },
-  "workshop-plan": { id: "workshop-plan", label: "خطة ورشة", version: 1, fields: mergeFields(workshopFields) },
+  "workshop-plan": { id: "workshop-plan", label: "خطة ورشة", version: 1, fields: mergeFields([...workshopFields, ...planFields]) },
   "meeting-report": { id: "meeting-report", label: "محضر/تقرير اجتماع", version: 1, fields: mergeFields(meetingFields) },
   "visit-report": { id: "visit-report", label: "تقرير زيارة", version: 1, fields: mergeFields(visitFields) },
   "plc-minutes": { id: "plc-minutes", label: "محضر مجتمع تعلم مهني PLC", version: 1, fields: mergeFields(plcMinutesFields) },
@@ -163,13 +209,131 @@ export const REPORT_TEMPLATE_DEFINITIONS: Readonly<Record<string, ReportTemplate
   "strategy-report": { id: "strategy-report", label: "تقرير تطبيق استراتيجية تدريس", version: 1, fields: mergeFields(strategyReportFields) },
 };
 
-export const REPORT_TEMPLATE_OPTIONS = Object.values(REPORT_TEMPLATE_DEFINITIONS).map(({ id, label }) => ({ id, label }));
+/**
+ * R74-R01 specialized document-type schemas kept distinct from the 12 core
+ * Gate-1 routing templates (`REPORT_TEMPLATE_DEFINITIONS`) so every document
+ * category (Plan, Activity Card, Execution Report, Meeting Minutes, Impact
+ * Report, Custom) carries its own structured fields without perturbing the
+ * 12-template T01–T12 Gate-1 probe contract.
+ */
+export const EXTENDED_DOCUMENT_TYPE_DEFINITIONS: Readonly<Record<string, ReportTemplateDefinition>> = {
+  "action-plan": { id: "action-plan", label: "خطة عمل / برنامج", version: 1, fields: mergeFields(planFields) },
+  "activity-card": { id: "activity-card", label: "بطاقة نشاط موجزة", version: 1, fields: mergeFields(activityCardFields) },
+  "impact-report": { id: "impact-report", label: "تقرير قياس أثر", version: 1, fields: mergeFields(impactReportFields) },
+};
+
+export const ALL_REPORT_TEMPLATE_DEFINITIONS: Readonly<Record<string, ReportTemplateDefinition>> = {
+  ...REPORT_TEMPLATE_DEFINITIONS,
+  ...EXTENDED_DOCUMENT_TYPE_DEFINITIONS,
+};
+
+export const REPORT_TEMPLATE_OPTIONS = Object.values(ALL_REPORT_TEMPLATE_DEFINITIONS).map(({ id, label }) => ({ id, label }));
 export const REPORT_THEME_OPTIONS = [
   { id: "classic", label: "رسمي كلاسيكي" },
   { id: "formal", label: "مؤسسي هادئ" },
   { id: "minimal", label: "بسيط حديث" },
 ] as const;
 export const REPORT_FONT_OPTIONS = ["Cairo", "Tajawal", "Noto Kufi Arabic", "Arial"] as const;
+
+export type OfficialFormDateSet = {
+  creationDate?: string;
+  scheduledDate?: string;
+  executionDate?: string;
+  printDate?: string;
+  approvalDate?: string;
+  issueDate?: string;
+  hijriDateLabel?: string;
+  calendarPrecision?: "day" | "month" | "term" | "unspecified";
+};
+
+export type OfficialFormStructuredSigner = {
+  order: number;
+  roleTitle: string;
+  name: string;
+  title?: string;
+};
+
+export type OfficialFormStructuredPhoto = {
+  slotIndex: number;
+  id: string;
+  assetId?: number;
+  /** Durable asset-backed storage mode (`asset_ref`) vs read-only legacy inline data (`legacy_inline`). */
+  storageMode?: "asset_ref" | "legacy_inline";
+  /** Authenticated same-origin asset download path (e.g. `/api/evidence/assets/42/download`). */
+  assetUrl?: string;
+  /** Exact SHA-256 hex digest of the stored original image bytes. */
+  sha256?: string;
+  /** Exact byte size of the stored original image bytes. */
+  bytes?: number;
+  mimeType?: string;
+  width?: number;
+  height?: number;
+  /** Optional small bounded preview thumbnail (<= 24,000 chars), strictly separate from the durable original. */
+  previewDataUrl?: string;
+  dataUrlOrRef: string;
+  caption: string;
+  alt?: string;
+  displayMode?: "contain" | "manual-crop";
+};
+
+export type OfficialFormThemeSnapshot = {
+  id: OfficialA4ThemeId;
+  label: string;
+  primary: string;
+  primaryDark: string;
+  softBg: string;
+  border: string;
+  accentText: string;
+  revision: string;
+};
+
+export type OfficialFormTableSnapshot = {
+  id: string;
+  heading: string;
+  headers: string[];
+  rows: string[][];
+};
+
+export type OfficialFormStructuredSnapshot = {
+  formCode: string;
+  formSlug: string;
+  formTitle: string;
+  formVersion: string;
+  cloudTemplateId: string;
+  cloudFamilyTemplateId: string;
+  documentIntent: OfficialDocumentIntent;
+  sourceCategory: OfficialFormSourceCategory;
+  layout: OfficialFormLayout;
+  themeId: OfficialA4ThemeId;
+  themeSnapshot: OfficialFormThemeSnapshot;
+  schoolIdentitySnapshot: {
+    educationDepartment: string;
+    schoolName: string;
+    academicTerm: string;
+    showMinistryLogo: boolean;
+    schoolLogoPng?: string;
+  };
+  dates: OfficialFormDateSet;
+  customTitle: string;
+  metaValues: Record<string, string>;
+  contentValues: Record<string, string>;
+  tables: OfficialFormTableSnapshot[];
+  signers: OfficialFormStructuredSigner[];
+  photos: OfficialFormStructuredPhoto[];
+  qrTarget: {
+    url: string;
+    label: string;
+    accessPolicy: "private_owner" | "school_internal" | "authorized_link" | "none";
+  };
+  links: Array<{ label: string; url: string }>;
+  provenance: {
+    source: "manual" | "ai_assisted_reviewed" | "restored_version";
+    demoMode: false;
+    roleUsed?: OfficialFormRole;
+  };
+  explicitBlankKeys: string[];
+  isolatedSyntheticHarness?: boolean;
+};
 
 export type ReportDraftContent = {
   schemaVersion?: number;
@@ -180,6 +344,7 @@ export type ReportDraftContent = {
   fields: Record<string, ReportFieldValue>;
   evidenceAssetIds: number[];
   reportIdentity?: ReportIdentity;
+  officialForm?: OfficialFormStructuredSnapshot;
 };
 
 export type NormalizedReportDraft = Omit<ReportDraftContent, "schemaVersion" | "templateVersionId"> & {
@@ -187,6 +352,7 @@ export type NormalizedReportDraft = Omit<ReportDraftContent, "schemaVersion" | "
   templateVersionId: string;
   fieldDefinitions: readonly ReportFieldDefinition[];
   migratedFromSchemaVersion?: number;
+  officialForm?: OfficialFormStructuredSnapshot;
 };
 
 export class ReportDocumentValidationError extends Error {
@@ -261,7 +427,7 @@ function frozenFieldDefinitions(value: unknown): readonly ReportFieldDefinition[
 }
 
 function frozenTemplate(templateId: string, fields: readonly ReportFieldDefinition[]): ReportTemplateDefinition {
-  const compatibilityHint = REPORT_TEMPLATE_DEFINITIONS[templateId];
+  const compatibilityHint = ALL_REPORT_TEMPLATE_DEFINITIONS[templateId];
   return {
     id: templateId,
     // A historical template may no longer exist in the live registry. Its
@@ -274,7 +440,7 @@ function frozenTemplate(templateId: string, fields: readonly ReportFieldDefiniti
 }
 
 export function getReportTemplate(templateId: string): ReportTemplateDefinition {
-  const template = REPORT_TEMPLATE_DEFINITIONS[templateId];
+  const template = ALL_REPORT_TEMPLATE_DEFINITIONS[templateId];
   if (!template) throw new ReportDocumentValidationError(`Unknown report template: ${templateId}`);
   return template;
 }
@@ -295,7 +461,9 @@ export function normalizeReportDraft(value: unknown, options: { allowLegacy?: bo
     : `${template!.id}@${template!.version}`;
   if (!templateVersionId) throw new ReportDocumentValidationError("Schema v2 requires its original template version");
   const themeId = typeof input.themeId === "string" ? input.themeId : "classic";
-  if (!REPORT_THEME_OPTIONS.some(option => option.id === themeId)) throw new ReportDocumentValidationError(`Unknown report theme: ${themeId}`);
+  if (!REPORT_THEME_OPTIONS.some(option => option.id === themeId) && !isOfficialA4ThemeId(themeId)) {
+    throw new ReportDocumentValidationError(`Unknown report theme: ${themeId}`);
+  }
   const fontFamily = typeof input.fontFamily === "string" ? input.fontFamily : "Cairo";
   if (!REPORT_FONT_OPTIONS.includes(fontFamily as typeof REPORT_FONT_OPTIONS[number])) throw new ReportDocumentValidationError(`Unknown report font: ${fontFamily}`);
   const rawFields = input.fields && typeof input.fields === "object" && !Array.isArray(input.fields)
@@ -348,6 +516,11 @@ export function normalizeReportDraft(value: unknown, options: { allowLegacy?: bo
   const evidenceAssetIds = Array.isArray(input.evidenceAssetIds)
     ? input.evidenceAssetIds.filter((id): id is number => Number.isSafeInteger(id) && id > 0).filter((id, index, list) => list.indexOf(id) === index)
     : [];
+  const hydratedOfficialForm =
+    input.officialForm && typeof input.officialForm === "object"
+      ? (input.officialForm as OfficialFormStructuredSnapshot)
+      : rehydrateOfficialFormFromFields(fields, reportIdentity);
+
   return {
     schemaVersion: REPORT_SCHEMA_VERSION,
     templateId,
@@ -357,6 +530,7 @@ export function normalizeReportDraft(value: unknown, options: { allowLegacy?: bo
     fields,
     evidenceAssetIds,
     ...(reportIdentity ? { reportIdentity } : {}),
+    ...(hydratedOfficialForm ? { officialForm: hydratedOfficialForm } : {}),
     fieldDefinitions: definitionsList,
     ...(sourceSchemaVersion === 1 ? { migratedFromSchemaVersion: 1 } : {}),
   };
@@ -396,6 +570,7 @@ export type ReportDocumentModel = {
   evidence: ReportProjectionAsset[];
   reportIdentity?: ReportIdentity;
   identity: ReportInstitutionIdentity;
+  officialForm?: OfficialFormStructuredSnapshot;
 };
 
 function assertFrozenEvidence(asset: ReportProjectionAsset) {
@@ -442,6 +617,7 @@ export function projectReportDocument(input: { reportDraft: unknown; assets?: Re
     fields,
     evidence,
     ...(draft.reportIdentity ? { reportIdentity: draft.reportIdentity } : {}),
+    ...(draft.officialForm ? { officialForm: draft.officialForm } : {}),
     identity,
   };
 }
@@ -685,4 +861,1150 @@ export function applyTemplateSwitch(
     ...(draft.reportIdentity ? { reportIdentity: draft.reportIdentity } : {}),
     fieldDefinitions: targetTemplate.fields,
   }, { allowLegacy: false });
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Structured Official Forms Projection (A10 / A11 / A12 / A22 / A23 / A50 / A56)
+// ══════════════════════════════════════════════════════════════════════════════
+
+const OFFICIAL_PHOTO_CHUNK_SIZE = 1_800;
+const OFFICIAL_PHOTO_MAX_CHUNKS = 95;
+export const OFFICIAL_LEGACY_INLINE_MAX_CHARS = OFFICIAL_PHOTO_CHUNK_SIZE * OFFICIAL_PHOTO_MAX_CHUNKS;
+export const OFFICIAL_PREVIEW_THUMB_MAX_CHARS = 24_000;
+
+const AUTHORIZED_ASSET_URL_RE = /^\/api\/evidence\/assets\/([1-9][0-9]*)\/download$/;
+
+export function buildAuthorizedEvidenceAssetUrl(assetId: number): string {
+  if (!Number.isSafeInteger(assetId) || assetId <= 0) {
+    throw new ReportDocumentValidationError("معرّف أصل الشاهد المصوّر غير صالح.");
+  }
+  return `/api/evidence/assets/${assetId}/download`;
+}
+
+export function extractAuthorizedAssetIdFromRef(ref: string): number | undefined {
+  const match = AUTHORIZED_ASSET_URL_RE.exec(String(ref ?? "").trim());
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+export type OfficialFormPartialPhotoRestoreSummary = {
+  originalPhotoCount: number;
+  restoredPhotoCount: number;
+  missingAssetIds: number[];
+  missingSlots: number[];
+  isPartial: boolean;
+  partialRestoreNoticeAr: string | null;
+};
+
+/**
+ * A58: Explicit declared partial-restore count for asset-backed official-form photos.
+ */
+export function evaluateOfficialFormPartialPhotoRestore(
+  photos: ReadonlyArray<Pick<OfficialFormStructuredPhoto, "slotIndex" | "assetId" | "storageMode" | "dataUrlOrRef">>,
+  availableAssetIds: ReadonlySet<number>,
+): OfficialFormPartialPhotoRestoreSummary {
+  const assetBacked = photos.filter(p => typeof p.assetId === "number" && p.assetId > 0);
+  if (assetBacked.length === 0) {
+    return {
+      originalPhotoCount: photos.length,
+      restoredPhotoCount: photos.length,
+      missingAssetIds: [],
+      missingSlots: [],
+      isPartial: false,
+      partialRestoreNoticeAr: null,
+    };
+  }
+  const missingAssetIds: number[] = [];
+  const missingSlots: number[] = [];
+  let restoredCount = 0;
+  for (const photo of photos) {
+    if (typeof photo.assetId === "number" && photo.assetId > 0) {
+      if (availableAssetIds.has(photo.assetId)) {
+        restoredCount += 1;
+      } else {
+        missingAssetIds.push(photo.assetId);
+        missingSlots.push(photo.slotIndex);
+      }
+    } else if (photo.dataUrlOrRef.trim()) {
+      restoredCount += 1;
+    }
+  }
+  const total = photos.length;
+  const isPartial = missingAssetIds.length > 0;
+  let partialRestoreNoticeAr: string | null = null;
+  if (isPartial) {
+    if (total === 2 && restoredCount === 1) {
+      partialRestoreNoticeAr =
+        "استُعيدت صورة من صورتين؛ توجد صورة مفصولة عن العمل أو غير متاحة حاليًا.";
+    } else if (total === 2 && restoredCount === 0) {
+      partialRestoreNoticeAr =
+        "لم تُستعَد أي صورة من صورتين؛ الصورتان مفصولتان عن العمل أو غير متاحتين حاليًا.";
+    } else if (restoredCount === 0) {
+      partialRestoreNoticeAr = `لم تُستعَد أي صورة من ${total} صور؛ الصور المرفقة غير متاحة حاليًا.`;
+    } else {
+      partialRestoreNoticeAr = `استُعيدت ${restoredCount} من أصل ${total} صور؛ توجد ${missingAssetIds.length} صورة غير متاحة حاليًا.`;
+    }
+  }
+  return {
+    originalPhotoCount: total,
+    restoredPhotoCount: restoredCount,
+    missingAssetIds,
+    missingSlots,
+    isPartial,
+    partialRestoreNoticeAr,
+  };
+}
+
+/**
+ * P2.1: Never silently truncate inline image payloads. If an inline data URL exceeds
+ * the legacy chunk ceiling, throw an explicit validation error so the caller stores
+ * the original bytes in persistent authorized asset storage instead.
+ */
+function chunkStringStrict(value: string, size = OFFICIAL_PHOTO_CHUNK_SIZE): string[] {
+  if (!value) return [];
+  if (value.length > OFFICIAL_LEGACY_INLINE_MAX_CHARS) {
+    throw new ReportDocumentValidationError(
+      "حجم الصورة المضمّنة يتجاوز حد الحفظ النصي المباشر ولا يُسمح باقتطاعها صمتًا؛ يرجى حفظ الصورة عبر تخزين الشواهد الدائم (assetId) للحفاظ على الأصل كاملًا.",
+    );
+  }
+  const chunks: string[] = [];
+  for (let i = 0; i < value.length; i += size) {
+    chunks.push(value.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export function buildOfficialFormThemeSnapshot(themeId: OfficialA4ThemeId): OfficialFormThemeSnapshot {
+  const theme = getOfficialA4Theme(themeId);
+  return {
+    id: theme.id,
+    label: theme.label,
+    primary: theme.primary,
+    primaryDark: theme.primaryDark,
+    softBg: theme.softBg,
+    border: theme.border,
+    accentText: theme.accentText,
+    revision: `official-a4-theme:${theme.id}@1`,
+  };
+}
+
+export type BuildOfficialFormSnapshotInput = {
+  form: OfficialFormDefinition;
+  themeId: OfficialA4ThemeId;
+  layout?: OfficialFormLayout;
+  educationDepartment: string;
+  schoolName: string;
+  hijriDate: string;
+  academicTerm: string;
+  showMinistryLogo?: boolean;
+  schoolLogoPng?: string;
+  customTitle?: string;
+  metaValues: Record<string, string>;
+  contentValues: Record<string, string>;
+  tables?: OfficialFormTableSnapshot[];
+  signers: ReadonlyArray<OfficialFormSigner & { title?: string }>;
+  photos: ReadonlyArray<{
+    id: string;
+    dataUrl: string;
+    caption: string;
+    alt?: string;
+    assetId?: number;
+    assetUrl?: string;
+    sha256?: string;
+    bytes?: number;
+    mimeType?: string;
+    width?: number;
+    height?: number;
+    previewDataUrl?: string;
+    storageMode?: "asset_ref" | "legacy_inline";
+    slotIndex?: number;
+    displayMode?: "contain" | "manual-crop";
+  }>;
+  qrUrl: string;
+  qrLabel: string;
+  qrAccessPolicy?: "private_owner" | "school_internal" | "authorized_link" | "none";
+  links?: ReadonlyArray<{ label: string; url: string }>;
+  dates?: Partial<OfficialFormDateSet>;
+  source?: "manual" | "ai_assisted_reviewed" | "restored_version";
+  roleUsed?: OfficialFormRole;
+  demoMode?: boolean;
+  explicitBlankKeys?: ReadonlyArray<string>;
+  isolatedSyntheticHarness?: boolean;
+};
+
+export function buildOfficialFormStructuredSnapshot(
+  input: BuildOfficialFormSnapshotInput,
+): OfficialFormStructuredSnapshot {
+  if (input.demoMode) {
+    throw new ReportDocumentValidationError(
+      "لا يمكن حفظ أو تصدير وثيقة رسمية أثناء تفعيل وضع المعاينة التجريبي؛ استبدل البيانات الافتراضية ببياناتك الفعلية أولًا.",
+    );
+  }
+
+  const compat = evaluateFormThemeCompatibility(input.form, input.themeId, {
+    isolatedSyntheticMode: input.isolatedSyntheticHarness,
+  });
+  if (!compat.allowed) {
+    throw new ReportDocumentValidationError(
+      compat.reasonAr ?? "الثيم المختار غير متوافق مع ضوابط هذا النموذج الرسمي.",
+    );
+  }
+
+  const photoEval = evaluateFormPhotoSlots(input.form, input.photos.length);
+  if (photoEval.overflowCount > 0) {
+    throw new ReportDocumentValidationError(
+      photoEval.noticeAr ?? "عدد الصور المرفقة يتجاوز سعة النموذج دون إسقاط صامت.",
+    );
+  }
+
+  const cleanTitle = (input.customTitle?.trim() || input.form.title).slice(0, 255);
+  const cleanDept = input.educationDepartment.trim();
+  const cleanSchool = input.schoolName.trim();
+  const cleanHijri = input.hijriDate.trim();
+  const cleanTerm = input.academicTerm.trim();
+
+  // V03: reject obsolete pre-2015 ministry title
+  try {
+    assertNoObsoleteMinistryName(cleanTitle, "عنوان الوثيقة");
+    assertNoObsoleteMinistryName(cleanDept, "إدارة التعليم");
+    assertNoObsoleteMinistryName(cleanSchool, "اسم المدرسة");
+  } catch (err) {
+    throw new ReportDocumentValidationError(err instanceof Error ? err.message : "تسمية رسمية قديمة غير معتمدة");
+  }
+
+  const profile = getOfficialFormProfile(input.form);
+  const canonicalTemplateId = getCanonicalOfficialFormTemplateId(input.form);
+  const cloudFamilyTemplateId =
+    input.form.cloudTemplateId && input.form.cloudTemplateId !== "custom"
+      ? input.form.cloudTemplateId
+      : canonicalTemplateId;
+
+  const metaValues: Record<string, string> = {};
+  for (const field of input.form.metaFields) {
+    const val = (input.metaValues[field.key] ?? "").trim();
+    if (val) metaValues[field.key] = val;
+  }
+
+  const contentValues: Record<string, string> = {};
+  for (const field of input.form.contentFields) {
+    const val = (input.contentValues[field.key] ?? "").trim();
+    if (val) contentValues[field.key] = val;
+  }
+
+  const signers: OfficialFormStructuredSigner[] = input.signers.map((signer, idx) => ({
+    order: idx + 1,
+    roleTitle: signer.roleTitle.trim() || `التوقيع ${idx + 1}`,
+    name: signer.name.trim(),
+    ...(signer.title?.trim() ? { title: signer.title.trim() } : {}),
+  }));
+
+  const photos: OfficialFormStructuredPhoto[] = input.photos.map((photo, idx) => {
+    const rawRef = photo.dataUrl.trim();
+    const inferredAssetId =
+      typeof photo.assetId === "number" && Number.isSafeInteger(photo.assetId) && photo.assetId > 0
+        ? photo.assetId
+        : extractAuthorizedAssetIdFromRef(photo.assetUrl ?? rawRef);
+    const assetUrl = inferredAssetId !== undefined
+      ? buildAuthorizedEvidenceAssetUrl(inferredAssetId)
+      : undefined;
+    const previewDataUrl =
+      photo.previewDataUrl && photo.previewDataUrl.trim().length <= OFFICIAL_PREVIEW_THUMB_MAX_CHARS
+        ? photo.previewDataUrl.trim()
+        : undefined;
+    const storageMode: "asset_ref" | "legacy_inline" =
+      inferredAssetId !== undefined ? "asset_ref" : (photo.storageMode ?? "legacy_inline");
+    return {
+      slotIndex: photo.slotIndex ?? idx + 1,
+      id: photo.id.trim() || `photo-${idx + 1}`,
+      ...(inferredAssetId !== undefined ? { assetId: inferredAssetId } : {}),
+      storageMode,
+      ...(assetUrl ? { assetUrl } : {}),
+      ...(photo.sha256 ? { sha256: photo.sha256.trim() } : {}),
+      ...(typeof photo.bytes === "number" && Number.isFinite(photo.bytes) && photo.bytes > 0 ? { bytes: Math.floor(photo.bytes) } : {}),
+      ...(photo.mimeType ? { mimeType: photo.mimeType.trim() } : {}),
+      ...(typeof photo.width === "number" && photo.width > 0 ? { width: Math.floor(photo.width) } : {}),
+      ...(typeof photo.height === "number" && photo.height > 0 ? { height: Math.floor(photo.height) } : {}),
+      ...(previewDataUrl ? { previewDataUrl } : {}),
+      dataUrlOrRef: rawRef || assetUrl || previewDataUrl || "",
+      caption: photo.caption.trim() || `شاهد رقم ${idx + 1}`,
+      alt: (photo.alt ?? photo.caption).trim() || `شاهد مصور رقم ${idx + 1}`,
+      displayMode: photo.displayMode ?? "contain",
+    };
+  });
+
+  const explicitBlankKeys = new Set<string>(input.explicitBlankKeys ?? []);
+  if (!cleanSchool) explicitBlankKeys.add("schoolName");
+  if (!cleanDept) explicitBlankKeys.add("educationDepartment");
+  if (!cleanHijri) explicitBlankKeys.add("hijriDate");
+  if (!cleanTerm) explicitBlankKeys.add("academicTerm");
+  if (signers.length > 0 && !signers[signers.length - 1]?.name) {
+    explicitBlankKeys.add("schoolPrincipal");
+  }
+
+  const qrUrl = input.qrUrl.trim();
+  const qrLabel = input.qrLabel.trim() || "شاهد رقمي / رابط المرفقات";
+
+  const executionMetaDate =
+    input.dates?.executionDate?.trim() ||
+    metaValues.executionDate ||
+    metaValues.drillDate ||
+    metaValues.visitDate ||
+    metaValues.sessionDate ||
+    metaValues.date ||
+    undefined;
+
+  const dates: OfficialFormDateSet = {
+    ...(input.dates?.creationDate ? { creationDate: input.dates.creationDate } : {}),
+    ...(input.dates?.scheduledDate ? { scheduledDate: input.dates.scheduledDate } : {}),
+    ...(executionMetaDate ? { executionDate: executionMetaDate } : {}),
+    ...(input.dates?.printDate ? { printDate: input.dates.printDate } : {}),
+    ...(input.dates?.approvalDate ? { approvalDate: input.dates.approvalDate } : {}),
+    ...(input.dates?.issueDate ? { issueDate: input.dates.issueDate } : {}),
+    ...(cleanHijri ? { hijriDateLabel: cleanHijri } : {}),
+    calendarPrecision: input.dates?.calendarPrecision ?? (cleanHijri ? "day" : "unspecified"),
+  };
+
+  return {
+    formCode: input.form.code,
+    formSlug: input.form.slug,
+    formTitle: input.form.title,
+    formVersion: profile.version,
+    cloudTemplateId: canonicalTemplateId,
+    cloudFamilyTemplateId,
+    documentIntent: profile.documentIntent,
+    sourceCategory: profile.sourceCategory,
+    layout: input.layout ?? input.form.defaultLayout,
+    themeId: input.themeId,
+    themeSnapshot: buildOfficialFormThemeSnapshot(input.themeId),
+    schoolIdentitySnapshot: {
+      educationDepartment: cleanDept,
+      schoolName: cleanSchool,
+      academicTerm: cleanTerm,
+      showMinistryLogo: Boolean(input.showMinistryLogo),
+      ...(input.schoolLogoPng ? { schoolLogoPng: input.schoolLogoPng } : {}),
+    },
+    dates,
+    customTitle: cleanTitle,
+    metaValues,
+    contentValues,
+    tables: (input.tables ?? []).map(tbl => ({
+      id: tbl.id,
+      heading: tbl.heading,
+      headers: [...tbl.headers],
+      rows: tbl.rows.map(r => [...r]),
+    })),
+    signers,
+    photos,
+    qrTarget: {
+      url: qrUrl,
+      label: qrLabel,
+      accessPolicy: qrUrl ? (input.qrAccessPolicy ?? "authorized_link") : "none",
+    },
+    links: (input.links ?? []).map(link => ({
+      label: link.label.trim(),
+      url: link.url.trim(),
+    })),
+    provenance: {
+      source: input.source ?? "manual",
+      demoMode: false,
+      ...(input.roleUsed ? { roleUsed: input.roleUsed } : {}),
+    },
+    explicitBlankKeys: Array.from(explicitBlankKeys),
+    ...(input.isolatedSyntheticHarness ? { isolatedSyntheticHarness: true } : {}),
+  };
+}
+
+export type OfficialFormCloudSavePayload = {
+  schemaVersion: typeof REPORT_SCHEMA_VERSION;
+  templateId: string;
+  templateVersionId: string;
+  themeId: OfficialA4ThemeId;
+  fontFamily: "Cairo";
+  fieldDefinitions: ReportFieldDefinition[];
+  fields: Record<string, ReportFieldValue>;
+  reportIdentity?: ReportIdentity;
+  evidenceAssetIds: number[];
+  officialForm: OfficialFormStructuredSnapshot;
+};
+
+/**
+ * Builds a lossless Schema v2 Work Graph payload for any of the 33 official forms (A10).
+ * - Preserves exact `templateId` = `official-form:<CODE>` (NEVER silently resets to `"custom"`).
+ * - Preserves exact `themeId` and frozen `themeSnapshot`.
+ * - Preserves ALL ordered signers (including the 2nd/middle signatory in all 66 three-signer pairs).
+ * - Preserves ALL uploaded photos (slotIndex, caption, alt, assetId, and chunked inline bytes/ref).
+ * - Stays 100% compatible with `reportDraft.save` Zod limits.
+ */
+export function buildOfficialFormCloudDraftPayload(
+  input: BuildOfficialFormSnapshotInput,
+  options: { evidenceAssetIds?: number[] } = {},
+): OfficialFormCloudSavePayload {
+  const snapshot = buildOfficialFormStructuredSnapshot(input);
+
+  const fieldDefinitions: ReportFieldDefinition[] = [
+    {
+      key: "officialFormMetaJson",
+      label: "بيانات عقد النموذج الرسمي المهيكلة",
+      type: "textarea",
+      maxLength: 20_000,
+    },
+    {
+      key: "officialSignersJson",
+      label: "بيانات التوقيعات المرتبة",
+      type: "list",
+      maxLength: 2_000,
+    },
+    {
+      key: "officialSignersDisplay",
+      label: "التوقيعات والاعتماد",
+      type: "list",
+      maxLength: 2_000,
+    },
+    {
+      key: "officialPhotoManifest",
+      label: "بيانات الشواهد المصوّرة",
+      type: "list",
+      maxLength: 2_000,
+    },
+  ];
+
+  const fields: Record<string, ReportFieldValue> = {};
+
+  const metaEnvelope = {
+    formCode: snapshot.formCode,
+    formSlug: snapshot.formSlug,
+    formTitle: snapshot.formTitle,
+    formVersion: snapshot.formVersion,
+    cloudTemplateId: snapshot.cloudTemplateId,
+    cloudFamilyTemplateId: snapshot.cloudFamilyTemplateId,
+    documentIntent: snapshot.documentIntent,
+    sourceCategory: snapshot.sourceCategory,
+    layout: snapshot.layout,
+    themeId: snapshot.themeId,
+    themeSnapshot: snapshot.themeSnapshot,
+    schoolIdentitySnapshot: snapshot.schoolIdentitySnapshot,
+    dates: snapshot.dates,
+    customTitle: snapshot.customTitle,
+    qrTarget: snapshot.qrTarget,
+    links: snapshot.links,
+    provenance: snapshot.provenance,
+    explicitBlankKeys: snapshot.explicitBlankKeys,
+    ...(snapshot.isolatedSyntheticHarness ? { isolatedSyntheticHarness: true } : {}),
+  };
+  fields.officialFormMetaJson = JSON.stringify(metaEnvelope);
+
+  if (snapshot.signers.length > 0) {
+    fields.officialSignersJson = snapshot.signers.map(signer => JSON.stringify(signer));
+    fields.officialSignersDisplay = snapshot.signers.map(
+      signer => `${signer.roleTitle}: ${signer.name || "—"}`,
+    );
+  }
+
+  for (const metaField of input.form.metaFields) {
+    const key = `meta_${metaField.key}`;
+    fieldDefinitions.push({
+      key,
+      label: metaField.label,
+      type: "text",
+      maxLength: 2_000,
+    });
+    const val = snapshot.metaValues[metaField.key];
+    if (val) fields[key] = val;
+  }
+
+  for (const contentField of input.form.contentFields) {
+    const key = `content_${contentField.key}`;
+    fieldDefinitions.push({
+      key,
+      label: contentField.label,
+      type: "textarea",
+      maxLength: 20_000,
+      rows: contentField.rows ?? 3,
+    });
+    const val = snapshot.contentValues[contentField.key];
+    if (val) fields[key] = val;
+  }
+
+  if (snapshot.tables.length > 0) {
+    fieldDefinitions.push({
+      key: "officialTablesJson",
+      label: "الجداول المرفقة",
+      type: "textarea",
+      maxLength: 20_000,
+    });
+    fields.officialTablesJson = JSON.stringify(snapshot.tables);
+  }
+
+  if (snapshot.qrTarget.url) {
+    fieldDefinitions.push({
+      key: "qrReference",
+      label: snapshot.qrTarget.label,
+      type: "text",
+      maxLength: 2_000,
+    });
+    fields.qrReference = snapshot.qrTarget.url;
+  }
+
+  if (snapshot.photos.length > 0) {
+    const manifest: string[] = [];
+    for (const photo of snapshot.photos) {
+      const isAssetBacked = typeof photo.assetId === "number" && Number.isSafeInteger(photo.assetId) && photo.assetId > 0;
+      if (isAssetBacked) {
+        const assetUrl = photo.assetUrl || buildAuthorizedEvidenceAssetUrl(photo.assetId!);
+        const previewKey =
+          photo.previewDataUrl && photo.previewDataUrl.length <= OFFICIAL_PREVIEW_THUMB_MAX_CHARS
+            ? `photoPreview_${photo.slotIndex}`
+            : undefined;
+        manifest.push(
+          JSON.stringify({
+            slotIndex: photo.slotIndex,
+            id: photo.id,
+            assetId: photo.assetId,
+            storageMode: "asset_ref",
+            assetUrl,
+            ...(photo.sha256 ? { sha256: photo.sha256 } : {}),
+            ...(photo.bytes !== undefined ? { bytes: photo.bytes } : {}),
+            ...(photo.mimeType ? { mimeType: photo.mimeType } : {}),
+            ...(photo.width !== undefined ? { width: photo.width } : {}),
+            ...(photo.height !== undefined ? { height: photo.height } : {}),
+            caption: photo.caption,
+            alt: photo.alt ?? photo.caption,
+            displayMode: photo.displayMode ?? "contain",
+            ...(previewKey ? { previewKey } : {}),
+          }),
+        );
+        if (previewKey && photo.previewDataUrl) {
+          const previewChunks = chunkStringStrict(photo.previewDataUrl);
+          fieldDefinitions.push({
+            key: previewKey,
+            label: `معاينة خفيفة للشاهد ${photo.slotIndex}`,
+            type: "list",
+            maxLength: 2_000,
+          });
+          fields[previewKey] = previewChunks;
+        }
+        continue;
+      }
+
+      // Legacy / small inline path: strictly validate without silent truncation (P2.1).
+      const chunkKey = `photoData_${photo.slotIndex}`;
+      const chunks = chunkStringStrict(photo.dataUrlOrRef);
+      manifest.push(
+        JSON.stringify({
+          slotIndex: photo.slotIndex,
+          id: photo.id,
+          storageMode: "legacy_inline",
+          ...(photo.sha256 ? { sha256: photo.sha256 } : {}),
+          ...(photo.bytes !== undefined ? { bytes: photo.bytes } : {}),
+          ...(photo.mimeType ? { mimeType: photo.mimeType } : {}),
+          ...(photo.width !== undefined ? { width: photo.width } : {}),
+          ...(photo.height !== undefined ? { height: photo.height } : {}),
+          caption: photo.caption,
+          alt: photo.alt ?? photo.caption,
+          displayMode: photo.displayMode ?? "contain",
+          chunkKey: chunks.length > 0 ? chunkKey : undefined,
+        }),
+      );
+      if (chunks.length > 0) {
+        fieldDefinitions.push({
+          key: chunkKey,
+          label: `بيانات شاهد مصوّر ${photo.slotIndex}`,
+          type: "list",
+          maxLength: 2_000,
+        });
+        fields[chunkKey] = chunks;
+      }
+    }
+    fields.officialPhotoManifest = manifest;
+  }
+
+  const preparer = snapshot.signers[0]?.name?.trim();
+  const principal =
+    snapshot.signers.length > 1
+      ? snapshot.signers[snapshot.signers.length - 1]?.name?.trim()
+      : undefined;
+
+  const hasIdentity = Boolean(
+    snapshot.schoolIdentitySnapshot.schoolName ||
+      preparer ||
+      (principal && principal !== preparer) ||
+      snapshot.schoolIdentitySnapshot.showMinistryLogo ||
+      snapshot.schoolIdentitySnapshot.schoolLogoPng,
+  );
+
+  const reportIdentity: ReportIdentity | undefined = hasIdentity
+    ? {
+        version: REPORT_IDENTITY_VERSION,
+        ...(snapshot.schoolIdentitySnapshot.schoolName
+          ? { schoolName: snapshot.schoolIdentitySnapshot.schoolName }
+          : {}),
+        ...(preparer ? { reportPreparer: preparer } : {}),
+        ...(principal && principal !== preparer ? { schoolPrincipal: principal } : {}),
+        ...(snapshot.schoolIdentitySnapshot.showMinistryLogo ? { ministryLogo: true } : {}),
+        ...(snapshot.schoolIdentitySnapshot.schoolLogoPng
+          ? { schoolLogoPng: snapshot.schoolIdentitySnapshot.schoolLogoPng }
+          : {}),
+      }
+    : undefined;
+
+  const evidenceAssetIds = Array.from(
+    new Set([
+      ...(options.evidenceAssetIds ?? []),
+      ...snapshot.photos
+        .map(p => p.assetId)
+        .filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0),
+    ]),
+  );
+
+  return {
+    schemaVersion: REPORT_SCHEMA_VERSION,
+    templateId: snapshot.cloudTemplateId,
+    templateVersionId: getOfficialFormTemplateVersionId({
+      code: snapshot.formCode,
+      version: snapshot.formVersion,
+    }),
+    themeId: snapshot.themeId,
+    fontFamily: "Cairo",
+    fieldDefinitions,
+    fields,
+    ...(reportIdentity ? { reportIdentity } : {}),
+    evidenceAssetIds,
+    officialForm: snapshot,
+  };
+}
+
+function safeJsonParse<T>(raw: unknown): T | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+export function rehydrateOfficialFormFromFields(
+  fields: Record<string, ReportFieldValue>,
+  reportIdentity?: ReportIdentity,
+): OfficialFormStructuredSnapshot | undefined {
+  const envelope = safeJsonParse<Record<string, unknown>>(fields.officialFormMetaJson);
+  if (!envelope || typeof envelope.formCode !== "string") return undefined;
+
+  const formDef = getOfficialFormByCode(envelope.formCode);
+  const metaValues: Record<string, string> = {};
+  const contentValues: Record<string, string> = {};
+
+  for (const [key, value] of Object.entries(fields)) {
+    if (key.startsWith("meta_") && typeof value === "string") {
+      metaValues[key.slice(5)] = value;
+    } else if (key.startsWith("content_") && typeof value === "string") {
+      contentValues[key.slice(8)] = value;
+    }
+  }
+
+  const rawSignerEntries = Array.isArray(fields.officialSignersJson)
+    ? fields.officialSignersJson
+    : [];
+  const signers: OfficialFormStructuredSigner[] = rawSignerEntries
+    .map(entry => safeJsonParse<OfficialFormStructuredSigner>(entry))
+    .filter((item): item is OfficialFormStructuredSigner => Boolean(item && typeof item.roleTitle === "string"))
+    .sort((a, b) => a.order - b.order);
+
+  const rawManifest = Array.isArray(fields.officialPhotoManifest)
+    ? fields.officialPhotoManifest
+    : [];
+  const photos: OfficialFormStructuredPhoto[] = rawManifest
+    .map(entry =>
+      safeJsonParse<{
+        slotIndex: number;
+        id: string;
+        assetId?: number;
+        storageMode?: "asset_ref" | "legacy_inline";
+        assetUrl?: string;
+        sha256?: string;
+        bytes?: number;
+        mimeType?: string;
+        width?: number;
+        height?: number;
+        caption: string;
+        alt?: string;
+        displayMode?: "contain" | "manual-crop";
+        chunkKey?: string;
+        previewKey?: string;
+      }>(entry),
+    )
+    .filter((item): item is NonNullable<typeof item> => Boolean(item && typeof item.id === "string"))
+    .map(item => {
+      const chunkValue = item.chunkKey ? fields[item.chunkKey] : undefined;
+      const legacyInlineData = Array.isArray(chunkValue)
+        ? chunkValue.join("")
+        : typeof chunkValue === "string"
+          ? chunkValue
+          : "";
+      const previewValue = item.previewKey ? fields[item.previewKey] : undefined;
+      const previewDataUrl = Array.isArray(previewValue)
+        ? previewValue.join("")
+        : typeof previewValue === "string"
+          ? previewValue
+          : undefined;
+      const hasAssetRef =
+        typeof item.assetId === "number" && Number.isSafeInteger(item.assetId) && item.assetId > 0;
+      const resolvedAssetUrl = hasAssetRef
+        ? (item.assetUrl && AUTHORIZED_ASSET_URL_RE.test(item.assetUrl)
+            ? item.assetUrl
+            : buildAuthorizedEvidenceAssetUrl(item.assetId!))
+        : undefined;
+      const storageMode: "asset_ref" | "legacy_inline" = hasAssetRef
+        ? "asset_ref"
+        : (item.storageMode ?? "legacy_inline");
+      return {
+        slotIndex: item.slotIndex,
+        id: item.id,
+        ...(hasAssetRef ? { assetId: item.assetId } : {}),
+        storageMode,
+        ...(resolvedAssetUrl ? { assetUrl: resolvedAssetUrl } : {}),
+        ...(item.sha256 ? { sha256: item.sha256 } : {}),
+        ...(typeof item.bytes === "number" ? { bytes: item.bytes } : {}),
+        ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+        ...(typeof item.width === "number" ? { width: item.width } : {}),
+        ...(typeof item.height === "number" ? { height: item.height } : {}),
+        ...(previewDataUrl ? { previewDataUrl } : {}),
+        dataUrlOrRef: resolvedAssetUrl || legacyInlineData || previewDataUrl || "",
+        caption: item.caption,
+        alt: item.alt ?? item.caption,
+        displayMode: item.displayMode ?? "contain",
+      };
+    })
+    .sort((a, b) => a.slotIndex - b.slotIndex);
+
+  const tables = safeJsonParse<OfficialFormTableSnapshot[]>(fields.officialTablesJson) ?? [];
+  const themeId: OfficialA4ThemeId =
+    typeof envelope.themeId === "string" && isOfficialA4ThemeId(envelope.themeId)
+      ? envelope.themeId
+      : "moe-teal";
+  const themeSnapshot =
+    (envelope.themeSnapshot as OfficialFormThemeSnapshot | undefined) ??
+    buildOfficialFormThemeSnapshot(themeId);
+
+  const schoolIdentitySnapshot = (envelope.schoolIdentitySnapshot as
+    | OfficialFormStructuredSnapshot["schoolIdentitySnapshot"]
+    | undefined) ?? {
+    educationDepartment: "",
+    schoolName: reportIdentity?.schoolName ?? "",
+    academicTerm: "",
+    showMinistryLogo: Boolean(reportIdentity?.ministryLogo),
+  };
+
+  return {
+    formCode: envelope.formCode,
+    formSlug:
+      typeof envelope.formSlug === "string"
+        ? envelope.formSlug
+        : (formDef?.slug ?? envelope.formCode.toLowerCase()),
+    formTitle:
+      typeof envelope.formTitle === "string"
+        ? envelope.formTitle
+        : (formDef?.title ?? envelope.formCode),
+    formVersion: typeof envelope.formVersion === "string" ? envelope.formVersion : "1.0.0",
+    cloudTemplateId:
+      typeof envelope.cloudTemplateId === "string"
+        ? envelope.cloudTemplateId
+        : `official-form:${envelope.formCode}`,
+    cloudFamilyTemplateId:
+      typeof envelope.cloudFamilyTemplateId === "string"
+        ? envelope.cloudFamilyTemplateId
+        : `official-form:${envelope.formCode}`,
+    documentIntent:
+      (envelope.documentIntent as OfficialDocumentIntent | undefined) ?? "activity_narrative_report",
+    sourceCategory:
+      (envelope.sourceCategory as OfficialFormSourceCategory | undefined) ?? "school_convention",
+    layout: (envelope.layout as OfficialFormLayout | undefined) ?? formDef?.defaultLayout ?? "compact-1page",
+    themeId,
+    themeSnapshot,
+    schoolIdentitySnapshot,
+    dates: (envelope.dates as OfficialFormDateSet | undefined) ?? {},
+    customTitle:
+      typeof envelope.customTitle === "string"
+        ? envelope.customTitle
+        : (formDef?.title ?? envelope.formCode),
+    metaValues,
+    contentValues,
+    tables,
+    signers,
+    photos,
+    qrTarget: (envelope.qrTarget as OfficialFormStructuredSnapshot["qrTarget"] | undefined) ?? {
+      url: typeof fields.qrReference === "string" ? fields.qrReference : "",
+      label: "شاهد رقمي / رابط المرفقات",
+      accessPolicy: typeof fields.qrReference === "string" && fields.qrReference ? "authorized_link" : "none",
+    },
+    links: Array.isArray(envelope.links)
+      ? (envelope.links as Array<{ label: string; url: string }>)
+      : [],
+    provenance: (envelope.provenance as OfficialFormStructuredSnapshot["provenance"] | undefined) ?? {
+      source: "restored_version",
+      demoMode: false,
+    },
+    explicitBlankKeys: Array.isArray(envelope.explicitBlankKeys)
+      ? (envelope.explicitBlankKeys as string[])
+      : [],
+    ...(envelope.isolatedSyntheticHarness === true ? { isolatedSyntheticHarness: true } : {}),
+  };
+}
+
+export function restoreOfficialFormFromDraft(
+  draft: Pick<NormalizedReportDraft, "fields" | "reportIdentity" | "officialForm">,
+): OfficialFormStructuredSnapshot | undefined {
+  if (draft.officialForm) return draft.officialForm;
+  return rehydrateOfficialFormFromFields(draft.fields, draft.reportIdentity);
+}
+
+export type UnifiedOfficialFormDocxSection = {
+  heading: string;
+  paragraphs?: string[];
+  bullets?: string[];
+  table?: {
+    headers: string[];
+    rows: string[][];
+  };
+};
+
+export type UnifiedOfficialFormDocxPayload = {
+  formCode: string;
+  formSlug: string;
+  themeId: OfficialA4ThemeId;
+  themePrimaryHex: string;
+  themeSoftBgHex: string;
+  title: string;
+  subtitle: string;
+  schoolName?: string;
+  author?: string;
+  sections: UnifiedOfficialFormDocxSection[];
+  signers: OfficialFormStructuredSigner[];
+  photos: OfficialFormStructuredPhoto[];
+  qrTarget: OfficialFormStructuredSnapshot["qrTarget"];
+  studioDocxInput: {
+    title: string;
+    subtitle?: string;
+    schoolName?: string;
+    author?: string;
+    formCode: string;
+    layout?: OfficialFormLayout;
+    grayscalePrint?: boolean;
+    themePrimaryHex: string;
+    themePrimaryDarkHex?: string;
+    themeSoftBgHex: string;
+    themeBorderHex?: string;
+    themeAccentTextHex?: string;
+    officialHeader?: {
+      educationDepartment?: string;
+      schoolName?: string;
+      hijriDate?: string;
+      academicTerm?: string;
+      formCode?: string;
+      showMinistryLogo?: boolean;
+    };
+    metaPairs?: Array<{ label: string; value: string }>;
+    signers?: Array<{ order?: number; roleTitle: string; name: string }>;
+    qrReference?: { label: string; url: string; description?: string };
+    links?: Array<{ label: string; url: string; description?: string }>;
+    photos?: Array<{
+      slotIndex: number;
+      caption: string;
+      alt?: string;
+      roleLabel?: string;
+      dataUrl: string;
+      displayMode?: "contain" | "manual-crop";
+    }>;
+    sections: UnifiedOfficialFormDocxSection[];
+  };
+};
+
+/**
+ * Deterministic native editable Word (.docx) payload builder from the EXACT SAME
+ * structured snapshot used for Print/PDF and cloud save (A11 / R74-R02 / R74-R03).
+ * Uses compact 4-column paired metadata, official 3-zone RTL header, side-by-side
+ * atomic photo grid, active OOXML ExternalHyperlinks, and 1-row horizontal signers
+ * for exact visual & pagination parity with Direct A4 PDF.
+ */
+export function buildUnifiedDocxPayloadFromOfficialForm(
+  snapshot: OfficialFormStructuredSnapshot,
+  form?: OfficialFormDefinition,
+  options?: { grayscalePrint?: boolean },
+): UnifiedOfficialFormDocxPayload {
+  const resolvedForm = form ?? getOfficialFormByCode(snapshot.formCode);
+  const compat = evaluateFormThemeCompatibility(snapshot.formCode, snapshot.themeId, {
+    isolatedSyntheticMode: snapshot.isolatedSyntheticHarness,
+  });
+  if (!compat.allowed) {
+    throw new ReportDocumentValidationError(
+      compat.reasonAr ?? "الثيم المختار غير متوافق مع ضوابط هذا النموذج الرسمي.",
+    );
+  }
+
+  const metaPairs: Array<{ label: string; value: string }> = resolvedForm
+    ? resolvedForm.metaFields
+        .filter(field =>
+          snapshot.layout === "cover"
+            ? field.key !== "coverTitle" && field.key !== "coverSubtitle"
+            : true,
+        )
+        .map(field => ({
+          label: field.label,
+          value: snapshot.metaValues[field.key]?.trim() || "—",
+        }))
+    : Object.entries(snapshot.metaValues).map(([k, v]) => ({ label: k, value: v || "—" }));
+
+  const headerParts = [
+    snapshot.schoolIdentitySnapshot.educationDepartment,
+    snapshot.schoolIdentitySnapshot.academicTerm,
+    snapshot.dates.hijriDateLabel,
+    `رمز النموذج: ${snapshot.formCode}`,
+    `الثيم: ${snapshot.themeSnapshot.label}`,
+  ].filter(Boolean);
+
+  const sections: UnifiedOfficialFormDocxSection[] = [];
+
+  if (resolvedForm) {
+    for (const field of resolvedForm.contentFields) {
+      const value = snapshot.contentValues[field.key]?.trim() || "—";
+      sections.push({
+        heading: field.label,
+        paragraphs: value.split(/\r?\n/),
+      });
+    }
+  } else {
+    for (const [key, value] of Object.entries(snapshot.contentValues)) {
+      sections.push({
+        heading: key,
+        paragraphs: (value.trim() || "—").split(/\r?\n/),
+      });
+    }
+  }
+
+  for (const extraTable of snapshot.tables) {
+    if (extraTable.headers.length > 0) {
+      sections.push({
+        heading: extraTable.heading,
+        table: {
+          headers: extraTable.headers,
+          rows: extraTable.rows,
+        },
+      });
+    }
+  }
+
+  if (sections.length === 0) {
+    sections.push({
+      heading: "بيانات الوثيقة",
+      paragraphs: [snapshot.customTitle || snapshot.formTitle],
+    });
+  }
+
+  const subtitle =
+    snapshot.layout === "cover"
+      ? (snapshot.metaValues.coverSubtitle?.trim() || "نموذج رسمي موحّد — نظام السجلات التعليمية الذكي")
+      : headerParts.join(" — ");
+  const schoolName = snapshot.schoolIdentitySnapshot.schoolName || undefined;
+  const author = snapshot.signers[0]?.name || undefined;
+  const themePrimaryHex = snapshot.themeSnapshot.primary.replace(/^#/, "").toUpperCase();
+  const themePrimaryDarkHex = snapshot.themeSnapshot.primaryDark.replace(/^#/, "").toUpperCase();
+  const themeSoftBgHex = snapshot.themeSnapshot.softBg.replace(/^#/, "").toUpperCase();
+  const themeBorderHex = snapshot.themeSnapshot.border.replace(/^#/, "").toUpperCase();
+  const themeAccentTextHex = snapshot.themeSnapshot.accentText.replace(/^#/, "").toUpperCase();
+  const isPrimarySecondaryForm = snapshot.formCode === "MOE-RPT-02";
+  const docxPhotos = snapshot.photos.map((photo, idx) => ({
+    slotIndex: photo.slotIndex,
+    caption: photo.caption,
+    ...(photo.alt ? { alt: photo.alt } : {}),
+    ...(isPrimarySecondaryForm
+      ? { roleLabel: idx === 0 ? "الصورة الرئيسية" : "صورة مساندة اختيارية" }
+      : {}),
+    dataUrl: photo.dataUrlOrRef,
+    ...(photo.displayMode ? { displayMode: photo.displayMode } : {}),
+  }));
+
+  const qrReference = snapshot.qrTarget.url?.trim()
+    ? {
+        label: snapshot.qrTarget.label || "رابط الشواهد المرفقة",
+        url: snapshot.qrTarget.url.trim(),
+        description: "رابط تحقق إلكتروني نشط للشواهد المرفقة",
+      }
+    : undefined;
+
+  const extraLinks = (snapshot.links ?? [])
+    .filter(link => link.url?.trim())
+    .map(link => ({
+      label: link.label?.trim() || "رابط مرجعي",
+      url: link.url.trim(),
+    }));
+
+  const title =
+    snapshot.layout === "cover"
+      ? (snapshot.metaValues.coverTitle?.trim() || snapshot.customTitle || snapshot.formTitle)
+      : (snapshot.customTitle || snapshot.formTitle);
+
+  return {
+    formCode: snapshot.formCode,
+    formSlug: snapshot.formSlug,
+    themeId: snapshot.themeId,
+    themePrimaryHex,
+    themeSoftBgHex,
+    title,
+    subtitle,
+    ...(schoolName ? { schoolName } : {}),
+    ...(author ? { author } : {}),
+    sections,
+    signers: snapshot.signers,
+    photos: snapshot.photos,
+    qrTarget: snapshot.qrTarget,
+    studioDocxInput: {
+      title,
+      ...(subtitle ? { subtitle } : {}),
+      ...(schoolName ? { schoolName } : {}),
+      ...(author ? { author } : {}),
+      formCode: snapshot.formCode,
+      layout: snapshot.layout,
+      ...(options?.grayscalePrint ? { grayscalePrint: true } : {}),
+      themePrimaryHex,
+      themePrimaryDarkHex,
+      themeSoftBgHex,
+      themeBorderHex,
+      themeAccentTextHex,
+      officialHeader: {
+        ...(snapshot.schoolIdentitySnapshot.educationDepartment
+          ? { educationDepartment: snapshot.schoolIdentitySnapshot.educationDepartment }
+          : {}),
+        ...(schoolName ? { schoolName } : {}),
+        ...(snapshot.dates.hijriDateLabel ? { hijriDate: snapshot.dates.hijriDateLabel } : {}),
+        ...(snapshot.schoolIdentitySnapshot.academicTerm
+          ? { academicTerm: snapshot.schoolIdentitySnapshot.academicTerm }
+          : {}),
+        formCode: snapshot.formCode,
+        showMinistryLogo: snapshot.schoolIdentitySnapshot.showMinistryLogo,
+      },
+      ...(metaPairs.length > 0 ? { metaPairs } : {}),
+      ...(snapshot.signers.length > 0
+        ? {
+            signers: snapshot.signers.map(signer => ({
+              order: signer.order,
+              roleTitle: signer.roleTitle,
+              name: signer.name || "........................",
+            })),
+          }
+        : {}),
+      ...(qrReference ? { qrReference } : {}),
+      ...(extraLinks.length > 0 ? { links: extraLinks } : {}),
+      ...(docxPhotos.length > 0 ? { photos: docxPhotos } : {}),
+      sections,
+    },
+  };
+}
+
+export interface StudioDraftEditFingerprintInput {
+  themeId: string;
+  grayscalePrint: boolean;
+  educationDepartment: string;
+  schoolName: string;
+  hijriDate: string;
+  academicTerm: string;
+  showMinistryLogo: boolean;
+  customTitle: string;
+  metaValues: Readonly<Record<string, string>>;
+  contentValues: Readonly<Record<string, string>>;
+  photos: ReadonlyArray<{ id: string; caption?: string; displayMode?: string }>;
+  qrUrl: string;
+  qrLabel: string;
+  signers: ReadonlyArray<{ roleTitle: string; name: string }>;
+}
+
+export interface StudioEditSequenceState {
+  editSeq: number;
+  isInitialRun: boolean;
+  programmaticBaselines: string[];
+  lastObservedFingerprint: string | null;
+}
+
+export function createStudioEditSequenceState(): StudioEditSequenceState {
+  return {
+    editSeq: 0,
+    isInitialRun: true,
+    programmaticBaselines: [],
+    lastObservedFingerprint: null,
+  };
+}
+
+export function computeStudioDraftEditFingerprint(state: StudioDraftEditFingerprintInput): string {
+  return JSON.stringify({
+    themeId: state.themeId,
+    grayscalePrint: state.grayscalePrint,
+    educationDepartment: state.educationDepartment,
+    schoolName: state.schoolName,
+    hijriDate: state.hijriDate,
+    academicTerm: state.academicTerm,
+    showMinistryLogo: state.showMinistryLogo,
+    customTitle: state.customTitle,
+    metaValues: state.metaValues,
+    contentValues: state.contentValues,
+    photos: state.photos.map(p => ({
+      id: p.id,
+      caption: p.caption ?? "",
+      displayMode: p.displayMode ?? "contain",
+    })),
+    qrUrl: state.qrUrl,
+    qrLabel: state.qrLabel,
+    signers: state.signers.map(s => ({ roleTitle: s.roleTitle, name: s.name })),
+  });
+}
+
+/**
+ * R74-NEW-07 + R74-R08: Records a programmatic form reset or cloud-draft hydration
+ * snapshot so renders matching that baseline (including same-commit cached query
+ * hydrations) never bump `editSeq` and never drop `?workId=` cloud draft rehydration.
+ */
+export function markStudioProgrammaticBaseline(
+  tracker: StudioEditSequenceState,
+  state: StudioDraftEditFingerprintInput,
+  options?: { resetEditSeq?: boolean; resetInitialRun?: boolean },
+): string {
+  const fp = computeStudioDraftEditFingerprint(state);
+  if (options?.resetEditSeq) {
+    tracker.editSeq = 0;
+    tracker.programmaticBaselines = [fp];
+  } else if (!tracker.programmaticBaselines.includes(fp)) {
+    tracker.programmaticBaselines.push(fp);
+  }
+  if (options?.resetInitialRun) tracker.isInitialRun = true;
+  tracker.lastObservedFingerprint = fp;
+  return fp;
+}
+
+/**
+ * R74-NEW-07 + R74-R08: Observes a rendered studio form snapshot.
+ * Initial mount and exact programmatic reset/hydration baselines never increment `editSeq`.
+ * Genuine user edits or theme switches clear programmatic baselines and increment `editSeq`
+ * monotonically so slow stale cloud fetches/saves never overwrite newer user changes.
+ */
+export function observeStudioDraftRender(
+  tracker: StudioEditSequenceState,
+  state: StudioDraftEditFingerprintInput,
+): { bumped: boolean; editSeq: number } {
+  const fp = computeStudioDraftEditFingerprint(state);
+  if (tracker.isInitialRun) {
+    tracker.isInitialRun = false;
+    if (tracker.programmaticBaselines.length === 0) {
+      tracker.lastObservedFingerprint = fp;
+    }
+    return { bumped: false, editSeq: tracker.editSeq };
+  }
+  if (tracker.programmaticBaselines.includes(fp)) {
+    tracker.lastObservedFingerprint = fp;
+    return { bumped: false, editSeq: tracker.editSeq };
+  }
+  if (tracker.lastObservedFingerprint === fp) {
+    return { bumped: false, editSeq: tracker.editSeq };
+  }
+  tracker.programmaticBaselines = [];
+  tracker.lastObservedFingerprint = fp;
+  tracker.editSeq += 1;
+  return { bumped: true, editSeq: tracker.editSeq };
 }

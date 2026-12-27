@@ -74,6 +74,14 @@ export type PiiStripSummary = {
 export type AssistantDraftProposal = {
   intent: ReportAssistantIntent;
   documentKind: "execution_report" | "workshop_plan";
+  documentTypeCategory?:
+    | "plan"
+    | "activity_card"
+    | "execution_report"
+    | "meeting_minutes"
+    | "impact_report"
+    | "custom";
+  documentCreationDate?: string;
   templateId: string;
   templateLabel: string;
   rationaleAr: string;
@@ -88,6 +96,18 @@ export type AssistantDraftProposal = {
   piiStripSummary: PiiStripSummary;
   manualFallback: boolean;
   aiMode: "live" | "mock" | "manual";
+  needsClarification?: boolean;
+  clarificationQuestionAr?: string;
+  clarificationOptions?: Array<{
+    id: string;
+    labelAr: string;
+    documentKind: "execution_report" | "workshop_plan";
+  }>;
+  profileAttributions?: Array<{
+    field: string;
+    value: string;
+    sourceAr: string;
+  }>;
   requiresConfirmation?: boolean;
   idempotencyKey?: string;
   warningAr?: string;

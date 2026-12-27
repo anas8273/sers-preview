@@ -1,26 +1,33 @@
 /**
- * LoginPage — صفحة تسجيل الدخول الشاملة
- * ✅ tRPC backend integration (auth.login / auth.forgotPassword)
- * ✅ Social login (Google, GitHub, Microsoft)
- * ✅ Admin role choice modal (browse / admin panel)
- * ✅ 2FA view + Forgot password flow
- * ✅ Guest access + Register link
- * ✅ Full dark mode + CSS animations + responsive
+ * LoginPage — صفحة تسجيل الدخول
+ * - tRPC backend integration (auth.login / auth.forgotPassword)
+ * - Safe returnTo restoration (A36) across email, OAuth, and register links
+ * - WCAG 2.2 AA labels, 44px touch targets, reduced-motion compliant
  */
-import React, { useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { useAuth } from '@/_core/hooks/useAuth';
 import { trpc } from '@/lib/trpc';
 import { getLoginUrl } from '@/const';
+import { safeAuthReturnPath } from '@shared/auth-return-path';
 import {
   GraduationCap, Mail, Lock, Eye, EyeOff, Loader2, LogIn,
   ArrowRight, Sparkles, ShieldCheck, KeyRound,
-  CheckCircle2, Smartphone, LayoutDashboard, Home, UserCircle,
+  CheckCircle2, LayoutDashboard, Home, UserCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-type AuthView = 'login' | 'forgot' | '2fa' | 'reset-sent' | 'admin-choice';
+type AuthView = 'login' | 'forgot' | 'reset-sent' | 'admin-choice';
+
+export function readSafeReturnToFromSearch(search: string): string {
+  try {
+    const params = new URLSearchParams(search);
+    return safeAuthReturnPath(params.get('returnTo'));
+  } catch {
+    return '/';
+  }
+}
 
 export default function LoginPage() {
   const [, navigate] = useLocation();
@@ -30,15 +37,26 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [adminUserName, setAdminUserName] = useState('');
+
+  const returnTo = readSafeReturnToFromSearch(
+    typeof window !== 'undefined' ? window.location.search : '',
+  );
+  const registerHref =
+    returnTo === '/' ? '/register' : `/register?returnTo=${encodeURIComponent(returnTo)}`;
 
   // tRPC mutations
   const loginMutation = trpc.auth.login.useMutation();
   const forgotMutation = trpc.auth.forgotPassword.useMutation();
 
-  // Redirect if already authenticated
+  // Redirect if already authenticated (preserving validated returnTo — A36)
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && view !== 'admin-choice') {
+      navigate(returnTo);
+    }
+  }, [authLoading, isAuthenticated, navigate, returnTo, view]);
+
   if (authLoading) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-teal-50 via-white to-cyan-50 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950">
@@ -49,11 +67,11 @@ export default function LoginPage() {
       </main>
     );
   }
-  if (isAuthenticated) { navigate('/'); return null; }
+  if (isAuthenticated && view !== 'admin-choice') return null;
 
   // ─── Social Login Handler ─────────────────────────────
   const handleSocialLogin = (provider: string) => {
-    const loginUrl = getLoginUrl();
+    const loginUrl = getLoginUrl(returnTo);
     if (loginUrl && loginUrl !== '/') {
       window.location.href = loginUrl;
     } else {
@@ -81,17 +99,17 @@ export default function LoginPage() {
       }
 
       // Login successful — check role
-      toast.success('تم تسجيل الدخول بنجاح! 🎉');
+      toast.success('تم تسجيل الدخول بنجاح');
 
-      if (result.user?.role === 'admin') {
-        // Admin user — show choice modal (refresh happens on button click)
+      if (result.user?.role === 'admin' && returnTo === '/') {
+        // Admin user with no specific task returnTo — show choice modal
         setAdminUserName(result.user.name || 'المدير');
         setView('admin-choice');
         setLoading(false);
       } else {
-        // Regular user — redirect to home
+        // Regular user (or admin returning to a specific task) — restore validated returnTo (A36)
         await refresh();
-        navigate('/');
+        navigate(returnTo);
       }
     } catch (err: any) {
       const msg = err?.message || '';
@@ -115,23 +133,6 @@ export default function LoginPage() {
       setView('reset-sent');
     } catch {
       toast.error('فشل إرسال رابط إعادة التعيين');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ─── 2FA Handler ──────────────────────────────────────
-  const handleVerify2FA = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (otpCode.length !== 6) { toast.error('يرجى إدخال رمز من 6 أرقام'); return; }
-    setLoading(true);
-    try {
-      await new Promise(r => setTimeout(r, 800));
-      toast.success('تم التحقق بنجاح!');
-      await refresh();
-      navigate('/');
-    } catch {
-      toast.error('رمز التحقق غير صحيح');
     } finally {
       setLoading(false);
     }
@@ -163,30 +164,24 @@ export default function LoginPage() {
 
           <div className="space-y-3 text-right" style={{ animation: 'fadeInUp 0.6s ease-out 0.3s both' }}>
             {[
-              { icon: Sparkles, text: 'تعبئة ذكية بالذكاء الاصطناعي', desc: 'إنشاء المحتوى تلقائياً' },
-              { icon: ShieldCheck, text: 'تصدير PDF احترافي', desc: 'مع دعم اللغة العربية' },
-              { icon: GraduationCap, text: '12 وظيفة تعليمية مدعومة', desc: 'من معلم إلى مدير عام' },
-              { icon: KeyRound, text: 'حماية متقدمة', desc: 'مصادقة ثنائية + تشفير البيانات' },
+              { icon: Sparkles, text: 'توثيق شواهد الأداء الوظيفي', desc: 'ربط مباشر بمعايير الدور الوظيفي' },
+              { icon: ShieldCheck, text: 'تصدير PDF وWord رسمي A4', desc: 'تنسيق عربي RTL مع رمز تحقق' },
+              { icon: GraduationCap, text: 'أدوار المدرسة السعودية الموثّقة', desc: 'معلم، مدير، وكيل، موجه، وتخصصات المدرسة' },
+              { icon: KeyRound, text: 'حماية الجلسة وخصوصية البيانات', desc: 'عزل مساحة العمل والنسخ المعتمدة' },
             ].map(({ icon: Icon, text, desc }, i) => (
               <div key={i} className="flex items-center gap-3 bg-white/[0.08] hover:bg-white/[0.12] backdrop-blur rounded-xl px-4 py-3 transition-all" style={{ animation: `fadeInRight 0.4s ease-out ${0.4 + i * 0.1}s both` }}>
                 <div className="w-9 h-9 bg-white/10 rounded-lg flex items-center justify-center shrink-0"><Icon className="w-5 h-5 text-teal-200" /></div>
                 <div className="min-w-0">
                   <span className="text-sm font-medium text-white block">{text}</span>
-                  <span className="text-[10px] text-teal-200/70">{desc}</span>
+                  <span className="text-[11px] text-teal-100/80">{desc}</span>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="mt-8 flex items-center justify-center gap-3" style={{ animation: 'fadeInUp 0.6s ease-out 0.8s both' }}>
-            <div className="flex -space-x-2 rtl:space-x-reverse">
-              {['#059669', '#0891B2', '#7C3AED', '#EA580C'].map((c, i) => (
-                <div key={i} className="w-7 h-7 rounded-full border-2 border-teal-700 flex items-center justify-center text-[9px] text-white font-bold" style={{ backgroundColor: c }}>
-                  {String.fromCharCode(1575 + i)}
-                </div>
-              ))}
-            </div>
-            <span className="text-xs text-teal-200/80">+500 مستخدم نشط</span>
+          <div className="mt-8 flex items-center justify-center gap-2 text-xs text-teal-100/90" style={{ animation: 'fadeInUp 0.6s ease-out 0.8s both' }}>
+            <ShieldCheck className="w-4 h-4 text-teal-200 shrink-0" />
+            <span>مساحة عمل تعليمية خاصة تضع خصوصية الطلاب والمدرسة أولًا</span>
           </div>
         </div>
       </div>
@@ -213,22 +208,27 @@ export default function LoginPage() {
               {/* Email Login Form */}
               <form onSubmit={handleEmailLogin} className="space-y-4 mb-5">
                 <div className="group">
-                  <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5" style={{ fontFamily: "'Tajawal', sans-serif" }}>البريد الإلكتروني</label>
+                  <label htmlFor="login-email" className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5" style={{ fontFamily: "'Tajawal', sans-serif" }}>البريد الإلكتروني</label>
                   <div className="relative">
                     <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
-                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="example@email.com" className="w-full pr-10 pl-4 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="email" />
+                    <input id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="example@email.com" className="min-h-11 w-full pr-10 pl-4 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="email" />
                   </div>
                 </div>
 
                 <div className="group">
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-medium text-gray-600 dark:text-gray-400" style={{ fontFamily: "'Tajawal', sans-serif" }}>كلمة المرور</label>
-                    <button type="button" onClick={() => setView('forgot')} className="text-[10px] text-teal-600 dark:text-teal-400 hover:text-teal-700 font-medium transition-colors">نسيت كلمة المرور؟</button>
+                    <label htmlFor="login-password" className="text-xs font-medium text-gray-600 dark:text-gray-400" style={{ fontFamily: "'Tajawal', sans-serif" }}>كلمة المرور</label>
+                    <button type="button" onClick={() => setView('forgot')} className="inline-flex min-h-11 items-center px-1 text-xs text-teal-700 dark:text-teal-400 hover:text-teal-800 font-medium transition-colors">نسيت كلمة المرور؟</button>
                   </div>
                   <div className="relative">
                     <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
-                    <input type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="w-full pr-10 pl-12 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="current-password" />
-                    <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
+                    <input id="login-password" type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="min-h-11 w-full pr-10 pl-12 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="current-password" />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute left-1 top-1/2 -translate-y-1/2 inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                    >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
@@ -236,10 +236,10 @@ export default function LoginPage() {
 
                 <div className="flex items-center gap-2">
                   <input type="checkbox" id="remember" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} className="w-4 h-4 rounded border-gray-300 dark:border-gray-600 text-teal-600 focus:ring-teal-500/30 cursor-pointer" />
-                  <label htmlFor="remember" className="text-xs text-gray-500 dark:text-gray-400 cursor-pointer">تذكرني لمدة 30 يوم</label>
+                  <label htmlFor="remember" className="text-xs text-gray-600 dark:text-gray-400 cursor-pointer">تذكرني لمدة 30 يوم</label>
                 </div>
 
-                <Button type="submit" disabled={loading} className="w-full py-3 bg-gradient-to-l from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-teal-600/25 transition-all active:scale-[0.98]">
+                <Button type="submit" disabled={loading} className="min-h-11 w-full py-3 bg-gradient-to-l from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-teal-600/25 transition-all active:scale-[0.98]">
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
                   تسجيل الدخول
                 </Button>
@@ -248,7 +248,7 @@ export default function LoginPage() {
               {/* Divider */}
               <div className="flex items-center gap-3 mb-4">
                 <div className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
-                <span className="text-[10px] text-gray-400 dark:text-gray-500 font-medium px-2">أو تسجيل الدخول عبر</span>
+                <span className="text-[11px] text-gray-500 dark:text-gray-400 font-medium px-2">أو تسجيل الدخول عبر</span>
                 <div className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
               </div>
 
@@ -265,8 +265,9 @@ export default function LoginPage() {
                     <svg viewBox="0 0 24 24" className="w-5 h-5"><rect x="1" y="1" width="10" height="10" fill="#F25022"/><rect x="13" y="1" width="10" height="10" fill="#7FBA00"/><rect x="1" y="13" width="10" height="10" fill="#00A4EF"/><rect x="13" y="13" width="10" height="10" fill="#FFB900"/></svg>
                   ), bg: 'bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 border border-gray-200 dark:border-gray-600' },
                 ].map(({ name, icon, bg }) => (
-                  <button key={name} onClick={() => handleSocialLogin(name)} disabled={loading}
-                    className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-medium transition-all active:scale-95 ${bg}`}
+                  <button key={name} type="button" onClick={() => handleSocialLogin(name)} disabled={loading}
+                    aria-label={`تسجيل الدخول عبر ${name}`}
+                    className={`min-h-11 flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-medium transition-all active:scale-95 ${bg}`}
                     title={`تسجيل الدخول عبر ${name}`}>
                     {icon}
                     <span className="hidden sm:inline">{name}</span>
@@ -275,11 +276,11 @@ export default function LoginPage() {
               </div>
 
               {/* Register & Guest */}
-              <p className="text-center text-xs text-gray-500 dark:text-gray-400 mt-4" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+              <p className="text-center text-xs text-gray-600 dark:text-gray-400 mt-4" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                 ليس لديك حساب؟{' '}
-                <button onClick={() => navigate('/register')} className="text-teal-600 dark:text-teal-400 hover:text-teal-700 font-bold transition-colors">إنشاء حساب مجاني</button>
+                <button type="button" onClick={() => navigate(registerHref)} className="inline-flex min-h-11 items-center px-1 text-teal-700 dark:text-teal-400 hover:text-teal-800 font-bold transition-colors">إنشاء حساب مجاني</button>
               </p>
-              <button onClick={() => navigate('/')} className="flex items-center justify-center gap-1.5 mx-auto mt-3 text-xs text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors">
+              <button type="button" onClick={() => navigate('/')} className="min-h-11 flex items-center justify-center gap-1.5 mx-auto mt-1 px-3 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors">
                 <Home className="w-3.5 h-3.5" />
                 العودة للصفحة الرئيسية
               </button>
@@ -314,7 +315,8 @@ export default function LoginPage() {
                 </button>
 
                 <button
-                  onClick={async () => { await refresh(); navigate('/'); }}
+                  type="button"
+                  onClick={async () => { await refresh(); navigate(returnTo); }}
                   className="w-full flex items-center gap-3 p-4 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-700 rounded-2xl hover:border-gray-300 dark:hover:border-gray-600 transition-all group active:scale-[0.98]"
                 >
                   <div className="w-12 h-12 bg-gray-100 dark:bg-gray-700 rounded-xl flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
@@ -345,13 +347,13 @@ export default function LoginPage() {
               </div>
               <form onSubmit={handleForgotPassword} className="space-y-4">
                 <div className="group">
-                  <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5">البريد الإلكتروني</label>
+                  <label htmlFor="forgot-email" className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5">البريد الإلكتروني</label>
                   <div className="relative">
                     <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
-                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="example@email.com" className="w-full pr-10 pl-4 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" />
+                    <input id="forgot-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="example@email.com" className="min-h-11 w-full pr-10 pl-4 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" />
                   </div>
                 </div>
-                <Button type="submit" disabled={loading} className="w-full py-3 bg-gradient-to-l from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-amber-500/25">
+                <Button type="submit" disabled={loading} className="min-h-11 w-full py-3 bg-gradient-to-l from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-amber-500/25">
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
                   إرسال رابط إعادة التعيين
                 </Button>
@@ -365,43 +367,13 @@ export default function LoginPage() {
               <div className="w-16 h-16 bg-green-100 dark:bg-green-900/30 rounded-2xl flex items-center justify-center mx-auto mb-4" style={{ animation: 'bounceIn 0.6s ease-out' }}>
                 <CheckCircle2 className="w-8 h-8 text-green-600 dark:text-green-400" />
               </div>
-              <h2 className="text-xl font-black text-gray-900 dark:text-white mb-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>تم الإرسال بنجاح! ✉️</h2>
+              <h2 className="text-xl font-black text-gray-900 dark:text-white mb-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>تم الإرسال بنجاح</h2>
               <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">تم إرسال رابط إعادة تعيين كلمة المرور إلى:</p>
               <p className="text-sm font-bold text-teal-600 dark:text-teal-400 mb-4" dir="ltr">{email}</p>
-              <p className="text-xs text-gray-400 dark:text-gray-500 mb-6">الرابط صالح لمدة 24 ساعة. تحقق من مجلد البريد المهمل أيضاً.</p>
-              <Button onClick={() => setView('login')} variant="outline" className="gap-2 rounded-xl">
+              <p className="text-xs text-gray-500 dark:text-gray-400 mb-6">الرابط صالح لمدة 30 دقيقة ولا يُستخدم إلا مرة واحدة. تحقق من مجلد البريد المهمل أيضاً.</p>
+              <Button type="button" onClick={() => setView('login')} variant="outline" className="min-h-11 gap-2 rounded-xl">
                 <ArrowRight className="w-4 h-4" />العودة لتسجيل الدخول
               </Button>
-            </div>
-          )}
-
-          {/* ═══ 2FA VIEW ═══ */}
-          {view === '2fa' && (
-            <div className="bg-white dark:bg-gray-800/50 rounded-3xl shadow-2xl shadow-gray-200/50 dark:shadow-black/20 border border-gray-100 dark:border-gray-700/50 p-6 sm:p-8 backdrop-blur-sm" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
-              <div className="text-center mb-6">
-                <div className="w-14 h-14 bg-blue-100 dark:bg-blue-900/30 rounded-2xl flex items-center justify-center mx-auto mb-3" style={{ animation: 'bounceIn 0.5s ease-out' }}>
-                  <Smartphone className="w-7 h-7 text-blue-600 dark:text-blue-400" />
-                </div>
-                <h2 className="text-xl font-black text-gray-900 dark:text-white" style={{ fontFamily: "'Tajawal', sans-serif" }}>التحقق بخطوتين 🔐</h2>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">أدخل الرمز المرسل إلى تطبيق المصادقة</p>
-              </div>
-              <form onSubmit={handleVerify2FA} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-2 text-center">رمز التحقق (6 أرقام)</label>
-                  <input type="text" value={otpCode} onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" maxLength={6}
-                    className="w-full py-4 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-2xl font-bold text-center tracking-[0.5em] text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all" dir="ltr" autoFocus autoComplete="one-time-code" />
-                </div>
-                <Button type="submit" disabled={loading || otpCode.length !== 6} className="w-full py-3 bg-gradient-to-l from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-blue-600/25">
-                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                  تحقق
-                </Button>
-                <div className="text-center">
-                  <button type="button" onClick={() => toast.info('تم إعادة إرسال الرمز')} className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-700 font-medium">لم يصلك الرمز؟ إعادة إرسال</button>
-                </div>
-                <button type="button" onClick={() => setView('login')} className="flex items-center justify-center gap-1 mx-auto text-xs text-gray-400 dark:text-gray-500 hover:text-gray-600 transition-colors">
-                  <ArrowRight className="w-3 h-3" />تسجيل بطريقة أخرى
-                </button>
-              </form>
             </div>
           )}
 

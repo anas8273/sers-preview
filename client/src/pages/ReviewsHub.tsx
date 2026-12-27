@@ -1,6 +1,17 @@
-import { useMemo, useState } from "react";
-import { CheckCircle2, Clock3, Loader2, MessageSquareText, RefreshCcw, UserCheck, XCircle } from "lucide-react";
-import { useLocation } from "wouter";
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  Archive,
+  CheckCircle2,
+  Clock3,
+  FileEdit,
+  Loader2,
+  MessageSquareText,
+  RefreshCcw,
+  UserCheck,
+  XCircle,
+} from "lucide-react";
+import { Link, useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
 import PrincipalPreReviewPanel from "@/components/PrincipalPreReviewPanel";
 import { trpc } from "@/lib/trpc";
@@ -26,13 +37,53 @@ const statusClass = {
   cancelled: "bg-slate-100 text-slate-600",
 } as const;
 
+function readReviewIdFromUrl(): number | undefined {
+  if (typeof window === "undefined") return undefined;
+  const raw = new URLSearchParams(window.location.search).get("reviewId");
+  if (!raw || !/^[1-9][0-9]*$/.test(raw.trim())) return undefined;
+  const parsed = Number(raw.trim());
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function extractClauseReference(data: {
+  workTitle?: string | null;
+  report?: {
+    fields?: Array<{ key: string; label: string; value?: unknown }>;
+    evidence?: Array<{ title: string }>;
+  } | null;
+  portfolio?: { entries?: Array<{ sectionTitle?: string; title: string }> } | null;
+  comments?: Array<{ anchor?: Record<string, unknown> | null }>;
+}): string {
+  for (const c of data.comments ?? []) {
+    const anchor = c.anchor;
+    if (anchor && typeof anchor === "object") {
+      const ref = anchor.clauseRef ?? anchor.standardKey ?? anchor.section ?? anchor.fieldKey;
+      if (typeof ref === "string" && ref.trim()) {
+        return ref.trim();
+      }
+    }
+  }
+  const firstPortfolioSection = data.portfolio?.entries?.find(e => e.sectionTitle?.trim())?.sectionTitle?.trim();
+  if (firstPortfolioSection) return firstPortfolioSection;
+  const firstReportField = data.report?.fields?.[0]?.label?.trim();
+  if (firstReportField) return `بند التقرير: ${firstReportField}`;
+  return data.workTitle?.trim() || "كامل النسخة الثابتة";
+}
+
 export default function ReviewsHub() {
   const [location] = useLocation();
-  const [selectedReviewId, setSelectedReviewId] = useState<number | undefined>();
+  const [selectedReviewId, setSelectedReviewId] = useState<number | undefined>(() => readReviewIdFromUrl());
   const [comment, setComment] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
   const [newReviewerId, setNewReviewerId] = useState<number | undefined>();
   const [reassignNotice, setReassignNotice] = useState("");
+
+  useEffect(() => {
+    const fromUrl = readReviewIdFromUrl();
+    if (fromUrl !== undefined) {
+      setSelectedReviewId(fromUrl);
+    }
+  }, [location]);
 
   const utils = trpc.useUtils();
   const meQuery = trpc.auth.me.useQuery(undefined, { retry: false });
@@ -80,6 +131,16 @@ export default function ReviewsHub() {
       setNewReviewerId(undefined);
       setReassignNotice("تم تحويل المراجعة إلى المراجع الجديد وإشعاره بنجاح.");
       await utils.domain.review.list.invalidate();
+      if (selectedReviewId) await utils.domain.review.get.invalidate({ id: selectedReviewId });
+    },
+  });
+
+  const archiveApprovedWork = trpc.domain.work.archive.useMutation({
+    onSuccess: async () => {
+      if (reviewQuery.data?.workId) {
+        await utils.domain.work.get.invalidate({ id: reviewQuery.data.workId });
+      }
+      await utils.domain.work.list.invalidate();
       if (selectedReviewId) await utils.domain.review.get.invalidate({ id: selectedReviewId });
     },
   });
@@ -134,27 +195,51 @@ export default function ReviewsHub() {
       key={review.id}
       type="button"
       onClick={() => selectReview(review.id)}
-      className="w-full rounded-2xl border border-slate-200 bg-white p-4 text-right shadow-sm transition hover:border-teal-200 hover:shadow-md"
+      className={`w-full rounded-2xl border bg-white p-4 text-right shadow-sm transition hover:border-teal-200 hover:shadow-md ${
+        selectedReviewId === review.id ? "border-teal-500 ring-1 ring-teal-500/30" : "border-slate-200"
+      }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-bold text-slate-900">{review.workTitle}</p>
           <p className="mt-1 text-[11px] text-slate-500">
-            نسخة {review.versionNumber} ·{" "}
+            نسخة ثابتة {review.versionNumber} (معرّف #{review.workVersionId}) ·{" "}
             {direction === "incoming" ? "وصلت إليك" : direction === "outgoing" ? "أرسلتها للمراجعة" : "إشراف إدارة المدرسة"}
           </p>
           <p className="mt-1 truncate text-[11px] text-slate-600">
             مقدم الطلب: {review.requestedByName || `مستخدم #${review.requestedByUserId}`} · المراجع:{" "}
             {review.reviewerName || `مستخدم #${review.reviewerUserId}`}
           </p>
+          {review.decisionNote && review.decisionNote.trim().length > 0 && (
+            <p className="mt-2 line-clamp-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 border border-slate-100">
+              ملاحظة القرار: {review.decisionNote}
+            </p>
+          )}
         </div>
         <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${statusClass[review.status]}`}>{statusLabel[review.status]}</span>
       </div>
       <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-500">
         <Clock3 className="h-3.5 w-3.5" />
-        {new Date(review.updatedAt).toLocaleString("ar-SA")}
+        {new Date(review.updatedAt).toLocaleString("ar-SA", { timeZone: "Asia/Riyadh" })}
       </div>
     </button>
+  );
+
+  const hasDecisionPanel = Boolean(
+    reviewQuery.data &&
+      (reviewQuery.data.status !== "pending" || Boolean(reviewQuery.data.decisionNote?.trim())),
+  );
+  const clauseRef = reviewQuery.data ? extractClauseReference(reviewQuery.data) : "";
+  const revisionHref = reviewQuery.data
+    ? reviewQuery.data.report
+      ? `/work/${reviewQuery.data.workId}/report`
+      : `/work/${reviewQuery.data.workId}`
+    : "";
+  const isAuthorOrRequester = Boolean(
+    reviewQuery.data &&
+      meQuery.data?.id &&
+      (reviewQuery.data.requestedByUserId === meQuery.data.id ||
+        reviewQuery.data.versionCreatedByUserId === meQuery.data.id),
   );
 
   return (
@@ -165,7 +250,7 @@ export default function ReviewsHub() {
           <header className="mr-12 lg:mr-0">
             <p className="text-xs font-bold text-teal-700">المراجعات والاعتمادات</p>
             <h1 className="mt-1 text-2xl font-black text-slate-950 sm:text-3xl" style={{ fontFamily: "'Tajawal', sans-serif" }}>المراجعات</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-600">كل قرار وتعليق هنا مرتبط بنسخة ثابتة من العمل؛ أي تعديل لاحق لا يغيّر النسخة التي تمت مراجعتها.</p>
+            <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-600">كل قرار وملاحظة قرار هنا مرتبطان بنسخة ثابتة من العمل؛ أي تعديل لاحق ينشئ نسخة جديدة مع بقاء القرار الأول محفوظًا على نسخته.</p>
           </header>
 
           {(reviewsQuery.isLoading || meQuery.isLoading) && (
@@ -216,7 +301,7 @@ export default function ReviewsHub() {
                       <p className="text-xs font-bold text-teal-700">تفاصيل المراجعة</p>
                       <h2 className="mt-1 text-lg font-black text-slate-950 [overflow-wrap:anywhere]">{reviewQuery.data.workTitle}</h2>
                       <p className="mt-1 text-xs text-slate-600">
-                        نسخة ثابتة رقم {reviewQuery.data.versionNumber} · مقدم الطلب:{" "}
+                        نسخة ثابتة رقم {reviewQuery.data.versionNumber} (معرّف النسخة الثابتة: #{reviewQuery.data.workVersionId}) · مقدم الطلب:{" "}
                         <strong>{reviewQuery.data.requestedByName || `مستخدم #${reviewQuery.data.requestedByUserId}`}</strong>{" "}
                         · المراجع المعيّن:{" "}
                         <strong>{reviewQuery.data.reviewerName || `مستخدم #${reviewQuery.data.reviewerUserId}`}</strong>
@@ -224,6 +309,119 @@ export default function ReviewsHub() {
                     </div>
                     <span className={`self-start rounded-full px-3 py-1.5 text-[11px] font-bold ${statusClass[reviewQuery.data.status]}`}>{statusLabel[reviewQuery.data.status]}</span>
                   </div>
+
+                  {/* A43: Prominently display decisionNote on BOTH reviewer and author screens EVEN WHEN comments.length === 0 */}
+                  {hasDecisionPanel && (
+                    <section
+                      aria-label="قرار المراجعة وملاحظة القرار"
+                      data-testid="review-decision-note-panel"
+                      className={`mt-5 rounded-2xl border p-4 sm:p-5 ${
+                        reviewQuery.data.status === "approved"
+                          ? "border-emerald-200 bg-emerald-50/70"
+                          : reviewQuery.data.status === "changes_requested"
+                            ? "border-blue-200 bg-blue-50/80"
+                            : reviewQuery.data.status === "rejected"
+                              ? "border-red-200 bg-red-50/80"
+                              : "border-slate-200 bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <AlertCircle className="h-4 w-4 shrink-0 text-slate-800" />
+                          <h3 className="text-sm font-black text-slate-950">
+                            قرار المراجعة وملاحظة القرار — {statusLabel[reviewQuery.data.status]}
+                          </h3>
+                        </div>
+                        {reviewQuery.data.decidedAt && (
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            تاريخ القرار: {new Date(reviewQuery.data.decidedAt).toLocaleString("ar-SA", { timeZone: "Asia/Riyadh" })}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap gap-2 text-[11px] font-bold text-slate-700">
+                        <span className="rounded-lg bg-white/90 px-2.5 py-1 border border-slate-200">
+                          النسخة الثابتة: #{reviewQuery.data.versionNumber} (معرّف #{reviewQuery.data.workVersionId})
+                        </span>
+                        <span className="rounded-lg bg-white/90 px-2.5 py-1 border border-slate-200">
+                          مرجع البند: {clauseRef}
+                        </span>
+                        <span className="rounded-lg bg-white/90 px-2.5 py-1 border border-slate-200">
+                          المراجع: {reviewQuery.data.reviewerName || `مستخدم #${reviewQuery.data.reviewerUserId}`}
+                        </span>
+                      </div>
+
+                      <div className="mt-3 rounded-xl border border-slate-200/80 bg-white p-3.5">
+                        <p className="text-[11px] font-bold text-slate-500">سبب وملاحظة القرار:</p>
+                        {reviewQuery.data.decisionNote && reviewQuery.data.decisionNote.trim().length > 0 ? (
+                          <p
+                            data-testid="review-decision-note-text"
+                            className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold leading-7 text-slate-900"
+                          >
+                            {reviewQuery.data.decisionNote}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-xs text-slate-500">
+                            لم تُرفق ملاحظة نصية إضافية مع هذا القرار.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-[11px] leading-5 text-slate-600">
+                          يبقى هذا القرار مثبتًا على النسخة الثابتة #{reviewQuery.data.versionNumber} (معرّف #{reviewQuery.data.workVersionId}) دون تعديل عند تقديم نسخة لاحقة.
+                        </p>
+                        {(reviewQuery.data.status === "changes_requested" || reviewQuery.data.status === "rejected") &&
+                          isAuthorOrRequester && (
+                            <Link
+                              href={revisionHref}
+                              data-testid="review-submit-revision-link"
+                              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                            >
+                              <FileEdit className="h-4 w-4" />
+                              تعديل العمل وتقديم نسخة جديدة (#{reviewQuery.data.versionNumber + 1})
+                            </Link>
+                          )}
+                        {reviewQuery.data.status === "approved" &&
+                          workAssetsQuery.data?.status === "approved" && (
+                            <button
+                              type="button"
+                              data-testid="review-archive-work-btn"
+                              disabled={archiveApprovedWork.isPending}
+                              onClick={() =>
+                                archiveApprovedWork.mutate({
+                                  id: reviewQuery.data!.workId,
+                                  reason: "أرشفة العمل بعد اعتماده من المراجعة",
+                                })
+                              }
+                              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              {archiveApprovedWork.isPending ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Archive className="h-4 w-4" />
+                              )}
+                              أرشفة العمل المعتمد
+                            </button>
+                          )}
+                        {reviewQuery.data.status === "approved" &&
+                          workAssetsQuery.data?.status === "archived" && (
+                            <span
+                              data-testid="review-work-archived-badge"
+                              className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-3 py-1.5 text-[11px] font-bold text-white"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                              مؤرشف (محفوظ للقراءة فقط)
+                            </span>
+                          )}
+                      </div>
+                      {archiveApprovedWork.error && (
+                        <p role="alert" className="mt-2 text-xs font-bold text-red-700">
+                          {archiveApprovedWork.error.message}
+                        </p>
+                      )}
+                    </section>
+                  )}
 
                   {reviewQuery.data.report && (
                     <section aria-label="محتوى النسخة المرسلة" className="mt-5 space-y-4 border-t border-slate-100 pt-5">
@@ -328,11 +526,19 @@ export default function ReviewsHub() {
                   <div className="mt-5 border-t border-slate-100 pt-5">
                     <h3 className="text-sm font-bold text-slate-900">التعليقات</h3>
                     <div className="mt-3 space-y-2">
-                      {reviewQuery.data.comments.length === 0 && <p className="rounded-xl bg-slate-50 p-4 text-xs text-slate-600">لا توجد تعليقات بعد.</p>}
+                      {reviewQuery.data.comments.length === 0 && (
+                        <p className="rounded-xl bg-slate-50 p-4 text-xs text-slate-600">
+                          {reviewQuery.data.decisionNote?.trim()
+                            ? "لا توجد تعليقات إضافية (ملاحظة القرار معروضة أعلاه بوضوح)."
+                            : "لا توجد تعليقات بعد."}
+                        </p>
+                      )}
                       {reviewQuery.data.comments.map(item => (
                         <div key={item.id} className="rounded-xl border border-slate-200 p-3">
                           <p className="text-sm leading-7 text-slate-700">{item.content}</p>
-                          <p className="mt-1 text-[10px] text-slate-500">{new Date(item.createdAt).toLocaleString("ar-SA")}</p>
+                          <p className="mt-1 text-[10px] text-slate-500">
+                            {new Date(item.createdAt).toLocaleString("ar-SA", { timeZone: "Asia/Riyadh" })}
+                          </p>
                         </div>
                       ))}
                     </div>
@@ -347,7 +553,7 @@ export default function ReviewsHub() {
                     <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
                       <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                         <UserCheck className="h-4 w-4 text-teal-700" />
-                        إعادة تعيين / تفويض المراجع (O002)
+                        إعادة تعيين / تفويض المراجع
                       </h3>
                       <p className="mt-1 text-xs leading-6 text-slate-600">
                         عند انشغال المراجع الحالي أو تغير دوره، يمكن لمالك/مدير المدرسة أو مرسل النسخة تحويل المراجعة المعلقة إلى مراجع مؤهل آخر دون إنشاء نسخة جديدة.
@@ -393,7 +599,7 @@ export default function ReviewsHub() {
                   {reviewQuery.data.reviewerUserId === meQuery.data?.id && reviewQuery.data.status === "pending" && (
                     <div className="mt-6 border-t border-slate-100 pt-5">
                       <h3 className="text-sm font-bold text-slate-900">قرار المراجع</h3>
-                      <textarea value={decisionNote} onChange={event => setDecisionNote(event.target.value)} rows={3} maxLength={4000} placeholder="ملاحظة القرار (اختياري)" className="mt-3 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500" />
+                      <textarea value={decisionNote} onChange={event => setDecisionNote(event.target.value)} rows={3} maxLength={4000} placeholder="ملاحظة القرار (تظهر مباشرة للكاتب والمراجع حتى دون تعليقات)" className="mt-3 w-full resize-none rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-teal-400 focus-visible:ring-2 focus-visible:ring-teal-500" />
                       <div className="mt-3 grid gap-2 sm:grid-cols-3">
                         <button type="button" onClick={() => decide.mutate({ reviewId: selectedReviewId, decision: "approved", note: decisionNote.trim() || undefined })} disabled={decide.isPending} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50"><CheckCircle2 className="h-4 w-4" />اعتماد</button>
                         <button type="button" onClick={() => decide.mutate({ reviewId: selectedReviewId, decision: "changes_requested", note: decisionNote.trim() || undefined })} disabled={decide.isPending} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50"><RefreshCcw className="h-4 w-4" />طلب تعديل</button>

@@ -3,6 +3,8 @@ import { and, eq } from "drizzle-orm";
 import { auditLogs, users } from "../drizzle/schema";
 import {
   assets,
+  assetStandardLinks,
+  contentBlocks,
   entitlements,
   memberships,
   notifications,
@@ -16,6 +18,18 @@ import {
   workItems,
   workVersions,
 } from "../drizzle/domain-core";
+import {
+  certBatches,
+  certItems,
+  diagnosticPairEntries,
+  diagnosticPairs,
+  examSpecs,
+  organizationInvitationTokens,
+  schoolExecutiveHubStates,
+  schoolModuleRecords,
+  shareGrants,
+  workAssignments,
+} from "../drizzle/school-modules";
 import {
   assertAssetAccess,
   assertWorkAccess,
@@ -53,6 +67,18 @@ suite("SERS domain integration against real MySQL", () => {
     const db = await getDb();
     if (!db) throw new Error("Database not available");
     await clearDisposableAcademicFixtures(db);
+    await db.delete(certItems);
+    await db.delete(certBatches);
+    await db.delete(examSpecs);
+    await db.delete(diagnosticPairEntries);
+    await db.delete(diagnosticPairs);
+    await db.delete(shareGrants);
+    await db.delete(organizationInvitationTokens);
+    await db.delete(schoolExecutiveHubStates);
+    await db.delete(schoolModuleRecords);
+    await db.delete(workAssignments);
+    await db.delete(assetStandardLinks);
+    await db.delete(contentBlocks);
     await db.delete(reviewComments);
     await db.delete(reviews);
     await db.delete(outputs);

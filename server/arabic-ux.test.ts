@@ -45,7 +45,7 @@ describe("Arabic UX phase one regression", () => {
     expect(homeSource).toContain("فتح أعمالي");
     expect(homeSource).not.toContain("لا توجد أعمال بعد");
     expect(homeSource).not.toContain("النواة الجديدة");
-    expect(homeSource).toContain("إضافة شاهد");
+    expect(homeSource).toContain("عندي شواهد وأريد تصنيفها");
     expect(homeSource).not.toContain("واجهة Work الجديدة");
   });
 

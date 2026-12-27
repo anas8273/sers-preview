@@ -1,5 +1,12 @@
 import { GoogleGenAI, type Content, type Part } from "@google/genai";
-import { AI_MAX_OUTPUT_TOKENS, AI_MAX_RESPONSE_BYTES, AI_MODEL, AIProviderError } from "./ai-provider-policy";
+import {
+  AI_MAX_OUTPUT_TOKENS,
+  AI_MAX_RESPONSE_BYTES,
+  AIProviderError,
+  getConfiguredGeminiKeySlots,
+  resolveEffectiveAiProvider,
+  resolveGeminiModelCandidates,
+} from "./ai-provider-policy";
 import { markAiProviderStarted, recordAiProviderResult } from "./ai-execution-context";
 import { ENV } from "./_core/env";
 import type { InvokeResult } from "./_core/llm";
@@ -7,8 +14,7 @@ import type { InvokeResult } from "./_core/llm";
 const ALLOWED_INLINE_DATA_RE = /^data:((?:image\/(?:png|jpeg|webp)|audio\/(?:mpeg|mp3|wav|webm|mp4|ogg)|application\/pdf));base64,([A-Za-z0-9+/=]+)$/;
 
 export function isGeminiAdapterConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  const key = (env.GEMINI_API_KEY ?? "").trim();
-  return key.length > 0 && key.length <= 8192 && !/[\r\n\0]/.test(key);
+  return getConfiguredGeminiKeySlots(env).length > 0;
 }
 
 export function shouldUseGeminiAdapter(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -17,8 +23,99 @@ export function shouldUseGeminiAdapter(env: NodeJS.ProcessEnv = process.env): bo
     ((env.BUILT_IN_FORGE_API_URL ?? "").trim() && (env.BUILT_IN_FORGE_API_KEY ?? "").trim())
     || (usingDefaultEnv && ENV.forgeApiUrl.trim() && ENV.forgeApiKey.trim()),
   );
-  if ((env.SERS_AI_PROVIDER ?? "").trim().toLowerCase() === "gemini") return isGeminiAdapterConfigured(env);
-  return !hasForge && isGeminiAdapterConfigured(env);
+  const resolved = resolveEffectiveAiProvider(env, { forgeConfiguredOverride: hasForge });
+  return resolved.providerId === "gemini" && resolved.configured;
+}
+
+export type AiExecutionMode = "live_provider" | "local_deterministic" | "mock_test";
+
+export type TruthfulAiProviderStatus = {
+  available: boolean;
+  enabled: boolean;
+  configured: boolean;
+  executionMode: AiExecutionMode;
+  providerId: string;
+  model: string;
+  keySlotCount: number;
+  statusLabelAr: string;
+  reason: "ok" | "disabled" | "not_configured";
+};
+
+/**
+ * Returns the truthful runtime availability of the AI provider (F07 / A27).
+ * Never claims "ذكاء مفعّل" when disabled or when no provider credentials are configured,
+ * and never exposes any secret key material.
+ */
+export function getTruthfulAiProviderStatus(env: NodeJS.ProcessEnv = process.env): TruthfulAiProviderStatus {
+  const enabled = env.SERS_AI_ENABLED === "1";
+  const keySlots = getConfiguredGeminiKeySlots(env);
+  const usingDefaultEnv = env === process.env;
+  const hasForge = Boolean(
+    ((env.BUILT_IN_FORGE_API_URL ?? "").trim() && (env.BUILT_IN_FORGE_API_KEY ?? "").trim())
+    || (usingDefaultEnv && ENV.forgeApiUrl.trim() && ENV.forgeApiKey.trim()),
+  );
+  const resolved = resolveEffectiveAiProvider(env, { forgeConfiguredOverride: hasForge });
+  const configured = Boolean(resolved.configured);
+  const available = enabled && configured;
+  const reason: TruthfulAiProviderStatus["reason"] = !enabled
+    ? "disabled"
+    : !configured
+      ? "not_configured"
+      : "ok";
+
+  const statusLabelAr = available
+    ? `المساعد الذكي متاح (${resolved.providerId})`
+    : !enabled
+      ? "المساعد الذكي غير مفعّل حاليًا — الوضع اليدوي المنظم يعمل"
+      : "المساعد الذكي غير مهيّأ (لا يوجد مزود متصل) — الوضع اليدوي المنظم يعمل";
+
+  return {
+    available,
+    enabled,
+    configured,
+    executionMode: available ? "live_provider" : "local_deterministic",
+    providerId: resolved.providerId,
+    model: resolved.model,
+    keySlotCount: keySlots.length,
+    statusLabelAr,
+    reason,
+  };
+}
+
+export function isGeminiQuotaOrRateLimitError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return typeof error === "string" && /\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(error);
+  }
+  const record = error as { status?: unknown; code?: unknown; message?: unknown; error?: { code?: unknown; status?: unknown; message?: unknown } };
+  const status = Number(record.status ?? record.code ?? record.error?.code);
+  if (status === 429) return true;
+  const statusText = `${String(record.status ?? "")} ${String(record.error?.status ?? "")} ${String(record.message ?? "")} ${String(record.error?.message ?? "")}`;
+  return /\b429\b|RESOURCE_EXHAUSTED|rate.?limit|quota.?exceeded/i.test(statusText);
+}
+
+export function isGeminiTransientOverloadError(error: unknown): boolean {
+  if (isGeminiModelNotFoundError(error)) return false;
+  if (!error || typeof error !== "object") {
+    return typeof error === "string" && /\b503\b|SERVICE_UNAVAILABLE|high demand|overloaded/i.test(error);
+  }
+  const record = error as { status?: unknown; code?: unknown; message?: unknown; error?: { code?: unknown; status?: unknown; message?: unknown } };
+  const status = Number(record.status ?? record.code ?? record.error?.code);
+  if (status === 503) return true;
+  const rpcStatus = String(record.error?.status ?? (typeof record.status === "string" ? record.status : "")).trim();
+  if (rpcStatus === "UNAVAILABLE") return true;
+  const statusText = `${String(record.status ?? "")} ${String(record.error?.status ?? "")} ${String(record.message ?? "")} ${String(record.error?.message ?? "")}`;
+  return /\b503\b|SERVICE_UNAVAILABLE|high demand|overloaded/i.test(statusText);
+}
+
+export function isGeminiModelNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return typeof error === "string" && /\b404\b|NOT_FOUND|models\/[^\s]+ is not found|no longer available to new users/i.test(error);
+  }
+  const record = error as { status?: unknown; code?: unknown; message?: unknown; error?: { code?: unknown; status?: unknown; message?: unknown } };
+  const status = Number(record.status ?? record.code ?? record.error?.code);
+  if (status === 404) return true;
+  const statusText = `${String(record.status ?? "")} ${String(record.error?.status ?? "")} ${String(record.message ?? "")} ${String(record.error?.message ?? "")}`;
+  return /\b404\b|NOT_FOUND|models\/[^\s]+ is not found|no longer available to new users/i.test(statusText);
 }
 
 type NormalizedPart =
@@ -29,6 +126,23 @@ type NormalizedPart =
 type NormalizedMessage = {
   role: string;
   content: string | NormalizedPart[];
+};
+
+export type GeminiClientLike = {
+  models: {
+    generateContent: (params: {
+      model: string;
+      contents: Content[];
+      config?: Record<string, unknown>;
+    }) => Promise<{
+      text?: string | null;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        totalTokenCount?: number;
+      };
+    }>;
+  };
 };
 
 function parseInlineDataPart(dataUrl: string): Part {
@@ -82,16 +196,20 @@ export async function invokeGeminiProvider(input: {
   maxTokens: number;
   responseFormat?: { type: "text" } | { type: "json_object" } | { type: "json_schema"; json_schema: { name: string; schema: Record<string, unknown>; strict?: boolean } };
   signal: AbortSignal;
+  env?: NodeJS.ProcessEnv;
+  clientFactory?: (apiKey: string) => GeminiClientLike;
+  onKeyFallback?: (info: { fromSlot: number; toSlot: number; fromEnvName: string; toEnvName: string }) => void;
+  onModelFallback?: (info: { fromModel: string; toModel: string }) => void;
 }): Promise<InvokeResult> {
-  const apiKey = (process.env.GEMINI_API_KEY ?? "").trim();
-  if (!apiKey || apiKey.length > 8192 || /[\r\n\0]/.test(apiKey)) {
+  const env = input.env ?? process.env;
+  const keySlots = getConfiguredGeminiKeySlots(env);
+  if (keySlots.length === 0) {
     throw new AIProviderError("unavailable");
   }
 
   const maxOutputTokens = Math.min(Math.max(1, input.maxTokens), AI_MAX_OUTPUT_TOKENS);
   const { systemInstruction, contents } = buildGeminiContents(input.messages);
 
-  const ai = new GoogleGenAI({ apiKey });
   const config: Record<string, unknown> = {
     maxOutputTokens,
     ...(systemInstruction ? { systemInstruction } : {}),
@@ -106,27 +224,104 @@ export async function invokeGeminiProvider(input: {
 
   markAiProviderStarted();
 
-  const abortPromise = new Promise<never>((_, reject) => {
-    if (input.signal.aborted) reject(new AIProviderError("timeout"));
-    input.signal.addEventListener("abort", () => reject(new AIProviderError("timeout")), { once: true });
-  });
+  const candidateModels = resolveGeminiModelCandidates(env);
+  const createClient = input.clientFactory ?? ((apiKey: string) => new GoogleGenAI({ apiKey }) as unknown as GeminiClientLike);
 
-  const geminiModel = (process.env.SERS_GEMINI_MODEL ?? "").trim() || "gemini-3.5-flash-lite";
+  let response: Awaited<ReturnType<GeminiClientLike["models"]["generateContent"]>> | undefined;
+  let resolvedModel = candidateModels[0]!;
+  let lastWasQuota = false;
+  let keyStartIndex = 0;
 
-  let response: Awaited<ReturnType<typeof ai.models.generateContent>>;
-  try {
-    response = await Promise.race([
-      ai.models.generateContent({
-        model: geminiModel,
-        contents,
-        config,
-      }),
-      abortPromise,
-    ]);
-  } catch (error) {
-    if (error instanceof AIProviderError) throw error;
-    if (input.signal.aborted) throw new AIProviderError("timeout");
-    throw new AIProviderError("unavailable");
+  outerModelLoop: for (let m = 0; m < candidateModels.length; m += 1) {
+    const activeModel = candidateModels[m]!;
+    resolvedModel = activeModel;
+
+    for (let i = keyStartIndex; i < keySlots.length; i += 1) {
+      const slot = keySlots[i]!;
+      if (input.signal.aborted) {
+        throw new AIProviderError("timeout");
+      }
+
+      let onAbort: (() => void) | undefined;
+      const abortPromise = new Promise<never>((_, reject) => {
+        if (input.signal.aborted) {
+          reject(new AIProviderError("timeout"));
+          return;
+        }
+        onAbort = () => reject(new AIProviderError("timeout"));
+        input.signal.addEventListener("abort", onAbort, { once: true });
+      });
+
+      try {
+        const ai = createClient(slot.key);
+        response = await Promise.race([
+          ai.models.generateContent({
+            model: activeModel,
+            contents,
+            config,
+          }),
+          abortPromise,
+        ]);
+        lastWasQuota = false;
+        break outerModelLoop;
+      } catch (error) {
+        if (error instanceof AIProviderError) {
+          if (error.kind === "timeout") throw error;
+          throw error;
+        }
+        if (input.signal.aborted) throw new AIProviderError("timeout");
+
+        if (isGeminiQuotaOrRateLimitError(error)) {
+          lastWasQuota = true;
+          const nextSlot = keySlots[i + 1];
+          if (nextSlot) {
+            input.onKeyFallback?.({
+              fromSlot: slot.slotIndex,
+              toSlot: nextSlot.slotIndex,
+              fromEnvName: slot.envName,
+              toEnvName: nextSlot.envName,
+            });
+            continue;
+          }
+          throw new AIProviderError("rate_limited");
+        }
+
+        if (isGeminiModelNotFoundError(error)) {
+          const nextModel = candidateModels[m + 1];
+          if (nextModel) {
+            input.onModelFallback?.({
+              fromModel: activeModel,
+              toModel: nextModel,
+            });
+            keyStartIndex = i;
+            continue outerModelLoop;
+          }
+          throw new AIProviderError("unavailable");
+        }
+
+        if (isGeminiTransientOverloadError(error)) {
+          const nextSlot = keySlots[i + 1];
+          if (nextSlot) {
+            input.onKeyFallback?.({
+              fromSlot: slot.slotIndex,
+              toSlot: nextSlot.slotIndex,
+              fromEnvName: slot.envName,
+              toEnvName: nextSlot.envName,
+            });
+            continue;
+          }
+          throw new AIProviderError("unavailable");
+        }
+
+        throw new AIProviderError("unavailable");
+      } finally {
+        if (onAbort) input.signal.removeEventListener("abort", onAbort);
+      }
+    }
+  }
+
+  if (!response) {
+    throw new AIProviderError(lastWasQuota ? "rate_limited" : "unavailable");
   }
 
   const text = (response.text ?? "").trim();
@@ -142,12 +337,12 @@ export async function invokeGeminiProvider(input: {
     ? { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens }
     : undefined;
 
-  recordAiProviderResult({ model: geminiModel, usage });
+  recordAiProviderResult({ model: resolvedModel, usage });
 
   return {
     id: `gemini_${Date.now().toString(36)}`,
     created: Math.floor(Date.now() / 1000),
-    model: geminiModel,
+    model: resolvedModel,
     choices: [
       {
         index: 0,

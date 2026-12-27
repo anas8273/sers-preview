@@ -3,14 +3,15 @@
  * ✅ Real tRPC auth.register backend call
  * ✅ Password strength + terms (no social icons — only on login page)
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { useAuth } from '@/_core/hooks/useAuth';
 import { trpc } from '@/lib/trpc';
+import { readSafeReturnToFromSearch } from '@/pages/LoginPage';
 import {
   GraduationCap, Mail, Lock, Eye, EyeOff, Loader2, UserPlus,
-  ArrowRight, User, ShieldCheck, CheckCircle2, Home,
+  User, ShieldCheck, CheckCircle2, Home,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -22,7 +23,19 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [accepted, setAccepted] = useState(false);
 
+  const returnTo = readSafeReturnToFromSearch(
+    typeof window !== 'undefined' ? window.location.search : '',
+  );
+  const loginHref =
+    returnTo === '/' ? '/login' : `/login?returnTo=${encodeURIComponent(returnTo)}`;
+
   const registerMutation = trpc.auth.register.useMutation();
+
+  useEffect(() => {
+    if (!authLoading && isAuthenticated) {
+      navigate(returnTo);
+    }
+  }, [authLoading, isAuthenticated, navigate, returnTo]);
 
   if (authLoading) {
     return (
@@ -31,7 +44,7 @@ export default function RegisterPage() {
       </main>
     );
   }
-  if (isAuthenticated) { navigate('/'); return null; }
+  if (isAuthenticated) return null;
 
   const updateField = (key: keyof typeof form, value: string) =>
     setForm(prev => ({ ...prev, [key]: value }));
@@ -58,10 +71,10 @@ export default function RegisterPage() {
         return;
       }
 
-      toast.success('تم إنشاء الحساب بنجاح! 🎉', { description: 'جاري التوجيه...' });
+      toast.success('تم إنشاء الحساب بنجاح', { description: 'جاري التوجيه...' });
       try { sessionStorage.setItem('sers_fresh_registration_v1', '1'); } catch { /* ignore */ }
       await refresh();
-      navigate('/');
+      navigate(returnTo);
     } catch (err: any) {
       toast.error('خطأ في إنشاء الحساب', { description: err.message || 'حاول مرة أخرى' });
     } finally {
@@ -69,7 +82,7 @@ export default function RegisterPage() {
     }
   };
 
-  const inputClass = "w-full pr-10 pl-4 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all";
+  const inputClass = "min-h-11 w-full pr-10 pl-4 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all";
 
   const pwStrength = form.password.length === 0 ? 0 : form.password.length < 6 ? 1 : form.password.length < 10 ? 2 : /[A-Z]/.test(form.password) && /\d/.test(form.password) ? 4 : 3;
   const pwColors = ['', 'bg-red-500', 'bg-amber-500', 'bg-teal-500', 'bg-green-500'];
@@ -114,27 +127,27 @@ export default function RegisterPage() {
 
             <form onSubmit={handleRegister} className="space-y-3">
               <div className="group">
-                <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>الاسم الكامل</label>
+                <label htmlFor="reg-name" className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>الاسم الكامل</label>
                 <div className="relative">
                   <User className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
-                  <input type="text" value={form.name} onChange={(e) => updateField('name', e.target.value)} placeholder="أدخل اسمك الكامل" className={inputClass} autoComplete="name" />
+                  <input id="reg-name" type="text" value={form.name} onChange={(e) => updateField('name', e.target.value)} placeholder="أدخل اسمك الكامل" className={inputClass} autoComplete="name" />
                 </div>
               </div>
 
               <div className="group">
-                <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>البريد الإلكتروني</label>
+                <label htmlFor="reg-email" className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>البريد الإلكتروني</label>
                 <div className="relative">
                   <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
-                  <input type="email" value={form.email} onChange={(e) => updateField('email', e.target.value)} placeholder="example@email.com" className={inputClass} dir="ltr" autoComplete="email" />
+                  <input id="reg-email" type="email" value={form.email} onChange={(e) => updateField('email', e.target.value)} placeholder="example@email.com" className={inputClass} dir="ltr" autoComplete="email" />
                 </div>
               </div>
 
               <div className="group">
-                <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>كلمة المرور</label>
+                <label htmlFor="reg-password" className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>كلمة المرور</label>
                 <div className="relative">
                   <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
-                  <input type={showPassword ? 'text' : 'password'} value={form.password} onChange={(e) => updateField('password', e.target.value)} placeholder="6 أحرف على الأقل" className="w-full pr-10 pl-12 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="new-password" />
-                  <button type="button" aria-label="إظهار أو إخفاء كلمة المرور" onClick={() => setShowPassword(!showPassword)} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
+                  <input id="reg-password" type={showPassword ? 'text' : 'password'} value={form.password} onChange={(e) => updateField('password', e.target.value)} placeholder="6 أحرف على الأقل" className="min-h-11 w-full pr-10 pl-12 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="new-password" />
+                  <button type="button" aria-label={showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"} onClick={() => setShowPassword(!showPassword)} className="absolute left-1 top-1/2 -translate-y-1/2 inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
@@ -143,16 +156,16 @@ export default function RegisterPage() {
                     <div className="flex-1 h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
                       <div className={`h-full ${pwColors[pwStrength]} rounded-full transition-all duration-300`} style={{ width: `${pwStrength * 25}%` }} />
                     </div>
-                    <span className="text-[9px] text-gray-500 dark:text-gray-400 font-medium whitespace-nowrap">{pwLabels[pwStrength]}</span>
+                    <span className="text-[10px] text-gray-600 dark:text-gray-400 font-medium whitespace-nowrap">{pwLabels[pwStrength]}</span>
                   </div>
                 )}
               </div>
 
               <div className="group">
-                <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>تأكيد كلمة المرور</label>
+                <label htmlFor="reg-confirm" className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1" style={{ fontFamily: "'Tajawal', sans-serif" }}>تأكيد كلمة المرور</label>
                 <div className="relative">
                   <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
-                  <input type="password" value={form.confirm} onChange={(e) => updateField('confirm', e.target.value)} placeholder="أعد كتابة كلمة المرور" className={inputClass} dir="ltr" autoComplete="new-password" />
+                  <input id="reg-confirm" type="password" value={form.confirm} onChange={(e) => updateField('confirm', e.target.value)} placeholder="أعد كتابة كلمة المرور" className={inputClass} dir="ltr" autoComplete="new-password" />
                   {form.confirm.length > 0 && (
                     <div className="absolute left-3 top-1/2 -translate-y-1/2">
                       {form.password === form.confirm
@@ -165,24 +178,24 @@ export default function RegisterPage() {
 
               <div className="flex items-start gap-2 pt-1">
                 <input type="checkbox" id="terms" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} className="w-4 h-4 mt-0.5 rounded border-gray-300 dark:border-gray-600 text-teal-600 focus:ring-teal-500/30 cursor-pointer" />
-                <label htmlFor="terms" className="text-[11px] text-gray-500 dark:text-gray-400 cursor-pointer leading-relaxed">
-                  أوافق على <span className="text-teal-600 dark:text-teal-400 font-medium">شروط الاستخدام</span> و<span className="text-teal-600 dark:text-teal-400 font-medium">سياسة الخصوصية</span>
+                <label htmlFor="terms" className="text-xs text-gray-600 dark:text-gray-400 cursor-pointer leading-relaxed">
+                  أوافق على <span className="text-teal-700 dark:text-teal-400 font-medium">شروط الاستخدام</span> و<span className="text-teal-700 dark:text-teal-400 font-medium">سياسة الخصوصية</span>
                 </label>
               </div>
 
-              <Button type="submit" disabled={loading} className="w-full py-3 bg-gradient-to-l from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-teal-600/25 active:scale-[0.98] transition-all">
+              <Button type="submit" disabled={loading} className="min-h-11 w-full py-3 bg-gradient-to-l from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-teal-600/25 active:scale-[0.98] transition-all">
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
                 إنشاء الحساب
               </Button>
             </form>
 
-            <p className="text-center text-xs text-gray-500 dark:text-gray-400 mt-4" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+            <p className="text-center text-xs text-gray-600 dark:text-gray-400 mt-4" style={{ fontFamily: "'Tajawal', sans-serif" }}>
               لديك حساب بالفعل؟{' '}
-              <button onClick={() => navigate('/login')} className="text-teal-600 dark:text-teal-400 hover:text-teal-700 font-bold transition-colors">تسجيل الدخول</button>
+              <button type="button" onClick={() => navigate(loginHref)} className="inline-flex min-h-11 items-center px-1 text-teal-700 dark:text-teal-400 hover:text-teal-800 font-bold transition-colors">تسجيل الدخول</button>
             </p>
           </div>
 
-          <button onClick={() => navigate('/')} className="flex items-center justify-center gap-1.5 mx-auto mt-4 text-xs text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors">
+          <button type="button" onClick={() => navigate('/')} className="min-h-11 flex items-center justify-center gap-1.5 mx-auto mt-3 px-3 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors">
             <Home className="w-3.5 h-3.5" />
             العودة للصفحة الرئيسية
           </button>

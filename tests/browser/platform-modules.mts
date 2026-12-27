@@ -486,7 +486,7 @@ test("end-to-end browser verification of PR #43-#46 platform modules at 360px mo
       await clickButtonContaining("ملخص الشواهد");
       await visible("التقدير الذاتي الموزون 5.00 من 5");
       await clickButtonContaining("حفظ");
-      await visible("تم حفظ البيانات في السحابة");
+      await visible("تم حفظ البيانات والصور في السحابة ومزامنتها بنجاح!");
       await page.locator("::-p-text(التنويع في استراتيجيات التدريس)").click();
       await page.click('button[aria-label="تقدير ذاتي 4 من 5"]');
       await clickButtonContaining("العودة للبنود");

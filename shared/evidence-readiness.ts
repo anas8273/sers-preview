@@ -1,3 +1,5 @@
+import { validateEvidenceForExecution } from "./performance-evidence-coverage";
+
 export type WorkAssetRole = "execution_proof" | "supporting_material";
 export type AssetScanStatus = "clean" | "pending" | "rejected" | "not_applicable";
 export type AssetVerificationStatus = "pending_review" | "verified" | "rejected_relevance";
@@ -54,6 +56,9 @@ export type EvidenceReadinessAssetInput = {
   kind: "file" | "link" | "text";
   title?: string | null;
   role?: string | null;
+  externalUrl?: string | null;
+  text?: string | null;
+  status?: string | null;
   scanStatus?: AssetScanStatus | null;
   verificationStatus?: AssetVerificationStatus | null;
   verifiedByName?: string | null;
@@ -132,7 +137,37 @@ export function evaluateWorkReadiness(input: EvaluateWorkReadinessInput): WorkRe
   const verifiedCount = assets.filter(a => a.verificationStatus === "verified").length;
   const rejectedCount = assets.filter(a => a.verificationStatus === "rejected_relevance").length;
   const pendingCount = linkedAssetCount - verifiedCount - rejectedCount;
-  const executionProofCount = assets.filter(a => normalizeWorkAssetRole(a.role) === "execution_proof").length;
+  const executionProofCount = assets.filter(a => {
+    if (normalizeWorkAssetRole(a.role) !== "execution_proof") return false;
+    if (a.verificationStatus === "rejected_relevance") return false;
+    if (a.kind === "file" && a.scanStatus === "rejected") return false;
+    if (
+      a.kind !== "file" ||
+      a.status ||
+      a.externalUrl !== undefined ||
+      a.text !== undefined ||
+      a.title !== undefined
+    ) {
+      const check = validateEvidenceForExecution({
+        type: a.kind,
+        link: a.externalUrl ?? undefined,
+        uploadedUrl: a.externalUrl ?? undefined,
+        text: a.text ?? a.title ?? undefined,
+        fileName: a.kind === "file" ? (a.title ?? undefined) : undefined,
+        status: a.status ?? undefined,
+        verificationStatus: a.verificationStatus ?? undefined,
+        materialRole: "execution_proof",
+        countsAsExecutionProof: true,
+        applied: true,
+        executionDate: a.observedAt ?? undefined,
+        ...(a.kind === "file"
+          ? { artifactOrigin: "owned_upload" as const, serverAssetId: a.id }
+          : {}),
+      });
+      if (!check.eligibleForExecutionReadiness) return false;
+    }
+    return true;
+  }).length;
   const supportingCount = linkedAssetCount - executionProofCount;
   const hasSecurityRejection = assets.some(a => a.kind === "file" && a.scanStatus === "rejected");
   const allFilesClean = assets
