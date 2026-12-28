@@ -298,12 +298,12 @@ export default function SersCopilotDrawer() {
 
   const dockPositionClass =
     dock === "top-left"
-      ? "top-2.5 left-3 bottom-auto lg:top-16"
+      ? "top-2.5 left-3 bottom-auto lg:top-auto lg:bottom-5 lg:left-5"
       : dock === "bottom-right"
         ? hasDesktopSidebar
           ? "bottom-20 right-3 left-auto lg:bottom-6 lg:right-[19rem]"
           : "bottom-20 right-3 left-auto lg:bottom-6"
-        : "bottom-20 left-3 lg:bottom-6";
+        : "bottom-20 left-3 lg:bottom-5 lg:left-5";
 
   const ask = async (e: React.FormEvent) => {
     e.preventDefault();

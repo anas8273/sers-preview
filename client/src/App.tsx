@@ -80,6 +80,11 @@ const ClassToolsPage = lazy(() => import("./pages/ClassToolsPage"));
 // v8.1-S7 — School Health (`SCH-HEALTH`) workspace & public parent QR forms
 const SchoolHealthPage = lazy(() => import("./pages/SchoolHealthPage"));
 const PublicHealthQrPage = lazy(() => import("./pages/PublicHealthQrPage"));
+// v8.1-S8 — PE & School Sports (`PE-SPORTS`), Teacher Daily Toolkit, 7 Free Viral Tools & Dynamic QR Portfolio
+const PeSportsPage = lazy(() => import("./pages/PeSportsPage"));
+const TeacherToolkitPage = lazy(() => import("./pages/TeacherToolkitPage"));
+const PublicViralToolsPage = lazy(() => import("./pages/PublicViralToolsPage"));
+const PublicPortfolioSharePage = lazy(() => import("./pages/PublicPortfolioSharePage"));
 
 function LoadingFallback() {
   return (
@@ -144,6 +149,10 @@ function Router() {
         <Route path={"/support/health"} component={SchoolHealthPage} />
         <Route path={"/p/health-intake/:token"} component={PublicHealthQrPage} />
         <Route path={"/p/vaccination/:token"} component={PublicHealthQrPage} />
+        <Route path={"/support/pe-sports"} component={PeSportsPage} />
+        <Route path={"/teaching/toolkit"} component={TeacherToolkitPage} />
+        <Route path={"/tools"} component={PublicViralToolsPage} />
+        <Route path={"/p/portfolio/:token"} component={PublicPortfolioSharePage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />
@@ -213,7 +222,8 @@ function AppChrome() {
     location.startsWith("/shared-exam/") ||
     location.startsWith("/exam/") ||
     location.startsWith("/p/health-intake/") ||
-    location.startsWith("/p/vaccination/")
+    location.startsWith("/p/vaccination/") ||
+    location.startsWith("/p/portfolio/")
   ) {
     return null;
   }

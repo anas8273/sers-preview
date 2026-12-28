@@ -193,6 +193,22 @@
       "title": "استمارة موافقة التطعيم المدرسي لولي الأمر"
     },
     {
+      "path": "/support/pe-sports",
+      "title": "منظومة التربية البدنية والرياضة المدرسية"
+    },
+    {
+      "path": "/teaching/toolkit",
+      "title": "حقيبة المعلم اليومية ومشاركة الملف"
+    },
+    {
+      "path": "/tools",
+      "title": "7 أدوات مجانية للمعلمين والطلاب"
+    },
+    {
+      "path": "/p/portfolio/:token",
+      "title": "ملف الإنجاز التفاعلي عبر QR"
+    },
+    {
       "path": "/performance-evidence"
     },
     {

@@ -1,75 +1,76 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T08:42:00Z",
+  "updatedAt": "2026-12-28T09:37:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
   "databaseEngine": "mysql:8.4",
   "mysqlContainerName": "sers-qa-mysql",
   "lastMergedTag": "v8.0.0",
-  "milestoneTag": "v8.1-s7",
-  "lastMergedPr": 62,
-  "lastMergedCommit": "f06407a",
-  "activeSprint": "v8.1-S7",
-  "activeBranch": "feat/v8.1-s7",
+  "milestoneTag": "v8.1-s8",
+  "lastMergedPr": 63,
+  "lastMergedCommit": "a2b251d",
+  "activeSprint": "v8.1-S8",
+  "activeBranch": "feat/v8.1-s8",
   "activeSprintStatus": "completed",
   "verificationCheckpoint": {
     "round": 2,
-    "verifierAgent": "s7-verifier",
+    "verifierAgent": "s8-verifier",
     "verdict": "PASS (0 blockers, 0 majors, 0 minors)",
-    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 117/120 live-wired / orphaned=0)",
-    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB & dist/index.js = 5.1 MB, 130 PWA precache entries; Vitest 202 passed files / 2,059 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S7 suites 4/4 files / 49/49 tests PASS)",
-    "pdplAndHealthSafetyGates": "PASS (AES-256-GCM per-org HKDF student_identity_vault with audit-logged decrypt; LOG-09/11 0 diagnosis leak across safety badges, anonymous canteen allergen notices, overview, inventory & PDFs; authoritative server-clock 409 CONFLICT HLT-INV expiry lock + inline expired_disposal; canteen م ن 107 auto-escalation to SAFE-LOG; 14 live SERS-HLT-01..14 smart docs -> 83 total live docs)",
-    "databaseSchemaMigration": "PASS (migration 0038_v8_s7_school_health added 13 tables -> 95 Drizzle schema tables / 96 total MySQL tables incl. __drizzle_migrations, 41 remaining to 136-table ceiling, 0 Drizzle drift)",
-    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across all 4 areas: 0 console errors, 0 unload warnings, 0 horizontal overflow on 1440/768/390, KS-07 11s executive PDF downloaded 279,497 bytes in 0.41s, mobile zero-login /p/health-intake/:token submitted STU-57-0001, fake mock health tab eliminated on /modules/specialist)",
+    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 119/122 live-wired / orphaned=0)",
+    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB; Vitest 206 passed files / 2,102 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S8 suites 4/4 files / 53/53 tests PASS)",
+    "peSportsAndToolkitGates": "PASS (PE-SPORTS live 409 PE_MEDICAL_EXEMPTION_BLOCKED + safe roles + 403 PE_BMI_LEADERBOARD_FORBIDDEN Zero Body-Shaming ban + atomic field injury -> health_clinic_visits + SAFE-LOG + court/referee double-booking lock & active-org referee guard; 10 live SERS-SUP-01..10 docs -> 93 total live smart docs across 10 domains; Teacher Toolkit M-02/03/05/13 & C-01..08 with 126 phrases, voice grade parser, active-org membership guard, 3-view dynamic QR portfolio with atomic scan counter; 7 free zero-login viral tools at /tools KS-11 with commercial-only headers & PDPL/rate-limit print guard)",
+    "databaseSchemaMigration": "PASS (migration 0039_v8_s8_pe_sports_tools added 11 tables -> 106 Drizzle schema tables / 107 total MySQL tables incl. __drizzle_migrations, 30 remaining to 136-table ceiling, 0 Drizzle drift, clean 0000..0039 fresh MySQL 8.4 apply)",
+    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across all 5 areas: 0 console errors, 0 unload warnings, 0 failed requests, 0 horizontal overflow on 1440/768/390 across /tools, /support/pe-sports, /teaching/toolkit, /p/portfolio/:token; 6-col brochure PDF 73,163 B & weekly plan PDF 55,340 B downloaded; live scan counter incremented مسحة واحدة -> مسحتان; SersCopilotDrawer desktop dock moved to bottom-left lg:top-auto lg:bottom-5 lg:left-5)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 38,
-    "tag": "0038_v8_s7_school_health",
-    "sqlFile": "drizzle/0038_v8_s7_school_health.sql",
-    "snapshotFile": "drizzle/meta/0038_snapshot.json",
-    "tablesCount": 95,
-    "mysqlTablesInclMigrations": 96,
-    "tablesAdded": 13,
+    "idx": 39,
+    "tag": "0039_v8_s8_pe_sports_tools",
+    "sqlFile": "drizzle/0039_v8_s8_pe_sports_tools.sql",
+    "snapshotFile": "drizzle/meta/0039_snapshot.json",
+    "tablesCount": 106,
+    "mysqlTablesInclMigrations": 107,
+    "tablesAdded": 11,
     "columnsAdded": 0,
-    "remainingBudgetTo136": 41
+    "remainingBudgetTo136": 30
   },
   "tracks": {
     "trackA": {
-      "agent": "s7-health-schema-vault",
+      "agent": "s8-pe-schema-api",
       "scope": [
-        "shared/school-health-contracts.ts: 16 canonical conditions (HC-01..HC-16), 30+ MoE Canteen م ن 107 checklist items, 25 named Joint-Plan 1448H (MoE+MoH) programs, 5 committee minute templates, 14 ETEC/Health standard links, and PDPL zero-diagnosis leak sanitizer/detector",
-        "drizzle/school-health.ts + migration 0038_v8_s7_school_health.sql (+13 tables -> 95 Drizzle schema / 96 MySQL tables, 0 drift) & drizzle/schema.ts re-export",
-        "server/v8-health-vault.ts: per-org HKDF AES-256-GCM envelope encryption, role-gated decrypt with immutable audit_logs entry, PDPL zero-diagnosis assertions; server/routers.ts registration",
-        "server/v8-s7-health-vault.test.ts (12/12 PASS on live MySQL 8.4; DATABASE_URL-gated)"
+        "shared/pe-sports-contracts.ts + drizzle/pe-sports.ts + migration 0039_v8_s8_pe_sports_tools.sql (+11 tables -> 106 Drizzle schema / 107 MySQL tables, 0 drift) & drizzle/schema.ts re-export",
+        "server/v8-pe-sports-router.ts: live student_safety_badges 409 PE_MEDICAL_EXEMPTION_BLOCKED (0 diagnosis leak) + safe roles, 403 PE_BMI_LEADERBOARD_FORBIDDEN Zero Body-Shaming ban, court/referee 409 double-booking lock + active-org refereeUserId membership guard, weather postponement active-member recipient filter, atomic field injury -> health_clinic_visits (sourceModule: PE-SPORTS) + SAFE-LOG escalation, equipment loan/return tracking",
+        "shared/smart-documents-catalog.ts: upgraded 10 SERS-SUP-01..10 docs to live status (93 total live smart docs across 10 domains); server/routers.ts registration",
+        "server/v8-s8-pe-sports.test.ts (11/11 PASS on live MySQL 8.4)"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s7-health-api-docs",
+      "agent": "s8-daily-certs-api",
       "scope": [
-        "server/v8-school-health-router.ts: anonymized overview, 16-condition QR intake & vaccination consent campaigns (public rate-limited), non-diagnostic safety badges & anonymous canteen allergen notices, clinical vault reveal, clinic visits with 7d/72h pattern alerts, 3-day PHC referral SLA, canteen م ن 107 auto-escalation to SAFE-LOG, HLT-INV authoritative server-clock 409 CONFLICT expiry lock & org-scoped clinicVisitId check, 25 Joint-Plan 1448H programs & 5 committee minutes",
-        "shared/smart-documents-catalog.ts: upgraded all 14 SERS-HLT-01..14 docs to live status (83 total live smart docs)",
-        "server/v8-s7-school-health.test.ts (11/11 PASS on live MySQL 8.4 covering LOG-09/11, 409 lock, SAFE-LOG escalation, cross-org IDOR)"
+        "shared/teacher-toolkit-2026.ts: Teacher Daily & Achievement Toolkit contracts (M-02/03/05/13 & C-01..08, 126 phrases, Arabic voice grade parser, weekly plans, tracking sheets, Saudi teacher license tracker, WhatsApp positive cards, 3-view dynamic QR portfolio) + 7 free viral tools (KS-11)",
+        "server/v8-teacher-toolkit-router.ts: teacherToolkitRouter & viralToolsRouter with strict active-org membership guard (eq(memberships.status, 'active')), per-user IDOR isolation, atomic qrScanCount + 1 on portfolioShare.getPublic (revoked/expired -> NOT_FOUND, 0 PII leak), rate-limited commercial A4 PDF exports (headerMode: commercial, showMinistryLogo: false)",
+        "server/v8-s8-teacher-toolkit.test.ts (19/19 PASS on live MySQL 8.4)"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s7-health-docs-pdf",
+      "agent": "s8-pe-ui",
       "scope": [
-        "server/v8-health-pdf-renderer.ts: KS-07 11-second executive health readiness PDF (0.41s / 279,497 B, zero diagnosis PII guard), official Canteen م ن 107 checklist PDF with SAFE-LOG escalation stamp, Health Committee Minute PDF (5 types), and 1-page printable Parent QR Poster PDF",
-        "server/v8-s7-health-pdf.test.ts (10/10 PASS via real Puppeteer + pdftotext zero-diagnosis verification)"
+        "client/src/pages/PeSportsPage.tsx (/support/pe-sports) & client/src/components/pe/*: 5-tab luxury Saudi RTL workspace (PeTournamentsTab, PeFitnessTab, PeInjuriesTab, PeEquipmentTab, PeDocsStandardsTab) with 409 medical exemption lock + safe roles, Zero Body-Shaming banner, atomic clinic + SAFE-LOG field injury escalation, equipment custody, and 10 live SUP docs",
+        "Registered /support/pe-sports, /teaching/toolkit, /p/portfolio/:token, and /tools across App.tsx, PrivateWorkspace.tsx, WorkspaceShell.tsx (preserving 7+3 nav), manus-routes.json, Home.tsx, and TeacherStudioPage.tsx",
+        "client/src/components/pe/v8-s8-pe-ui.test.ts (12/12 PASS)"
       ],
       "status": "completed"
     },
     "trackD": {
-      "agent": "s7-health-ui",
+      "agent": "s8-toolkit-viral-ui",
       "scope": [
-        "client/src/pages/SchoolHealthPage.tsx (/support/health) & client/src/components/health/*: 7-tab luxury Saudi RTL workspace (Overview/Patterns, 16-Condition QR & Badges, Clinic & PHC Referrals, Canteen م ن 107 & SAFE-LOG, HLT-INV Inventory with 409 lock & inline expired_disposal, Joint-Plan 1448H / Vaccination / 5 Minutes / KS-07 11s PDF, 14 Smart Docs & 14 Standards)",
-        "client/src/pages/PublicHealthQrPage.tsx: mobile-first zero-login /p/health-intake/:token & /p/vaccination/:token parent QR forms with PDPL encryption assurance",
-        "client/src/pages/Modules/SpecialistModulesPage.tsx: eliminated fake HC-1/HC-2 mock health tab and wired live trpc.schoolHealth.overview + /support/health CTA; updated App.tsx, PrivateWorkspace.tsx, WorkspaceShell.tsx, manus-routes.json",
-        "client/src/components/health/v8-s7-health-ui.test.ts (16/16 PASS)"
+        "client/src/pages/TeacherToolkitPage.tsx (/teaching/toolkit) & client/src/components/toolkit/*: WeeklyPlanTab, TrackingSheetTab, LicenseTrackerTab, PhraseBankTab (126 phrases), WhatsappCardsTab, VoiceAndShareTab (voice grade parser + 3-view QR share)",
+        "client/src/pages/PublicPortfolioSharePage.tsx (/p/portfolio/:token) & PublicPortfolioViewer: zero-login 3-view dynamic QR portfolio with live atomic scan counter",
+        "client/src/pages/PublicViralToolsPage.tsx (/tools) & ViralToolsHubContent: 7 free zero-login viral tools (KS-11) with commercial-only fallback header and strict PDPL/rate-limit print guard; SersCopilotDrawer.tsx desktop bottom-left polish (lg:top-auto lg:bottom-5 lg:left-5)",
+        "client/src/components/toolkit/v8-s8-toolkit-ui.test.ts (11/11 PASS)"
       ],
       "status": "completed"
     }
@@ -81,14 +82,15 @@
     "v8.0-S4 merged via PR #60 at ced7c9c: 7+3 <WorkspaceShell>, Ctrl+K Arabic-normalized search, P0-03 PWA chunk recovery + <4 KB dist/public/index.html (2,981 B, 0 unload warnings), /status & /super-admin live-wired on 0034 tables, ReviewsHub RTL split workbench, Home ETEC readiness & PerformanceEvidence decomposition (baselineDebt 48 -> 44, 105/108 live-wired)",
     "v8.0-S5 (v8.0.0 GA milestone) merged via PR #61 at e825243 (local tag v8.0.0): Saudi legal suite, VAT-inclusive 2026 store (0-3,450 SAR), PDPL Privacy Center + commercial School Quote PDF (0036_v8_s5_privacy_quotes -> 77 Drizzle / 78 MySQL tables), and isolated /demo + M-08 30s tours (1,981 Vitest passed, 149/149 live MySQL 8.4 tests, dist/public/index.html = 3,082 B, 6/6 CI GREEN)",
     "v8.1-S6 merged via PR #62 at f06407a: SERS-OMR 100% local CV scanner (LOG-19 100.00% on 100 degraded sheets / 2,625 Qs / 11,875 bubbles / 0 WASM Mat leaks), KS-10 Item Analysis + DIAG-PAIR, C-12 Essay Assist with mandatory teacher confirmation, M-11 Qudrat/Tahsili + commercial PDF, M-14 offline Class Tools, migration 0037_v8_s6_omr_teaching (+5 tables -> 82 Drizzle / 83 MySQL tables, 2,024 Vitest passed, 48/48 live MySQL 8.4 S6 tests, 6/6 CI GREEN)",
-    "v8.1-S7 completed on feat/v8.1-s7 (PR #63): SCH-HEALTH complete module — migration 0038_v8_s7_school_health (+13 tables -> 95 Drizzle / 96 MySQL tables), 14 live SERS-HLT-01..14 smart docs (83 total live docs), AES-256-GCM identity vault, LOG-09/11 0 diagnosis leak, 409 HLT-INV expiry lock, canteen م ن 107 auto-escalation to SAFE-LOG, 25 Joint-Plan 1448H programs + vaccination QR + 5 committee minutes + KS-07 11s executive PDF (279,497 B in 0.41s), 2,059 Vitest passed, 49/49 live MySQL 8.4 S7 tests, live /browser QA PASS across 1440/768/390",
+    "v8.1-S7 merged via PR #63 at a2b251d: SCH-HEALTH complete module — migration 0038_v8_s7_school_health (+13 tables -> 95 Drizzle / 96 MySQL tables), 14 live SERS-HLT-01..14 smart docs (83 total live docs), AES-256-GCM identity vault, LOG-09/11 0 diagnosis leak, 409 HLT-INV expiry lock, canteen م ن 107 auto-escalation to SAFE-LOG, 25 Joint-Plan 1448H programs + vaccination QR + 5 committee minutes + KS-07 11s executive PDF (279,497 B in 0.41s), 2,059 Vitest passed, 49/49 live MySQL 8.4 S7 tests, 6/6 CI GREEN",
+    "v8.1-S8 completed on feat/v8.1-s8 (PR #64): PE-SPORTS + 10 live SERS-SUP-01..10 docs (93 total live docs across 10 domains) + Teacher Toolkit M-02/03/05/13 & C-01..08 + 7 free viral tools /tools KS-11 — migration 0039_v8_s8_pe_sports_tools (+11 tables -> 106 Drizzle / 107 MySQL tables), 409 medical exemption lock + safe roles, 403 Zero Body-Shaming BMI ban, atomic field injury -> health_clinic_visits + SAFE-LOG, 126 phrases + voice grade parser + 3-view dynamic QR portfolio, 2,102 Vitest passed, 53/53 live MySQL 8.4 S8 tests, live /browser QA PASS across 1440/768/390, desktop SersCopilotDrawer bottom-left polish",
     "Atomic sub-PR pair reserved for v8.1-S10 (s10a/s10b)"
   ],
   "openDeferredMinors": [
     "v8.1+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
   ],
   "nextStep0Contracts": [
-    "v8.1-S8: Begin next v8.1 sprint off main on branch feat/v8.1-s8 building on v8.1-S7 SCH-HEALTH foundation",
+    "v8.1-S9: Begin next v8.1 sprint off main on branch feat/v8.1-s9 building on v8.1-S8 PE-SPORTS, Teacher Toolkit, and Viral Tools foundation",
     "v8.1+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
     "v8.1+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB, and drizzle-kit 0 drift green across all PRs"
   ]

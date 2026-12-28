@@ -98,7 +98,7 @@ describe("v8.1-S7 Catalog — All 14 SERS-HLT-* Smart Documents Live", () => {
   it("exposes all 14 SERS-HLT-01..14 blueprints as status='live' with zero forbidden terms", () => {
     const healthDocs = filterSmartDocumentsByDomainOrRole({ domain: "health_core" });
     expect(healthDocs).toHaveLength(14);
-    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(83);
+    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(93);
 
     for (let i = 1; i <= 14; i += 1) {
       const code = `SERS-HLT-${String(i).padStart(2, "0")}`;

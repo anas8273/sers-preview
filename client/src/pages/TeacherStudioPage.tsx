@@ -742,6 +742,97 @@ export default function TeacherStudioPage() {
           </a>
         </section>
 
+        {/* v8.1-S8 Daily Toolkit, 7 Free Teacher Tools & PE-SPORTS Discovery */}
+        <section
+          data-testid="studio-s8-discovery"
+          aria-label="حقيبة المعلم اليومية والأدوات المجانية والتربية البدنية"
+          className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3 print:hidden"
+        >
+          <a
+            href="/teaching/toolkit"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/teaching/toolkit");
+            }}
+            className="group flex min-w-0 flex-col justify-between rounded-2xl border border-[#0D5C46]/25 bg-white p-4 shadow-sm transition hover:border-[#0D5C46] hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#0D5C46]">
+                  حقيبة المعلم اليومية · M-02 / M-03
+                </span>
+                <BookOpen className="h-4 w-4 text-[#0D5C46]" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-sm font-black text-slate-950">
+                الخطة الأسبوعية وكشف المتابعة والرخصة المهنية
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                خطة أسبوعية A4، كشف متابعة، بطاقات واتساب، بنك ١٢٠+ عبارة، المراجع الصوتي وملف QR التفاعلي.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#0D5C46] group-hover:underline">
+              فتح حقيبة المعلم اليومية
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </a>
+
+          <a
+            href="/tools"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/tools");
+            }}
+            className="group flex min-w-0 flex-col justify-between rounded-2xl border border-[#C8A24B]/45 bg-gradient-to-l from-[#FFFDF7] to-amber-50/60 p-4 shadow-sm transition hover:border-[#C8A24B] hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full border border-[#C8A24B]/50 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#7A5710]">
+                  مجانية ١٠٠% بلا تسجيل · KS-11
+                </span>
+                <Sparkles className="h-4 w-4 text-[#9A6E14]" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-sm font-black text-slate-950">
+                7 أدوات مجانية للمعلمين
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                حاسبة الغياب ١٠%، مطوية ٦ أعمدة PDF، بطاقة صباح الخير، مولّد QR، محوّل هجري والنسبة الموزونة.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#7A5710] group-hover:underline">
+              افتح الأدوات المجانية الآن
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </a>
+
+          <a
+            href="/support/pe-sports"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/support/pe-sports");
+            }}
+            className="group flex min-w-0 flex-col justify-between rounded-2xl border border-emerald-200 bg-gradient-to-l from-emerald-50/70 to-white p-4 shadow-sm transition hover:border-[#0D5C46] hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0D5C46]">
+                  PE-SPORTS · ١٠ وثائق حية
+                </span>
+                <ClipboardCheck className="h-4 w-4 text-[#0D5C46]" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-sm font-black text-slate-950">
+                منظومة التربية البدنية والرياضة المدرسية
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                الدوري المدرسي، قفل الإعفاء الطبي بالأدوار الآمنة، اللياقة بلا تنمر، ربط إصابات الملعب وعهدة PE-INV.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#0D5C46] group-hover:underline">
+              فتح بوابة التربية البدنية
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </a>
+        </section>
+
         <aside className="mb-5 flex items-start gap-3 rounded-2xl border border-teal-200 bg-teal-50/80 p-3.5 text-xs text-teal-950 print:hidden">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
           <div className="space-y-1">

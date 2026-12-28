@@ -417,5 +417,7 @@ export {
 } from "./omr";
 
 export * from "./school-health";
+export * from "./pe-sports";
+
 
 

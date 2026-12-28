@@ -175,14 +175,14 @@ describe("v8.0-S3 Track A — Visual Themes (8), Layout Masters (5), Certificate
   });
 });
 
-describe("v8.0-S3 + v8.1-S7 — Smart Documents Catalog (83 Live / 136 Total Roadmap)", () => {
-  it("contains exact 83 live blueprints (incl. all 14 SERS-HLT) with exact per-domain counts and 136 total roadmap sum", () => {
-    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(83);
-    expect(listLiveSmartDocuments()).toHaveLength(83);
+describe("v8.0-S3 + v8.1-S7 + v8.1-S8 — Smart Documents Catalog (93 Live / 136 Total Roadmap)", () => {
+  it("contains exact 93 live blueprints (incl. 14 SERS-HLT & 10 SERS-SUP) with exact per-domain counts and 136 total roadmap sum", () => {
+    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(93);
+    expect(listLiveSmartDocuments()).toHaveLength(93);
 
     expect(SMART_DOCUMENTS_ROADMAP_COUNTS).toEqual({
-      batch1Live: 83,
-      batch2V81: 31,
+      batch1Live: 93,
+      batch2V81: 21,
       batch3V82: 22,
       totalTarget: 136,
     });
@@ -202,9 +202,10 @@ describe("v8.0-S3 + v8.1-S7 — Smart Documents Catalog (83 Live / 136 Total Roa
       safety_emergency: 5,
       health_core: 14,
       counseling_guidance: 6,
+      pe_sports_support: 10,
     };
 
-    expect(SMART_DOCUMENT_DOMAINS).toHaveLength(9);
+    expect(SMART_DOCUMENT_DOMAINS).toHaveLength(10);
     for (const domainMeta of SMART_DOCUMENT_DOMAINS) {
       const docs = filterSmartDocumentsByDomainOrRole({ domain: domainMeta.id });
       expect(docs, `domain ${domainMeta.id}`).toHaveLength(expectedDomainCounts[domainMeta.id]);
@@ -214,7 +215,7 @@ describe("v8.0-S3 + v8.1-S7 — Smart Documents Catalog (83 Live / 136 Total Roa
 
   it("enforces unique codes, valid roles (covering all 18 Saudi roles), valid themes/layouts/cert structures, and parametric fields", () => {
     const codes = SMART_DOCUMENTS_CATALOG_BATCH1.map(d => d.code);
-    expect(new Set(codes).size).toBe(83);
+    expect(new Set(codes).size).toBe(93);
 
     const validRoles = new Set<string>(CANONICAL_SAUDI_ROLE_IDS_18);
     const coveredRoles = new Set<string>();
