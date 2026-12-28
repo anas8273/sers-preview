@@ -919,6 +919,76 @@ export default function Home() {
             </div>
           </section>
 
+          {/* ═══ S8 Discovery Strip: 7 Free Teacher Tools (/tools), Daily Toolkit (/teaching/toolkit) & PE-SPORTS (/support/pe-sports) ═══ */}
+          <section
+            aria-label="أدوات المعلم المجانية واليومية والتربية البدنية"
+            data-testid="home-s8-discovery-strip"
+            className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+          >
+            <Link
+              href="/tools"
+              data-testid="home-free-tools-cta"
+              className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-[#C8A24A]/45 bg-gradient-to-l from-amber-50/70 via-white to-white p-3.5 text-right shadow-xs transition hover:border-[#C8A24A] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8A24A]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8A24A]/15 text-[#8A6110]">
+                  <Wrench className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    7 أدوات مجانية للمعلمين
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    حاسبة الغياب 10%، مطوية 6 أعمدة PDF، محوّل هجري والنسبة الموزونة — بلا تسجيل.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+
+            <Link
+              href="/teaching/toolkit"
+              data-testid="home-teacher-toolkit-cta"
+              className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-white p-3.5 text-right shadow-xs transition hover:border-[#0D5C46]/50 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0D5C46]/10 text-[#0D5C46]">
+                  <CalendarDays className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    حقيبة المعلم اليومية والشهادات
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    الخطة الأسبوعية، كشف المتابعة، بطاقات واتساب، بنك 120+ عبارة والرخصة المهنية.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+
+            <Link
+              href="/support/pe-sports"
+              data-testid="home-pe-sports-cta"
+              className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-gradient-to-l from-emerald-50/50 via-white to-white p-3.5 text-right shadow-xs transition hover:border-[#0D5C46]/50 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0D5C46] text-[#F3DFA2]">
+                  <Trophy className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    التربية البدنية والرياضة المدرسية
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    الدوري والأدوار الآمنة، اللياقة بلا تنمر، ربط إصابات الملعب بالعيادة وعهدة PE-INV.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+          </section>
+
           {/* ═══ Focused Quick-Access Strip (Unclipped Full-Wrapping Titles Across 1440 / 768 / 390) ═══ */}
           {!isSearching && (
             <section className="mt-4" data-testid="home-quick-catalog">

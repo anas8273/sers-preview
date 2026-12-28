@@ -526,10 +526,10 @@ describe("v8.0-S3 Track B — server/verify-router.ts & server/routers.ts live w
     const publicCaller = appRouter.createCaller(makePublicCtx("10.20.30.42"));
 
     const catalog = await publicCaller.smartDocs.listCatalog();
-    expect(catalog.totalCount).toBe(83);
+    expect(catalog.totalCount).toBe(93);
     expect(catalog.roadmapCounts).toEqual({
-      batch1Live: 83,
-      batch2V81: 31,
+      batch1Live: 93,
+      batch2V81: 21,
       batch3V82: 22,
       totalTarget: 136,
     });

@@ -44,11 +44,17 @@ export function isPrivateWorkspacePath(path: string) {
     path === "/school-quote" ||
     path.startsWith("/school-quote/") ||
     path === "/teaching" ||
-    path.startsWith("/teaching/") ||
+    (path.startsWith("/teaching/") &&
+      path !== "/teaching/toolkit" &&
+      !path.startsWith("/teaching/toolkit/")) ||
     path === "/p/health-intake" ||
     path.startsWith("/p/health-intake/") ||
     path === "/p/vaccination" ||
     path.startsWith("/p/vaccination/") ||
+    path === "/tools" ||
+    path.startsWith("/tools/") ||
+    path === "/p/portfolio" ||
+    path.startsWith("/p/portfolio/") ||
     /^\/(output|share|exam|shared-template)\//.test(path)
   );
 }

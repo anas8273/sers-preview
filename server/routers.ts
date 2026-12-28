@@ -139,6 +139,8 @@ import { schoolQuoteRouter } from "./school-quote";
 import { omrRouter } from "./v8-omr-router";
 import { teachingToolsRouter } from "./v8-teaching-tools-router";
 import { schoolHealthRouter } from "./v8-school-health-router";
+import { peSportsRouter } from "./v8-pe-sports-router";
+import { teacherToolkitRouter } from "./v8-teacher-toolkit-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2062,6 +2064,10 @@ export const appRouter = router({
 
   // ─── v8.1-S7: School Health (SCH-HEALTH — 16-Condition QR, AES-256 Vault, Clinic/PHC, م ن 107, HLT-INV, 25 Joint Plan, KS-07) ───
   schoolHealth: schoolHealthRouter,
+
+  // ─── v8.1-S8: PE & School Sports (PE-SPORTS / PE-INV) + Daily Teacher Toolkit & Viral Free Tools ───
+  peSports: peSportsRouter,
+  teacherToolkit: teacherToolkitRouter,
 });
 
 export type AppRouter = typeof appRouter;
