@@ -145,6 +145,9 @@ import { schTimingRouter } from "./v8-sch-timing-router";
 import { paperlessRouter } from "./v8-parent-paperless-router";
 import { visitReadinessRouter } from "./v8-visit-simulation-router";
 import { voiceAuditRouter } from "./v8-voice-pdf-audit-router";
+import { ragKnowledgeRouter } from "./v8-rag-router";
+import { billingRouter } from "./v8-billing-router";
+import { enterpriseOpsRouter } from "./v8-enterprise-ops-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2080,6 +2083,11 @@ export const appRouter = router({
   paperless: paperlessRouter,
   visitReadiness: visitReadinessRouter,
   voiceAudit: voiceAuditRouter,
+
+  // ─── v8.1-S10b: Drive RAG 4 Stores (O009/GAP013) + Local PDPL Redaction/Face-Blur, Billing/ZATCA & Enterprise Governance ───
+  ragKnowledge: ragKnowledgeRouter,
+  billing: billingRouter,
+  enterpriseOps: enterpriseOpsRouter,
 });
 
 export type AppRouter = typeof appRouter;

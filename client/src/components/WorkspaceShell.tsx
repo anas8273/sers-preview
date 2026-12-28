@@ -149,7 +149,7 @@ export const WORKSPACE_PRIMARY_NAV_7: readonly WorkspaceNavItem<WorkspacePrimary
     shortLabel: "المتجر",
     path: "/store",
     description: "حزم القوالب وباقات المنصة",
-    aliases: ["/store", "/pricing", "/school-quote"],
+    aliases: ["/store", "/pricing", "/school-quote", "/billing"],
     section: "primary",
   },
 ] as const;
@@ -173,7 +173,7 @@ export const WORKSPACE_UTILITY_NAV_3: readonly WorkspaceNavItem<WorkspaceUtility
     shortLabel: "الحساب",
     path: "/account",
     description: "الهوية والعضويات والمدرسة",
-    aliases: ["/account", "/admin", "/super-admin"],
+    aliases: ["/account", "/account/setup-wizard", "/admin", "/super-admin"],
     section: "utility",
   },
   {

@@ -113,6 +113,10 @@
       "title": "خصوصية الحساب وحقوق البيانات"
     },
     {
+      "path": "/account/setup-wizard",
+      "title": "معالج تأسيس المدرسة في 30 دقيقة"
+    },
+    {
       "path": "/account",
       "title": "الحساب والمدرسة"
     },
@@ -247,6 +251,14 @@
     {
       "path": "/tools/pdf-audit",
       "title": "فحص ملفات PDF القديمة بالذكاء الاصطناعي وتوافق ETEC و PDPL"
+    },
+    {
+      "path": "/billing",
+      "title": "بوابة الفوترة والاشتراكات والفواتير الضريبية ZATCA وأرشيف فارس الدائم"
+    },
+    {
+      "path": "/support/ai-knowledge",
+      "title": "مركز المعرفة الذكية (Drive RAG) وحوكمة PDPL والتصدير والإتلاف التشفيري"
     },
     {
       "path": "/performance-evidence"
