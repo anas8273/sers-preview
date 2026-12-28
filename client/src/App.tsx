@@ -7,11 +7,12 @@ import ReportPdfActions from "./components/ReportPdfActions";
 import ReportShareActions from "./components/ReportShareActions";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { lazy, Suspense, useEffect } from "react";
-import BottomNav from "./components/BottomNav";
 import PrivateWorkspace from "./components/PrivateWorkspace";
+import WorkspaceShell from "./components/WorkspaceShell";
 import SersCopilotDrawer from "./components/SersCopilotDrawer";
 import CommandPalette from "./components/CommandPalette";
 import RoleOnboardingModal from "./components/RoleOnboardingModal";
+import { installPwaChunkRecovery } from "./lib/pwa-recovery";
 
 const Home = lazy(() => import("./pages/Home"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
@@ -26,6 +27,7 @@ const EvidenceLibrary = lazy(() => import("./pages/EvidenceLibrary"));
 const ReviewsHub = lazy(() => import("./pages/ReviewsHub"));
 const NotificationsHub = lazy(() => import("./pages/NotificationsHub"));
 const AccountHub = lazy(() => import("./pages/AccountHub"));
+const StatusSupportPage = lazy(() => import("./pages/StatusSupportPage"));
 const PerformanceEvidence = lazy(() => import("./pages/PerformanceEvidence"));
 const CertificateBuilder = lazy(() => import("./pages/CertificateBuilder"));
 const GradeAnalysis = lazy(() => import("./pages/GradeAnalysis"));
@@ -35,6 +37,7 @@ const SectionPage = lazy(() => import("./pages/SectionPage"));
 const SharedPortfolio = lazy(() => import("./pages/SharedPortfolio"));
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
 const TemplateManager = lazy(() => import("./pages/TemplateManager"));
+const SuperAdminConsolePage = lazy(() => import("./pages/SuperAdminConsolePage"));
 const SharedTemplate = lazy(() => import("./pages/SharedTemplate"));
 const Store = lazy(() => import("./pages/Store"));
 const PortfolioBuilder = lazy(() => import("./pages/PortfolioBuilder"));
@@ -82,6 +85,7 @@ function Router() {
         <Route path={"/studio"} component={TeacherStudioPage} />
         <Route path={"/forms/:slug"} component={OfficialFormsStudioPage} />
         <Route path={"/forms"} component={OfficialFormsStudioPage} />
+        <Route path={"/official-forms"} component={OfficialFormsStudioPage} />
         <Route path={"/edu-tools"} component={EduToolsHubPage} />
         <Route path={"/school-hub"} component={SchoolExecutiveHubPage} />
         <Route path={"/discovery"} component={RoleDiscoveryHub} />
@@ -99,6 +103,7 @@ function Router() {
         <Route path={"/reviews"} component={ReviewsHub} />
         <Route path={"/notifications"} component={NotificationsHub} />
         <Route path={"/account"} component={AccountHub} />
+        <Route path={"/status"} component={StatusSupportPage} />
         <Route path={"/catalog"} component={CatalogPage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
@@ -111,6 +116,7 @@ function Router() {
         <Route path={"/share/:token"} component={SharedPortfolio} />
         <Route path={"/admin"} component={AdminDashboard} />
         <Route path={"/admin/templates"} component={TemplateManager} />
+        <Route path={"/super-admin"} component={SuperAdminConsolePage} />
         <Route path={"/shared-template/:token"} component={SharedTemplate} />
         <Route path={"/store"} component={Store} />
         <Route path={"/portfolio"} component={PortfolioBuilder} />
@@ -163,6 +169,9 @@ function AppChrome() {
   }, [location]);
   if (location.startsWith("/output/")) return null;
   if (isPublicVerifyRoute(location)) return null;
+  if (location.startsWith("/share/") || location.startsWith("/shared-exam/") || location.startsWith("/exam/")) {
+    return null;
+  }
   return (
     <div className="no-print" data-sers-chrome="true">
       <CommandPalette />
@@ -170,7 +179,6 @@ function AppChrome() {
       <SersCopilotDrawer />
       <ReportShareActions />
       <ReportPdfActions />
-      <BottomNav />
     </div>
   );
 }
@@ -186,15 +194,19 @@ function AppShell() {
   }
   return (
     <PrivateWorkspace>
-      <div id="sers-main-content" tabIndex={-1} className="outline-none min-w-0">
-        <Router />
-      </div>
-      <AppChrome />
+      <WorkspaceShell>
+        <div id="sers-main-content" tabIndex={-1} className="outline-none min-w-0">
+          <Router />
+        </div>
+        <AppChrome />
+      </WorkspaceShell>
     </PrivateWorkspace>
   );
 }
 
 function App() {
+  useEffect(() => installPwaChunkRecovery(), []);
+
   return (
     <ErrorBoundary>
       <ThemeProvider defaultTheme="light">

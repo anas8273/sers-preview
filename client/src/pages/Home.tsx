@@ -27,6 +27,7 @@ import {
   LayoutGrid,
   Library,
   Medal,
+  QrCode,
   Radio,
   RotateCcw,
   Search,
@@ -44,8 +45,11 @@ import {
 import AppSidebar from "@/components/AppSidebar";
 import InstantReportLab, { type InstantReportLabDraft } from "@/components/InstantReportLab";
 import RoleDiscoveryHubPanel from "@/components/RoleDiscoveryHubPanel";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { trpc } from "@/lib/trpc";
 import { safeAuthReturnPath } from "@shared/auth-return-path";
+import { SMART_DOCUMENTS_CATALOG_BATCH1 } from "@shared/smart-documents-catalog";
 import {
   USER_FACING_CATALOG_META,
   resolveCatalogCardStatus,
@@ -243,18 +247,191 @@ export const HOME_PRIMARY_ENTRY_ACTIONS: readonly PrimaryActionCard[] = [
   },
 ] as const;
 
-const interactiveQuickTools = [
-  { route: "/school-hub", title: "مركز إدارة المدرسة التنفيذي", desc: "لوحة المدير، التعاميم، اللجان، الاستئذان A4", badge: "مؤسسي", color: "#0F766E", icon: Building2 },
-  { route: "/forms", title: "النماذج والتقارير الرسمية A4", desc: "33 نموذجًا بمخرجات PDF وWord قابلة للتعديل", badge: "سجل موحّد", color: "#0D6E6E", icon: FileText },
+export const HOME_SMART_DOCS_LIVE_COUNT = SMART_DOCUMENTS_CATALOG_BATCH1.length;
+
+export type EtecReadinessTierKey = "متميز" | "متقدم" | "منطلق" | "تهيئة";
+
+export interface EtecReadinessTierMeta {
+  tier: EtecReadinessTierKey;
+  labelAr: EtecReadinessTierKey;
+  rangeAr: string;
+  badgeClass: string;
+  barColor: string;
+}
+
+export function formatEtecReadinessTier(
+  score100: number | null | undefined,
+): EtecReadinessTierMeta | null {
+  if (score100 === null || score100 === undefined || !Number.isFinite(score100)) {
+    return null;
+  }
+  const bounded = Math.max(0, Math.min(100, score100));
+  if (bounded >= 90) {
+    return {
+      tier: "متميز",
+      labelAr: "متميز",
+      rangeAr: "90 – 100",
+      badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-900",
+      barColor: "#0D5C46",
+    };
+  }
+  if (bounded >= 75) {
+    return {
+      tier: "متقدم",
+      labelAr: "متقدم",
+      rangeAr: "75 – 89",
+      badgeClass: "border-teal-300 bg-teal-50 text-teal-900",
+      barColor: "#0F766E",
+    };
+  }
+  if (bounded >= 50) {
+    return {
+      tier: "منطلق",
+      labelAr: "منطلق",
+      rangeAr: "50 – 74",
+      badgeClass: "border-amber-300 bg-amber-50 text-amber-900",
+      barColor: "#C88A1E",
+    };
+  }
+  return {
+    tier: "تهيئة",
+    labelAr: "تهيئة",
+    rangeAr: "0 – 49",
+    badgeClass: "border-rose-300 bg-rose-50 text-rose-900",
+    barColor: "#BE123C",
+  };
+}
+
+export interface HomeEtecCycleLike {
+  id: number;
+  title: string;
+  organizationName?: string | null;
+  updatedAt?: string | Date | null;
+  summary?: {
+    totalIndicators: number;
+    ratedIndicators: number;
+    completionPercent: number;
+    ratedAverageLevel: number | null;
+    overallAverageLevel: number | null;
+    domains?: ReadonlyArray<{
+      weightPercent: number;
+      ratedCount: number;
+      totalCount: number;
+      averageLevel: number | null;
+    }>;
+  } | null;
+}
+
+export interface HomeEtecReadinessSnapshot {
+  hasEvaluation: boolean;
+  hasScore: boolean;
+  score100: number | null;
+  isComplete: boolean;
+  ratedIndicators: number;
+  totalIndicators: number;
+  coveragePercent: number;
+  tier: EtecReadinessTierMeta | null;
+  cycleTitle: string | null;
+  organizationName: string | null;
+}
+
+export function deriveHomeEtecReadiness(
+  cycles: readonly HomeEtecCycleLike[] | null | undefined,
+): HomeEtecReadinessSnapshot {
+  if (!cycles || cycles.length === 0) {
+    return {
+      hasEvaluation: false,
+      hasScore: false,
+      score100: null,
+      isComplete: false,
+      ratedIndicators: 0,
+      totalIndicators: 0,
+      coveragePercent: 0,
+      tier: null,
+      cycleTitle: null,
+      organizationName: null,
+    };
+  }
+
+  const latest = cycles[0];
+  const summary = latest.summary;
+  const totalIndicators = summary?.totalIndicators ?? 0;
+  const ratedIndicators = summary?.ratedIndicators ?? 0;
+
+  if (!summary || ratedIndicators <= 0) {
+    return {
+      hasEvaluation: true,
+      hasScore: false,
+      score100: null,
+      isComplete: false,
+      ratedIndicators: 0,
+      totalIndicators,
+      coveragePercent: 0,
+      tier: null,
+      cycleTitle: latest.title,
+      organizationName: latest.organizationName ?? null,
+    };
+  }
+
+  const isComplete = totalIndicators > 0 && ratedIndicators >= totalIndicators;
+  const coveragePercent =
+    totalIndicators > 0
+      ? Math.min(100, Math.round((ratedIndicators / totalIndicators) * 100))
+      : Math.min(100, Math.round(summary.completionPercent ?? 0));
+
+  let score100: number | null = null;
+  if (summary.domains && summary.domains.length > 0) {
+    let weightedSum = 0;
+    let ratedWeightSum = 0;
+    for (const domain of summary.domains) {
+      if (domain.ratedCount > 0 && domain.averageLevel !== null && Number.isFinite(domain.averageLevel)) {
+        const domainScore100 = (domain.averageLevel / 4) * 100;
+        weightedSum += domainScore100 * (domain.weightPercent / 100);
+        ratedWeightSum += domain.weightPercent;
+      }
+    }
+    if (isComplete) {
+      score100 = Math.round(weightedSum * 10) / 10;
+    } else if (ratedWeightSum > 0) {
+      score100 = Math.round((weightedSum / (ratedWeightSum / 100)) * 10) / 10;
+    }
+  }
+
+  if (score100 === null && summary.ratedAverageLevel !== null && Number.isFinite(summary.ratedAverageLevel)) {
+    score100 = Math.round(((summary.ratedAverageLevel / 4) * 100) * 10) / 10;
+  }
+
+  const boundedScore =
+    score100 !== null ? Math.max(0, Math.min(100, score100)) : null;
+
+  return {
+    hasEvaluation: true,
+    hasScore: boundedScore !== null,
+    score100: boundedScore,
+    isComplete,
+    ratedIndicators,
+    totalIndicators,
+    coveragePercent,
+    tier: formatEtecReadinessTier(boundedScore),
+    cycleTitle: latest.title,
+    organizationName: latest.organizationName ?? null,
+  };
+}
+
+export const HOME_CORE_MODULE_CARDS = [
+  { route: "/school-hub", title: "مركز إدارة المدرسة التنفيذي", desc: "لوحة المدير، التعاميم، اللجان، الاستئذان A4", badge: "مؤسسي", color: "#0D5C46", icon: Building2 },
+  { route: "/forms", title: "النماذج والتقارير الرسمية A4", desc: `${HOME_SMART_DOCS_LIVE_COUNT} نموذجًا ذكيًا بمخرجات PDF و Word قابلة للتعديل`, badge: `${HOME_SMART_DOCS_LIVE_COUNT} نموذجًا`, color: "#0D6E6E", icon: FileText },
   { route: "/studio", title: "استوديو المعلم الذكي", desc: "تحضير، أوراق عمل، PPTX، نافس، صوت", badge: "مساعد إعداد", color: "#0F766E", icon: Sparkles },
   { route: "/performance-evidence", title: "شواهد الأداء الوظيفي", desc: "تصنيف وربط ومعاينة وتصدير انتقائي", badge: "سحابي محفوظ", color: "#059669", icon: Award },
   { route: "/self-evaluation", title: "التقويم الذاتي المدرسي", desc: "تقديرات اللجنة وخطط التحسين والشواهد", badge: "خطة تحسين", color: "#047857", icon: ClipboardCheck },
   { route: "/grade-analysis", title: "تحليل النتائج والدرجات", desc: "تشخيص قبلي/بعدي ومؤشرات إتقان دقيقة", badge: "تحليل موثّق", color: "#EA580C", icon: TrendingUp },
-  { route: "/certificates", title: "صانع الشهادات", desc: "إصدار فردي وجماعي موثّق برمز تحقق", badge: "شهادات", color: "#D97706", icon: Medal },
-  { route: "/portfolio", title: "ملف الإنجاز التفاعلي", desc: "تجميع الشواهد المعتمدة مع فهرس وQR", badge: "ملف إنجاز", color: "#7C3AED", icon: FolderOpen },
+  { route: "/certificates", title: "صانع الشهادات", desc: "إصدار فردي وجماعي موثّق برمز تحقق", badge: "شهادات", color: "#C88A1E", icon: Medal },
+  { route: "/portfolio", title: "ملف الإنجاز التفاعلي", desc: "تجميع الشواهد المعتمدة مع فهرس ورمز QR", badge: "ملف إنجاز", color: "#7C3AED", icon: FolderOpen },
   { route: "/reviews", title: "المراجعات والاعتمادات", desc: "قرارات المراجعين على نسخ ثابتة مجمدة", badge: "نسخ ثابتة", color: "#6D28D9", icon: CheckSquare },
   { route: "/catalog", title: "كل الخدمات والأدوات", desc: "بحث شامل وفلاتر حسب الدور والاحتياج", badge: "دليل كامل", color: "#475569", icon: Wrench },
 ] as const;
+
+const interactiveQuickTools = HOME_CORE_MODULE_CARDS;
 
 const sectionIconMap: Record<string, React.ComponentType<{ className?: string; style?: React.CSSProperties }>> = {
   Award,
@@ -325,6 +502,17 @@ export default function Home() {
   const filteredSections = useMemo(() => getSectionsByRole(selectedRole), [selectedRole]);
   const searchResults = useMemo(() => searchServices(searchQuery), [searchQuery]);
   const isSearching = searchQuery.trim().length > 0;
+
+  const selfEvalCyclesQuery = trpc.domain.selfEvaluation.listCycles.useQuery(undefined, {
+    enabled: isAuthenticated,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const etecReadiness = useMemo(
+    () => deriveHomeEtecReadiness(selfEvalCyclesQuery.data),
+    [selfEvalCyclesQuery.data],
+  );
+  const isEtecLoading = isAuthenticated && selfEvalCyclesQuery.isLoading;
 
   const openSection = (section: Section) => {
     if (section.comingSoon) return;
@@ -541,16 +729,16 @@ export default function Home() {
             </div>
           )}
 
-          {/* ═══ Task-First Neutral Arabic Prompt (Phase 1.6 Calm Mobile-First Hero — K04 / F10) ═══ */}
-          <section className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-teal-900 via-teal-800 to-emerald-800 px-4 py-3.5 text-white shadow-md sm:p-6">
+          {/* ═══ Task-First Neutral Arabic Prompt (Diriyah-Emerald Calm Mobile-First Hero) ═══ */}
+          <section className="relative overflow-hidden rounded-3xl border border-[#C8A24A]/25 bg-gradient-to-l from-[#093F30] via-[#0D5C46] to-[#116B52] px-4 py-3.5 text-white shadow-lg shadow-[#0D5C46]/15 sm:p-6">
             <div className="pointer-events-none absolute -left-24 -top-24 h-56 w-56 rounded-full bg-emerald-400/15 blur-3xl" />
-            <div className="pointer-events-none absolute -bottom-24 right-10 h-48 w-48 rounded-full bg-cyan-300/10 blur-3xl" />
+            <div className="pointer-events-none absolute -bottom-24 right-10 h-48 w-48 rounded-full bg-[#C8A24A]/15 blur-3xl" />
 
             <div className="relative space-y-3 sm:space-y-4">
               <div className="flex flex-col gap-2.5 lg:flex-row lg:items-end lg:justify-between">
                 <div className="max-w-2xl">
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-teal-50 backdrop-blur-sm">
-                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C8A24A]/40 bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-50 backdrop-blur-sm">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#E5C97B]" aria-hidden="true" />
                     منصة سيرس SERS — الشواهد والتقارير المدرسية
                   </div>
                   <h1
@@ -559,7 +747,7 @@ export default function Home() {
                   >
                     ما الذي تريد إنجازه اليوم؟
                   </h1>
-                  <p className="mt-1 hidden text-sm leading-6 text-teal-50/90 sm:block">
+                  <p className="mt-1 hidden text-sm leading-6 text-emerald-50/90 sm:block">
                     اختر إجراءً واحدًا للبدء فورًا — كل ملف أو نموذج أو تقرير ينتظم في سجل عمل واحد قابل للتعديل والطباعة والمراجعة.
                   </p>
                 </div>
@@ -568,23 +756,23 @@ export default function Home() {
                 <div className="w-full lg:w-80">
                   <label className="relative block">
                     <span className="sr-only">ابحث عن أداة أو خدمة تعليمية</span>
-                    <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-teal-700" />
+                    <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#0D5C46]" aria-hidden="true" />
                     <input
                       type="text"
                       role="searchbox"
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
                       placeholder="ابحث: شاهد، بطاقة نشاط، شهادة، تحليل..."
-                      className="min-h-11 w-full rounded-xl border border-white/40 bg-white/95 py-2 pr-10 pl-11 text-xs font-medium text-slate-900 placeholder:text-slate-500 shadow-sm outline-none focus:border-white focus:bg-white focus-visible:ring-2 focus-visible:ring-amber-300"
+                      className="min-h-11 w-full rounded-xl border border-white/40 bg-white/95 py-2 pr-10 pl-11 text-xs font-medium text-slate-900 placeholder:text-slate-500 shadow-sm outline-none focus:border-white focus:bg-white focus-visible:ring-2 focus-visible:ring-[#E5C97B]"
                     />
                     {isSearching && (
                       <button
                         type="button"
                         aria-label="مسح البحث"
                         onClick={() => setSearchQuery("")}
-                        className="absolute left-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        className="absolute left-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
                       >
-                        <X className="h-4 w-4" />
+                        <X className="h-4 w-4" aria-hidden="true" />
                       </button>
                     )}
                   </label>
@@ -601,14 +789,14 @@ export default function Home() {
                       type="button"
                       data-testid={`home-entry-${action.id}`}
                       onClick={() => navigate(action.path)}
-                      className={`group flex min-h-12 flex-col justify-between rounded-2xl px-3.5 py-2.5 text-right shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-teal-900 sm:min-h-14 sm:p-4 ${action.toneClass}`}
+                      className={`group flex min-h-12 flex-col justify-between rounded-2xl px-3.5 py-2.5 text-right shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5C97B] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D5C46] sm:min-h-14 sm:p-4 ${action.toneClass}`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-2 text-sm font-black sm:text-base">
-                          <Icon className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" />
+                          <Icon className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" aria-hidden="true" />
                           {action.label}
                         </span>
-                        <ArrowLeft className="h-4 w-4 shrink-0 transition-transform group-hover:-translate-x-1" />
+                        <ArrowLeft className="h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none group-hover:-translate-x-1" aria-hidden="true" />
                       </div>
                       <p className="mt-1 line-clamp-2 text-[11px] leading-4 opacity-90 sm:mt-2 sm:text-xs sm:leading-5">{action.subtitle}</p>
                     </button>
@@ -625,23 +813,44 @@ export default function Home() {
                     onClick={() => navigate("/forms")}
                     className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 py-1.5 font-black text-slate-950 shadow-xs hover:bg-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                   >
-                    <FilePlus2 className="h-4 w-4 shrink-0" />
+                    <FilePlus2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     إنشاء تقرير مستقل (A4 / Word)
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigate("/self-evaluation")}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 font-bold text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                    data-testid="home-smart-docs-badge"
+                    onClick={() => navigate("/forms")}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#C8A24A]/45 bg-[#C8A24A]/15 px-3 py-1.5 font-bold text-amber-50 hover:bg-[#C8A24A]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5C97B]"
                   >
-                    <ClipboardCheck className="h-3.5 w-3.5" />
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-[#E5C97B]" aria-hidden="true" />
+                    <span>النماذج الذكية</span>
+                    <span className="rounded-md bg-[#E5C97B]/20 px-1.5 py-0.5 text-[10px] font-black tabular-nums text-amber-100">
+                      {HOME_SMART_DOCS_LIVE_COUNT} نموذجًا
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="home-quick-verify-badge"
+                    onClick={() => navigate("/verify")}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 font-bold text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5C97B]"
+                  >
+                    <QrCode className="h-3.5 w-3.5 shrink-0 text-emerald-200" aria-hidden="true" />
+                    تحقق سريع من وثيقة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/self-evaluation")}
+                    className="hidden min-h-11 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 font-bold text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5C97B] sm:inline-flex"
+                  >
+                    <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     التقويم الذاتي
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate("/school-hub")}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 font-bold text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                    className="hidden min-h-11 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 font-bold text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5C97B] sm:inline-flex"
                   >
-                    <Building2 className="h-3.5 w-3.5" />
+                    <Building2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     مركز المدرسة
                   </button>
                 </div>
@@ -650,9 +859,9 @@ export default function Home() {
                     <button
                       type="button"
                       onClick={() => navigate(buildAuthRedirectWithReturnPath("/login", "/"))}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/30 bg-teal-950/35 px-3.5 py-1.5 font-bold text-white hover:bg-teal-950/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/30 bg-[#072F24]/50 px-3.5 py-1.5 font-bold text-white hover:bg-[#072F24]/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5C97B]"
                     >
-                      <UserCircle className="h-4 w-4" />
+                      <UserCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                       تسجيل الدخول
                     </button>
                     <button
@@ -668,12 +877,12 @@ export default function Home() {
             </div>
           </section>
 
-          {/* ═══ Focused Quick-Access Strip (Appears Early on 390x844 — K04 / F10) ═══ */}
+          {/* ═══ Focused Quick-Access Strip (Unclipped Full-Wrapping Titles Across 1440 / 768 / 390) ═══ */}
           {!isSearching && (
             <section className="mt-4" data-testid="home-quick-catalog">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-bold text-emerald-700">وصول سريع منظم</p>
+                  <p className="text-xs font-bold text-[#0D5C46]">وصول سريع منظم</p>
                   <h2 className="mt-0.5 text-base font-black text-slate-950 sm:text-xl">
                     الوحدات الأساسية في المنصة
                   </h2>
@@ -682,20 +891,20 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={() => setShowAllTools(prev => !prev)}
-                    className="inline-flex min-h-11 items-center rounded-xl px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                    className="inline-flex min-h-11 items-center rounded-xl px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 hover:text-[#0D5C46] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
                   >
                     {showAllTools ? "إظهار عرض مختصر" : `عرض كل الأقسام (${totalServices} خدمة)`}
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate("/catalog")}
-                    className="inline-flex min-h-11 items-center rounded-xl px-2.5 text-xs font-bold text-teal-700 hover:bg-teal-50 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                    className="inline-flex min-h-11 items-center rounded-xl px-2.5 text-xs font-bold text-[#0D5C46] hover:bg-emerald-50 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
                   >
                     الدليل الكامل ←
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
                 {interactiveQuickTools.map(tool => {
                   const Icon = tool.icon;
                   return (
@@ -704,28 +913,236 @@ export default function Home() {
                       type="button"
                       data-testid={`home-catalog-item-${tool.route.replace(/^\//, "")}`}
                       onClick={() => navigate(tool.route)}
-                      className="group flex min-h-14 items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-right shadow-sm transition hover:-translate-y-0.5 hover:border-teal-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                      className="group flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-xs transition motion-reduce:transition-none hover:-translate-y-0.5 hover:border-[#0D5C46]/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
                     >
-                      <div
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
-                        style={{ backgroundColor: tool.color }}
-                      >
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-bold text-slate-900 group-hover:text-teal-800">
-                          {tool.title}
-                        </p>
-                        <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-slate-600">
-                          {tool.desc}
-                        </p>
-                        <span className="mt-1.5 inline-block rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[9px] font-bold text-slate-700">
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <div
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-xs"
+                          style={{ backgroundColor: tool.color }}
+                        >
+                          <Icon className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <span className="inline-flex shrink-0 items-center rounded-full border border-emerald-200/70 bg-emerald-50/70 px-2 py-0.5 text-[10px] font-bold text-[#0D5C46]">
                           {tool.badge}
                         </span>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <h3 className="text-[13px] font-extrabold leading-snug text-slate-950 [overflow-wrap:anywhere] group-hover:text-[#0D5C46]">
+                          {tool.title}
+                        </h3>
+                        <p className="text-[11px] leading-5 text-slate-600">
+                          {tool.desc}
+                        </p>
                       </div>
                     </button>
                   );
                 })}
+              </div>
+            </section>
+          )}
+
+          {/* ═══ ETEC 2026 Readiness Indicator (/100) + Quick Verify & Smart Docs Entry Strip ═══ */}
+          {!isSearching && (
+            <section
+              className="mt-5 grid gap-4 lg:grid-cols-12"
+              aria-label="مؤشر جاهزية التقويم الذاتي المدرسي والوصول المباشر"
+              data-testid="home-etec-readiness-strip"
+            >
+              <p role="status" aria-live="polite" className="sr-only">
+                {isEtecLoading ? "جاري تحميل مؤشر جاهزية التقويم الذاتي المدرسي..." : ""}
+              </p>
+
+              {/* ETEC 2026 /100 Readiness Card */}
+              <div
+                data-testid="home-etec-readiness-card"
+                aria-busy={isEtecLoading ? "true" : undefined}
+                className="relative overflow-hidden rounded-2xl border border-[#0D5C46]/20 bg-gradient-to-l from-white via-white to-emerald-50/50 p-5 shadow-sm lg:col-span-7"
+              >
+                {isEtecLoading ? (
+                  <div aria-hidden="true" className="space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-2 flex-1">
+                        <Skeleton className="h-3.5 w-36 bg-emerald-100/80 motion-reduce:animate-none" />
+                        <Skeleton className="h-5 w-56 bg-slate-200/80 motion-reduce:animate-none" />
+                      </div>
+                      <Skeleton className="h-14 w-24 rounded-2xl bg-emerald-100/80 motion-reduce:animate-none" />
+                    </div>
+                    <Skeleton className="h-2.5 w-full rounded-full bg-slate-200/80 motion-reduce:animate-none" />
+                    <div className="flex items-center justify-between gap-2">
+                      <Skeleton className="h-3.5 w-48 bg-slate-200/70 motion-reduce:animate-none" />
+                      <Skeleton className="h-10 w-36 rounded-xl bg-emerald-100/80 motion-reduce:animate-none" />
+                    </div>
+                  </div>
+                ) : etecReadiness.hasScore && etecReadiness.score100 !== null && etecReadiness.tier ? (
+                  <div className="flex h-full flex-col justify-between gap-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#0D5C46]/25 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#0D5C46]">
+                            <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            جاهزية التقويم الذاتي المدرسي 2026
+                          </span>
+                          <span
+                            data-testid="home-etec-tier-badge"
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${etecReadiness.tier.badgeClass}`}
+                          >
+                            نطاق {etecReadiness.tier.labelAr} ({etecReadiness.tier.rangeAr})
+                          </span>
+                        </div>
+                        <h2 className="mt-2 text-base font-black text-slate-950 [overflow-wrap:anywhere]">
+                          {etecReadiness.cycleTitle ?? "دورة التقويم الذاتي المدرسي"}
+                        </h2>
+                        <p className="mt-1 text-xs text-slate-600">
+                          {etecReadiness.isComplete
+                            ? `تقدير مكتمل لـ ${etecReadiness.ratedIndicators} من ${etecReadiness.totalIndicators} مؤشرًا مبرّرًا`
+                            : `تقدير مبدئي لـ ${etecReadiness.ratedIndicators} من ${etecReadiness.totalIndicators} مؤشرًا (${etecReadiness.coveragePercent}% تغطية)`}
+                          {etecReadiness.organizationName ? ` · ${etecReadiness.organizationName}` : ""}
+                        </p>
+                      </div>
+
+                      <div
+                        data-testid="home-etec-score-value"
+                        className="flex shrink-0 flex-col items-center justify-center rounded-2xl border border-[#0D5C46]/20 bg-white px-4 py-2.5 shadow-xs"
+                      >
+                        <div className="flex items-baseline gap-1 tabular-nums">
+                          <span className="text-2xl font-black text-[#0D5C46]">
+                            {etecReadiness.score100}
+                          </span>
+                          <span className="text-xs font-bold text-slate-500">/100</span>
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-600">مؤشر الجاهزية</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div
+                        role="progressbar"
+                        aria-label="نسبة جاهزية التقويم الذاتي المدرسي من 100"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(etecReadiness.score100)}
+                        className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80"
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-500 motion-reduce:transition-none"
+                          style={{
+                            width: `${Math.max(4, Math.min(100, etecReadiness.score100))}%`,
+                            backgroundColor: etecReadiness.tier.barColor,
+                          }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <p className="text-[11px] leading-5 text-slate-600">
+                          تقدير داخلي استرشادي مبني على الشواهد الموثّقة فعليًا (لا يحل محل اعتماد منصة تميز).
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => navigate("/self-evaluation")}
+                          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-[#0D5C46] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#094534] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+                        >
+                          متابعة التقويم الذاتي
+                          <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div data-testid="home-etec-empty-state" className="flex h-full flex-col justify-between gap-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#0D5C46]/25 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#0D5C46]">
+                          <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          مؤشر جاهزية التقويم الذاتي 2026
+                        </span>
+                        <h2 className="mt-2 text-base font-black text-slate-950">
+                          {etecReadiness.hasEvaluation
+                            ? `الدورة «${etecReadiness.cycleTitle}» بانتظار أول تقدير مبرّر`
+                            : "لم تبدأ دورة التقويم الذاتي المدرسي بعد"}
+                        </h2>
+                        <p className="mt-1 text-xs leading-6 text-slate-600">
+                          لا نعرض أرقامًا افتراضية أو مصطنعة — يظهر مؤشر الجاهزية من 100 فور تقييم مؤشرات مدرستك وتوثيق مبرراتها وشواهدها في دورة التقويم الذاتي.
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50/90 px-4 py-2.5">
+                        <div className="flex items-baseline gap-1 tabular-nums">
+                          <span className="text-xl font-black text-slate-400">—</span>
+                          <span className="text-xs font-bold text-slate-400">/100</span>
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-500">لم يبدأ بعد</span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        4 مجالات · 49–52 مؤشرًا · خطة تحسين مرتبطة بالشواهد
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/self-evaluation")}
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#0D5C46] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#094534] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+                      >
+                        {etecReadiness.hasEvaluation ? "استكمال التقييم الآن" : "بدء دورة التقويم الذاتي"}
+                        <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Verify (/verify) + Smart Docs (75 نموذجًا) Entry Cards */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
+                <button
+                  type="button"
+                  data-testid="home-verify-card"
+                  onClick={() => navigate("/verify")}
+                  className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-xs transition motion-reduce:transition-none hover:border-[#0D5C46]/40 hover:bg-emerald-50/30 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0D5C46]/10 text-[#0D5C46]">
+                      <QrCode className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-sm font-black text-slate-950 group-hover:text-[#0D5C46]">
+                          التحقق الفوري من الوثائق
+                        </h3>
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-[#0D5C46]">
+                          رمز QR / 12 خانة
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-5 text-slate-600">
+                        تحقق من أصالة الشهادات والمخرجات الرسمية الموثّقة بضغطة واحدة عبر بوابة التحقق العامة.
+                      </p>
+                    </div>
+                  </div>
+                  <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 transition-transform motion-reduce:transition-none group-hover:-translate-x-1 group-hover:text-[#0D5C46]" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="home-smart-docs-card"
+                  onClick={() => navigate("/forms")}
+                  className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-[#C8A24A]/35 bg-gradient-to-l from-amber-50/40 via-white to-white p-4 text-right shadow-xs transition motion-reduce:transition-none hover:border-[#C8A24A] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C88A1E]"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#C8A24A]/15 text-[#9A6E14]">
+                      <FileText className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-sm font-black text-slate-950 group-hover:text-[#0D5C46]">
+                          مكتبة النماذج الذكية الرسمية
+                        </h3>
+                        <span className="rounded-full border border-[#C8A24A]/45 bg-amber-50 px-2 py-0.5 text-[10px] font-black tabular-nums text-[#8A6110]">
+                          {HOME_SMART_DOCS_LIVE_COUNT} نموذجًا
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-5 text-slate-600">
+                        نماذج وتقارير A4 جاهزة بـ 8 ثيمات سعودية وتصدير PDF و Word مع الختم والتوقيع.
+                      </p>
+                    </div>
+                  </div>
+                  <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 transition-transform motion-reduce:transition-none group-hover:-translate-x-1 group-hover:text-[#0D5C46]" aria-hidden="true" />
+                </button>
               </div>
             </section>
           )}

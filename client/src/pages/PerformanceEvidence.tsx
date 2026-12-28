@@ -137,6 +137,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AIAssistantPanel, AIAssistantButton } from "@/components/AIAssistantPanel";
 import { ProgressRadarChart, ProgressBarItem, StatsOverviewCard } from "@/components/ProgressRadarChart";
+import PeStandardsSummaryBar, {
+  computePeStandardsSummary,
+} from "@/components/performance-evidence/PeStandardsSummaryBar";
+import PeQuickActionsPanel, {
+  type PeExportOrientation,
+} from "@/components/performance-evidence/PeQuickActionsPanel";
 
 // ===== أنواع البيانات =====
 type EvidenceType = "text" | "image" | "link" | "file" | "video";
@@ -783,6 +789,9 @@ export default function PerformanceEvidence() {
   const linkAssetToStandardMutation = trpc.domain.standards.linkAsset.useMutation();
   const unlinkAssetFromStandardMutation = trpc.domain.standards.unlinkAsset.useMutation();
   const exportDocxMutation = trpc.studio.exportDocx.useMutation();
+  const exportPptxMutation = trpc.domain.export.pptx.useMutation();
+  const [exportOrientation, setExportOrientation] = useState<PeExportOrientation>("portrait");
+  const [isExportingPptx, setIsExportingPptx] = useState(false);
   const reusableGrantsQuery = trpc.shareGrant.listReusableForPersonal.useQuery(undefined, {
     enabled: isAuthenticated,
     retry: false,
@@ -3211,7 +3220,8 @@ export default function PerformanceEvidence() {
       await exportToPDF(
         "preview-content",
         `${personalInfo.reportTitle || 'شواهد_الأداء'}_${personalInfo.name || 'مستند'}.pdf`,
-        (current, total) => setPdfProgress({ current, total })
+        (current, total) => setPdfProgress({ current, total }),
+        { landscape: exportOrientation === "landscape" },
       );
       toast.success('تم تصدير PDF بنجاح');
     } catch (err) {
@@ -3260,7 +3270,11 @@ export default function PerformanceEvidence() {
       const response = await fetch("/api/export-pdf", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ html: htmlContent, filename }),
+        body: JSON.stringify({
+          html: htmlContent,
+          filename,
+          landscape: exportOrientation === "landscape",
+        }),
       });
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({ error: "فشل تصدير PDF" }));
@@ -3283,6 +3297,58 @@ export default function PerformanceEvidence() {
     } finally {
       setIsMultiExporting(false);
       setMultiExportProgress({ current: 0, total: 0 });
+    }
+  };
+
+  const handleQuickExportPdf = async () => {
+    if (!selectedJob) return;
+    const snapshot = buildSelectiveExportSnapshot({
+      mode: "full",
+      allCriteria,
+      criteriaData,
+      personalInfo,
+      theme: themeResolution.activeTheme,
+      jobTitle: selectedJob.title,
+    });
+    if (snapshot.criteria.length === 0) {
+      toast.warning("أضف شاهدًا أو تقييمًا واحدًا على الأقل قبل تصدير PDF.");
+      return;
+    }
+    if (snapshot.deviceOnlyBlockerCount > 0) {
+      toast.warning(`تنبيه: ${snapshot.deviceOnlyBlockerCount} مرفق محلي (idb://) سيظهر كتنبيه بدل صورة مكسورة حتى يُرفع بشكل دائم.`);
+    }
+    setIsExporting(true);
+    try {
+      const htmlContent = renderSelectiveExportHtml(snapshot);
+      const orientationSuffix = exportOrientation === "landscape" ? "افقي" : "عمودي";
+      const filename = `${personalInfo.reportTitle || "شواهد_الأداء"}_${orientationSuffix}_${personalInfo.name || "مستند"}.pdf`;
+      const response = await fetch("/api/export-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          html: htmlContent,
+          filename,
+          landscape: exportOrientation === "landscape",
+        }),
+      });
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => ({ error: "فشل تصدير PDF" }));
+        throw new Error(errBody.error || "فشل تصدير PDF");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`تم تصدير ملف PDF (${exportOrientation === "landscape" ? "أفقي" : "عمودي"}) بنجاح.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "فشل تصدير PDF — حاول مرة أخرى.");
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -3341,6 +3407,97 @@ export default function PerformanceEvidence() {
       setIsExportingDocx(false);
     }
   };
+
+  const handleExportPptx = async () => {
+    if (!selectedJob) return;
+    if (!isAuthenticated) {
+      toast.error("يرجى تسجيل الدخول لتصدير العرض التقديمي PPTX.");
+      return;
+    }
+    setIsExportingPptx(true);
+    try {
+      const slides = allCriteria.slice(0, 30).map((criterion, idx) => {
+        const cData = criteriaData[criterion.id];
+        const validEvidences = (cData?.evidences ?? []).filter(
+          ev => Boolean(ev.text?.trim() || ev.fileName?.trim() || ev.link?.trim()),
+        );
+        const bullets: string[] = [
+          `عدد الشواهد الموثّقة: ${validEvidences.length}`,
+          ...(cData?.score ? [`التقدير الذاتي المسجّل: ${cData.score} من 5`] : []),
+          ...validEvidences.slice(0, 5).map(ev => {
+            const snippet = (ev.text?.trim() || ev.fileName?.trim() || ev.link?.trim() || "شاهد مرفق").slice(0, 140);
+            return `${ev.executionDate ? `[${ev.executionDate}] ` : ""}${snippet}`;
+          }),
+        ];
+        if (validEvidences.length === 0) {
+          bullets.push("لم تُرفق شواهد تنفيذ لهذا المعيار بعد.");
+        }
+        return {
+          title: `${idx + 1}. ${criterion.title}`,
+          bullets,
+          notes: cData?.notes?.trim() || undefined,
+        };
+      });
+      const result = await exportPptxMutation.mutateAsync({
+        title: personalInfo.reportTitle || `ملف شواهد الأداء الوظيفي — ${selectedJob.title}`,
+        subtitle: `${selectedJob.title} · تغطية ${separateCoverageMetrics.executionReadyPercent}%`,
+        schoolName: personalInfo.school || undefined,
+        presenter: personalInfo.name || undefined,
+        kind: "report",
+        filename: `شواهد_الأداء_${personalInfo.name || selectedJob.id}.pptx`,
+        slides,
+      });
+      const binary = atob(result.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: result.mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = result.filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`تم تصدير العرض التقديمي PPTX (${result.slideCount} شريحة) بنجاح.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تصدير ملف PPTX حاليًا.");
+    } finally {
+      setIsExportingPptx(false);
+    }
+  };
+
+  const peStandardsSummary = useMemo(
+    () =>
+      computePeStandardsSummary({
+        totalStandards: separateCoverageMetrics.totalCriteria,
+        executionReadyCount: separateCoverageMetrics.executionReadyCriteriaCount,
+        linkedCount: separateCoverageMetrics.linkedCriteriaCount,
+        supportingOnlyCount: separateCoverageMetrics.supportingOnlyCriteriaCount,
+        internallyApprovedCount: separateCoverageMetrics.internallyApprovedCriteriaCount,
+        verifiedCount: coreCoverage?.verifiedStandards ?? 0,
+        totalEvidences: gapAnalysis.totalEvidences,
+        selfRatingOutOf5: selfEstimate?.value ?? null,
+        ratedCriteriaCount: selfEstimate?.rated ?? 0,
+        totalRatedDenominator: selfEstimate?.total ?? separateCoverageMetrics.totalCriteria,
+        officialScoringEnabled: isTeacherFile,
+      }),
+    [
+      separateCoverageMetrics.totalCriteria,
+      separateCoverageMetrics.executionReadyCriteriaCount,
+      separateCoverageMetrics.linkedCriteriaCount,
+      separateCoverageMetrics.supportingOnlyCriteriaCount,
+      separateCoverageMetrics.internallyApprovedCriteriaCount,
+      coreCoverage?.verifiedStandards,
+      gapAnalysis.totalEvidences,
+      selfEstimate?.value,
+      selfEstimate?.rated,
+      selfEstimate?.total,
+      isTeacherFile,
+    ],
+  );
 
   const handleShareLink = async () => {
     if (shareAccessCode.trim() && shareAccessCode.trim().length < 6) {
@@ -4570,6 +4727,52 @@ export default function PerformanceEvidence() {
             </div>
           </div>
 
+          {/* ===== شريط ملخص معايير الأداء (11 معيارًا + مؤشر /100 + Skeleton) ===== */}
+          <PeStandardsSummaryBar
+            summary={peStandardsSummary}
+            isLoading={isAuthenticated && (perfEvidenceQuery.isLoading || coverageMatrixQuery.isLoading)}
+            roleTitle={selectedJob?.title}
+            modelVersionLabel={
+              activeRoleVersionedStatus?.officialScoringEnabled
+                ? "الإصدار الثاني المعتمد"
+                : "تنظيم استرشادي"
+            }
+            disclaimerAr={separateCoverageMetrics.selfEstimate.disclaimerAr}
+            lastSyncMessageAr={lastSyncSummary?.messageAr ?? null}
+          />
+
+          {/* ===== لوحة الإجراءات السريعة والمزامنة وتصدير PDF / DOCX / PPTX ===== */}
+          <PeQuickActionsPanel
+            isOnline={isOnline}
+            isSaving={isSaving}
+            isSyncing={isSyncing}
+            pendingCount={pendingCount}
+            coreWorkId={coreWorkId}
+            exportOrientation={exportOrientation}
+            onChangeOrientation={setExportOrientation}
+            onSyncCloud={() => {
+              void saveReport();
+            }}
+            onExportPdf={() => {
+              void handleQuickExportPdf();
+            }}
+            onExportDocx={() => {
+              void handleExportDocx("full");
+            }}
+            onExportPptx={() => {
+              void handleExportPptx();
+            }}
+            onTriggerSmartUpload={() => {
+              smartUploadRef.current?.click();
+            }}
+            onOpenCoverageReport={() => setShowCoverageReport(true)}
+            onOpenFinalReview={() => setStep("final-review")}
+            isExportingPdf={isExporting}
+            isExportingDocx={isExportingDocx}
+            isExportingPptx={isExportingPptx}
+            isSmartUploading={isSmartUploading}
+          />
+
           {/* ===== لوحة تحليل الفجوات - Mobile Optimized ===== */}
           <Card className="mb-4 sm:mb-6 border-border/40 shadow-sm">
             <CardContent className="p-3 sm:p-5">
@@ -5336,7 +5539,7 @@ export default function PerformanceEvidence() {
     return (
       <div className="min-h-screen overflow-x-hidden pb-24 lg:pb-10 bg-background" dir="rtl">
         <AppSidebar currentPath="/performance-evidence" />
-        <input type="file" ref={fileInputRef} className="hidden" accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx" multiple onChange={handleFileUpload} />
+        <input type="file" aria-label="رفع ملفات الشواهد للمعيار" ref={fileInputRef} className="hidden" accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx" multiple onChange={handleFileUpload} />
         {/* Lightbox Overlay */}
         <>
           {lightboxImage && <LightboxOverlay src={lightboxImage} onClose={() => setLightboxImage(null)} />}
@@ -7520,7 +7723,7 @@ export default function PerformanceEvidence() {
                       <div className="border-t border-gray-100 pt-3">
                         <label className="text-xs font-medium text-gray-700 mb-1.5 block">خلفية الغلاف</label>
                         <p className="text-[10px] text-gray-400 mb-2">صورة PNG أو JPG بحجم لا يتجاوز 5 ميجابايت. تظهر في الغلاف والمعاينة والتصدير.</p>
-                        <input ref={coverBackgroundInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(event) => void handleCoverBackgroundUpload(event)} />
+                        <input ref={coverBackgroundInputRef} type="file" aria-label="رفع صورة خلفية الغلاف" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(event) => void handleCoverBackgroundUpload(event)} />
                         <div className="flex items-center gap-2">
                           <Button type="button" size="sm" variant="outline" className="h-8 gap-1 text-xs" disabled={isCoverBackgroundUploading} onClick={() => coverBackgroundInputRef.current?.click()}>
                             {isCoverBackgroundUploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Image className="w-3 h-3" />}

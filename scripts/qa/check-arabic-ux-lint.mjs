@@ -147,11 +147,6 @@ export const BASELINE_DEBT = {
     sprintTarget: "v8.0-S2",
     reason: "Hidden evidence file input missing aria-label",
   },
-  "A11Y-FILE-01::client/src/pages/PerformanceEvidence.tsx": {
-    maxCount: 2,
-    sprintTarget: "v8.0-S2",
-    reason: "Two hidden upload inputs missing aria-label",
-  },
   "A11Y-FILE-01::client/src/pages/TemplateManager.tsx": {
     maxCount: 1,
     sprintTarget: "v8.0-S2",
@@ -210,11 +205,6 @@ export const BASELINE_DEBT = {
     maxCount: 1,
     sprintTarget: "v8.0-S2",
     reason: 'Glued "وCSV" in privacy gate copy',
-  },
-  "BIDI-03::client/src/pages/Home.tsx": {
-    maxCount: 2,
-    sprintTarget: "v8.0-S2",
-    reason: 'Glued "وWord"/"وQR" in home quick cards',
   },
   "BIDI-03::client/src/pages/LoginPage.tsx": {
     maxCount: 1,
