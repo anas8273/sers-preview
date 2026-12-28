@@ -203,38 +203,24 @@ export function resolveWorkspaceTourRole(
   return "teacher";
 }
 
-const AUTO_TOUR_EXCLUDED_PREFIXES = [
-  "/demo",
-  "/legal",
-  "/contact",
-  "/faq",
-  "/store",
-  "/pricing",
-  "/school-quote",
-  "/login",
-  "/register",
-  "/reset-password",
-  "/output",
-  "/verify",
-  "/share",
-  "/shared-template",
-  "/exam",
-  "/shared-exam",
-  "/online-exam",
-  "/admin",
-  "/super-admin",
-  "/404",
-] as const;
+const AUTO_TOUR_ELIGIBLE_HUB_ROUTES = new Set<string>([
+  "/",
+  "/work",
+  "/official-forms",
+  "/school-hub",
+  "/reviews",
+  "/account",
+]);
 
 /**
- * Returns true on signed-in workspace routes where the 30s tour may auto-open
- * once for a new user. Public, legal, demo, store, quote, and output routes are
- * excluded so the tour never interrupts visitors or exam/verification views.
+ * Returns true only on top-level signed-in workspace hub routes where the 30s
+ * tour may auto-open once for a new user. Deep interactive editors
+ * (`/performance-evidence`, `/work/:id/report`, `/reports`, `/evidence`) as well
+ * as public, legal, demo, store, quote, and output routes are excluded so the
+ * tour never intercepts active editing clicks (users can still launch it anytime
+ * via the sidebar «جولة سريعة» button).
  */
 export function isWorkspaceTourAutoEligibleRoute(pathname: string): boolean {
   const clean = (pathname || "/").split("?")[0]?.split("#")[0]?.replace(/\/+$/, "") || "/";
-  for (const prefix of AUTO_TOUR_EXCLUDED_PREFIXES) {
-    if (clean === prefix || clean.startsWith(`${prefix}/`)) return false;
-  }
-  return true;
+  return AUTO_TOUR_ELIGIBLE_HUB_ROUTES.has(clean);
 }

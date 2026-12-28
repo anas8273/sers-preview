@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
+import { useLocation } from "wouter";
 import { Cookie } from "lucide-react";
 
 /**
@@ -106,9 +107,26 @@ export function openCookieSettings() {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(OPEN_COOKIE_SETTINGS_EVENT));
 }
 
+/**
+ * Deep interactive document/evidence editors where an unsolicited fixed bottom
+ * banner would obscure bottom action controls (especially on 360-390px mobile).
+ * Analytics stays OFF until explicit consent, and users can still open cookie
+ * settings anytime from the footer.
+ */
+export function isDeferredCookieBannerRoute(pathname: string): boolean {
+  const clean = (pathname || "/").split(/[?#]/)[0]?.replace(/\/+$/, "") || "/";
+  return (
+    /^\/work\/\d+(\/|$)/.test(clean) ||
+    clean === "/performance-evidence" ||
+    clean === "/reports/legacy"
+  );
+}
+
 export default function CookieConsentBanner() {
+  const [location] = useLocation();
   const [consent, setConsent] = useState<CookieConsent | null>(() => readStoredConsent());
   const [open, setOpen] = useState<boolean>(() => readStoredConsent() === null);
+  const [explicitOpen, setExplicitOpen] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [analyticsChoice, setAnalyticsChoice] = useState<boolean>(() => hasAnalyticsConsent(readStoredConsent()));
   const titleId = useId();
@@ -123,6 +141,7 @@ export default function CookieConsentBanner() {
     const reopen = () => {
       setAnalyticsChoice(hasAnalyticsConsent(readStoredConsent()));
       setCustomize(true);
+      setExplicitOpen(true);
       setOpen(true);
     };
     window.addEventListener(OPEN_COOKIE_SETTINGS_EVENT, reopen);
@@ -133,10 +152,11 @@ export default function CookieConsentBanner() {
     setConsent(persistConsent(analytics));
     setAnalyticsChoice(analytics);
     setOpen(false);
+    setExplicitOpen(false);
     setCustomize(false);
   }, []);
 
-  if (!open) return null;
+  if (!open || (!explicitOpen && isDeferredCookieBannerRoute(location))) return null;
 
   const btn =
     "rounded-lg px-4 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D5C46]";

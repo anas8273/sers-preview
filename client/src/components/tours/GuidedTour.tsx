@@ -122,7 +122,7 @@ export function GuidedTour({ tour, userScope, onClose }: GuidedTourProps) {
         aria-describedby={bodyId}
         dir="rtl"
         data-testid="guided-tour"
-        className="no-print fixed inset-x-3 bottom-20 z-[90] mx-auto max-w-lg rounded-2xl border border-amber-300 bg-white p-4 shadow-2xl sm:bottom-6"
+        className="no-print fixed inset-x-3 bottom-20 z-[90] mx-auto max-w-lg rounded-2xl border border-amber-300 bg-white p-4 shadow-2xl sm:inset-x-auto sm:end-6 sm:bottom-6 sm:mx-0 sm:w-[24rem]"
         style={{ fontFamily: "'Tajawal', sans-serif" }}
       >
         <div className="mb-2 flex items-center justify-between gap-2 text-xs text-slate-600">
