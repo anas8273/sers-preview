@@ -201,11 +201,6 @@ export const BASELINE_DEBT = {
     sprintTarget: "v8.0-S2",
     reason: 'Glued "وQR"/"وXLSX" in tool catalog descriptions',
   },
-  "BIDI-03::client/src/pages/CertificateBuilder.tsx": {
-    maxCount: 1,
-    sprintTarget: "v8.0-S2",
-    reason: 'Glued "وQR" in certificate batch toast',
-  },
   "BIDI-03::client/src/pages/EduToolsHubPage.tsx": {
     maxCount: 1,
     sprintTarget: "v8.0-S2",
@@ -225,11 +220,6 @@ export const BASELINE_DEBT = {
     maxCount: 1,
     sprintTarget: "v8.0-S2",
     reason: 'Glued "وWord" in login feature highlight',
-  },
-  "BIDI-03::client/src/pages/OfficialFormsStudioPage.tsx": {
-    maxCount: 1,
-    sprintTarget: "v8.0-S2",
-    reason: 'Glued "وWord" in signature guidance copy',
   },
 
   // --- SEC-LS-01 (Unencrypted raw localStorage bypass -> v8.0-S3 Shared-PC privacy pass) ---

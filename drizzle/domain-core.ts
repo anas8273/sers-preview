@@ -2,11 +2,27 @@ import { sql } from "drizzle-orm";
 import { boolean, check, index, int, json, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 import { pdfTemplates, users } from "./schema";
 
+export type OrganizationLetterheadHeader = {
+  ministryLine?: string;
+  educationRegion?: string;
+  educationOffice?: string;
+  schoolName?: string;
+  schoolCode?: string;
+  principalName?: string;
+  schoolLogoDataUrl?: string;
+  transparentStampDataUrl?: string;
+  footerContact?: string;
+};
+
 export const organizations = mysqlTable("organizations", {
   id: int("id").autoincrement().primaryKey(),
   name: varchar("name", { length: 255 }).notNull(),
   status: mysqlEnum("status", ["active", "archived"]).default("active").notNull(),
   settings: json("settings").$type<Record<string, unknown>>(),
+  letterheadHeaderJson: json("letterheadHeaderJson").$type<OrganizationLetterheadHeader>(),
+  transparentStampAssetId: int("transparentStampAssetId"),
+  defaultVisualThemeId: varchar("defaultVisualThemeId", { length: 64 }),
+  defaultNumeralMode: mysqlEnum("defaultNumeralMode", ["arabic_indic", "western"]),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });

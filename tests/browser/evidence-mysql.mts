@@ -106,6 +106,7 @@ test("browser uploads, scans, links and downloads evidence and editable Word fro
     }));
     const version = await createReportDraftVersionForUser(ownerId, { workItemId: work.id, expectedRevision: draft.revision, reason: "اختبار" });
     await page.goto(`${base}/work/${work.id}/report`);
+    await page.waitForSelector('[aria-controls="report-pdf-actions"]');
     await page.click('[aria-controls="report-pdf-actions"]');
     await page.waitForSelector('#report-pdf-actions');
     await click("Word قابل للتعديل");

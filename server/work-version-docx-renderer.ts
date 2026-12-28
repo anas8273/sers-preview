@@ -5,7 +5,22 @@ import {
   TableRow, TextRun, VerticalAlign, WidthType, type IParagraphOptions,
 } from "docx";
 import JSZip from "jszip";
-import QRCode from "qrcode";
+import {
+  formatNumeralString,
+  normalizeNumeralMode,
+  type NumeralMode,
+} from "../shared/arabic-plural";
+import {
+  assertNoUnresolvedTruthSlots,
+  resolveConfidentialWatermarkPolicy,
+  type ConfidentialDocumentMeta,
+} from "../shared/truth-slots";
+import {
+  getCertificateStructureById,
+  getVisualThemeById,
+  type CertificateStructureId,
+  type VisualThemeId,
+} from "../shared/visual-themes-registry";
 import { reportFontFamily, reportInstitution, type ReportFontFamily } from "../shared/report-appearance";
 import {
   formatScanStatusAr,
@@ -20,6 +35,11 @@ import {
 } from "../shared/self-evaluation";
 import type { ModuleRecordFrozenSnapshot } from "../shared/school-modules-contracts";
 import { coerceDiagPairSnapshot } from "../shared/m7a-diagnostics-contracts";
+import {
+  convertWebpToPngBuffer,
+  generateUtf8QrPngBuffer,
+  isWebpBuffer,
+} from "./docx-renderer";
 import { sanitizeInlinePng } from "./work-version-inline-image";
 import { reportFontAssets, reportInstitutionLogos } from "./work-version-report-assets";
 import {
@@ -34,6 +54,24 @@ import {
   type ExecutivePortfolioDocumentInput,
 } from "./portfolio-document-renderer";
 
+/** R7.5 L732 fix: Rich Arabic BiDi run isolation is ALWAYS enabled by default. */
+export const DEFAULT_USE_RICH_BIDI = true;
+
+export interface WorkVersionDocxRenderOptions extends ReportRenderOptions {
+  /** Defaults to `true` (fixes R7.5 L732 BiDi regression). */
+  useRichBidi?: boolean;
+  /** Canonical SERS v8 visual theme (8 MoE-compliant themes). */
+  themeId?: VisualThemeId | string;
+  /** Canonical SERS v8 certificate structure (`S1..S6`) when rendering certificates. */
+  certificateStructureId?: CertificateStructureId | string;
+  /** Optional M-12 confidential red header/banner («سري»). */
+  confidential?: boolean | ConfidentialDocumentMeta;
+  /** When true, throws TruthSlotConflictError (HTTP 409) on unresolved [[SLOT]] tokens. */
+  enforceTruthSlots?: boolean;
+  /** Optional numeral mode (western 123 vs arabic_indic ١٢٣). */
+  numeralMode?: NumeralMode;
+}
+
 export class ReportDocxValidationError extends Error {}
 type ReportSnapshot = {
   kind?: string; work?: { title?: string };
@@ -41,6 +79,7 @@ type ReportSnapshot = {
   reportDraft?: Record<string, unknown>;
   assets?: ReportProjectionAsset[]; capturedAt?: string;
   shareReference?: { url?: string; label?: string };
+  confidential?: boolean | ConfidentialDocumentMeta;
   redaction?: {
     audience?: "owner" | "recipient";
     excludedAssetIds?: number[];
@@ -228,7 +267,7 @@ async function renderSelfEvaluationWorkVersionDocx(snapshot: SelfEvaluationFroze
     styles: { default: { document: { run: { font, size: 24, sizeComplexScript: 24, language: { value: "ar-SA", bidirectional: "ar-SA" } }, paragraph: { alignment: AlignmentType.START, spacing: { after: 140, line: 340 } } } } },
     sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1100, bottom: 1100, left: 1453, right: 1453, header: 500, footer: 500 } } },
       headers: { default: new Header({ children: [paragraph(title.slice(0, 64), { children: runs(title.slice(0, 64), { color: "000000", size: 18 }), spacing: { after: 0, line: 240 } })] }) },
-      footers: { default: new Footer({ children: [paragraph(`نسخة ${versionNumber}`, { alignment: AlignmentType.CENTER, children: [...runs(`نسخة ${versionNumber}   |   `, { size: 18 }), new TextRun({ children: [PageNumber.CURRENT], size: 18 })] })] }) },
+      footers: { default: new Footer({ children: [paragraph(`نسخة ${versionNumber}`, { alignment: AlignmentType.CENTER, children: [...runs(`نسخة ${versionNumber}   |   صفحة `, { size: 18 }), new TextRun({ children: [PageNumber.CURRENT], font, size: 18 }), ...runs(" من ", { size: 18 }), new TextRun({ children: [PageNumber.TOTAL_PAGES], font, size: 18 })] })] }) },
       children: contents,
     }],
   });
@@ -372,7 +411,7 @@ async function renderModuleRecordWorkVersionDocx(snapshot: ModuleRecordFrozenSna
       (url.search && url.search !== "?mode=supervisor") ||
       !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)
     ) throw new ReportDocxValidationError("Invalid report share reference");
-    const qr = await QRCode.toBuffer(url.href, { type: "png", width: 256, margin: 2, errorCorrectionLevel: "M" });
+    const qr = await generateUtf8QrPngBuffer(url.href, 256);
     const label = text(reference.label, 255) || "رابط النسخة المشتركة";
     contents.push(
       heading(label),
@@ -393,7 +432,7 @@ async function renderModuleRecordWorkVersionDocx(snapshot: ModuleRecordFrozenSna
     styles: { default: { document: { run: { font, size: 24, sizeComplexScript: 24, language: { value: "ar-SA", bidirectional: "ar-SA" } }, paragraph: { alignment: AlignmentType.START, spacing: { after: 140, line: 340 } } } } },
     sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1100, bottom: 1100, left: 1453, right: 1453, header: 500, footer: 500 } } },
       headers: { default: new Header({ children: [paragraph(runningTitle, { children: runs(runningTitle, { color: "000000", size: 18 }), spacing: { after: 0, line: 240 } })] }) },
-      footers: { default: new Footer({ children: [paragraph(`نسخة ${versionNumber}`, { alignment: AlignmentType.CENTER, children: [...runs(`نسخة ${versionNumber}   |   `, { size: 18 }), new TextRun({ children: [PageNumber.CURRENT], size: 18 })] })] }) },
+      footers: { default: new Footer({ children: [paragraph(`نسخة ${versionNumber}`, { alignment: AlignmentType.CENTER, children: [...runs(`نسخة ${versionNumber}   |   صفحة `, { size: 18 }), new TextRun({ children: [PageNumber.CURRENT], font, size: 18 }), ...runs(" من ", { size: 18 }), new TextRun({ children: [PageNumber.TOTAL_PAGES], font, size: 18 })] })] }) },
       children: contents,
     }],
   });
@@ -410,20 +449,24 @@ async function renderModuleRecordWorkVersionDocx(snapshot: ModuleRecordFrozenSna
 }
 
 /**
- * V11 / A47 / NEW-10: Standalone 1-page landscape A4 certificate DOCX renderer.
+ * V11 / A47 / NEW-10 / v8.0-S3: Standalone 1-page A4 certificate DOCX renderer.
+ * - Supports all 8 canonical visual themes and all 6 certificate structures (`S1..S6`).
  * - Draft certificates carry ZERO verification QR and display a clear draft notice.
  * - Issued certificates include inline verification QR + clickable text URL + integrity notice.
  */
 export async function renderStandaloneCertificateDocx(
   value: unknown,
   versionNumber: number,
-  renderOptions?: ReportRenderOptions,
+  renderOptions?: WorkVersionDocxRenderOptions,
 ): Promise<Buffer> {
   if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) {
     throw new ReportDocxValidationError("Invalid version number");
   }
   if (!value || typeof value !== "object") {
     throw new ReportDocxValidationError("Missing certificate snapshot");
+  }
+  if (renderOptions?.enforceTruthSlots) {
+    assertNoUnresolvedTruthSlots(value);
   }
   const rawMod = value as Partial<ModuleRecordFrozenSnapshot>;
   const isModuleCert = rawMod.kind === "module_record" && rawMod.moduleCode === "CERT-BATCH";
@@ -434,6 +477,31 @@ export async function renderStandaloneCertificateDocx(
       (rawMod.reportIdentity as Parameters<typeof reportInstitution>[0]),
   );
   const font = reportFontFamily(draftRaw.fontFamily, "Cairo");
+  const useRichBidi = renderOptions?.useRichBidi ?? DEFAULT_USE_RICH_BIDI;
+  const numeralMode = normalizeNumeralMode(renderOptions?.numeralMode);
+  const certStructure = renderOptions?.certificateStructureId
+    ? getCertificateStructureById(renderOptions.certificateStructureId)
+    : null;
+  const canonicalTheme =
+    renderOptions?.themeId || certStructure
+      ? getVisualThemeById(renderOptions?.themeId ?? certStructure?.defaultThemeId)
+      : null;
+  const primaryHex = canonicalTheme
+    ? canonicalTheme.palette.primary.replace(/^#/, "").toUpperCase()
+    : "006D5E";
+  const accentHex = canonicalTheme
+    ? canonicalTheme.palette.accent.replace(/^#/, "").toUpperCase()
+    : primaryHex;
+  const confidentialMeta = renderOptions?.confidential ?? rawSnap.confidential;
+  const confidentialPolicy = confidentialMeta
+    ? resolveConfidentialWatermarkPolicy(
+        confidentialMeta === true ? { isConfidential: true } : confidentialMeta,
+      )
+    : null;
+  const isPortraitCert = certStructure?.orientation === "portrait";
+  const frameWidthDxa = isPortraitCert ? 10100 : 14800;
+  const signerWidthDxa = isPortraitCert ? 9200 : 13200;
+
   const title = text(rawSnap.work?.title, 255) || (isModuleCert ? rawMod.moduleTitleAr : undefined) || "شهادة شكر وتقدير";
   const fieldsObj = (draftRaw.fields ?? {}) as Record<string, unknown>;
   const bodyLines = isModuleCert
@@ -457,42 +525,89 @@ export async function renderStandaloneCertificateDocx(
   const isDraft = certificateStatus === "draft";
   const digestShort = computeWorkVersionDigest(value, versionNumber).slice(0, 12).toUpperCase();
 
-  const certRun = (str: string, opts: { bold?: boolean; size?: number; color?: string } = {}) =>
-    new TextRun({
-      text: str,
-      font,
-      bold: opts.bold,
-      boldComplexScript: opts.bold,
-      size: opts.size ?? 24,
-      sizeComplexScript: opts.size ?? 24,
-      color: opts.color ?? "1E293B",
-      rightToLeft: true,
-      language: { value: "ar-SA", bidirectional: "ar-SA" },
-    });
+  const certNumericRange = /^[0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+$/;
+  const certRuns = (str: string, opts: { bold?: boolean; size?: number; color?: string } = {}): TextRun[] => {
+    const formatted =
+      numeralMode === "arabic_indic"
+        ? formatNumeralString(str, "arabic_indic", { smartPreserve: true })
+        : str;
+    if (!useRichBidi || !formatted) {
+      return [
+        new TextRun({
+          text: formatted,
+          font,
+          bold: opts.bold,
+          boldComplexScript: opts.bold,
+          size: opts.size ?? 24,
+          sizeComplexScript: opts.size ?? 24,
+          color: opts.color ?? "1E293B",
+          rightToLeft: true,
+          language: { value: "ar-SA", bidirectional: "ar-SA" },
+        }),
+      ];
+    }
+    return formatted
+      .split(/([0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+|[A-Za-z0-9]+(?:[ \t]+[A-Za-z0-9._-]+|[.,:%/_-][A-Za-z0-9.,:%/_-]*|%)*)/g)
+      .filter(Boolean)
+      .map(part => {
+        const isRange = certNumericRange.test(part);
+        const isLtr = isRange || /^[A-Za-z0-9]/.test(part);
+        return new TextRun({
+          text: isRange ? `\u202d${part}\u202c` : /^[0-9][0-9.,:%/–—_-]+$/.test(part) ? `\u200e${part}\u200e` : part,
+          font,
+          bold: opts.bold,
+          boldComplexScript: opts.bold,
+          size: opts.size ?? 24,
+          sizeComplexScript: opts.size ?? 24,
+          color: opts.color ?? "1E293B",
+          rightToLeft: !isLtr,
+          language: { value: "ar-SA", bidirectional: "ar-SA" },
+        });
+      });
+  };
 
-  const frameChildren: (Paragraph | Table)[] = [
+  const frameChildren: (Paragraph | Table)[] = [];
+  if (confidentialPolicy?.required) {
+    frameChildren.push(
+      new Paragraph({
+        bidirectional: true,
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 80 },
+        shading: { type: ShadingType.CLEAR, color: "auto", fill: "FEE2E2" },
+        children: certRuns(`«${confidentialPolicy.watermarkText}» — وثيقة مقيدة التداول`, {
+          bold: true,
+          size: 18,
+          color: "B91C1C",
+        }),
+      }),
+    );
+  }
+
+  frameChildren.push(
     new Paragraph({
       bidirectional: true,
       alignment: AlignmentType.CENTER,
       spacing: { before: 80, after: 120 },
-      children: [
-        certRun(
-          `المملكة العربية السعودية · وزارة التعليم${institution.schoolName ? ` · ${institution.schoolName}` : ""}`,
-          { bold: true, size: 22, color: "006D5E" },
-        ),
-      ],
+      children: certRuns(
+        `المملكة العربية السعودية · وزارة التعليم${institution.schoolName ? ` · ${institution.schoolName}` : ""}`,
+        { bold: true, size: 22, color: primaryHex },
+      ),
     }),
     new Paragraph({
       bidirectional: true,
       alignment: AlignmentType.CENTER,
       spacing: { after: 140 },
-      children: [certRun(`إصدار V${versionNumber} · ${dateLabel}`, { size: 18, color: "475569" })],
+      children: certRuns(`إصدار V${versionNumber} · ${dateLabel}`, { size: 18, color: "475569" }),
     }),
     new Paragraph({
       bidirectional: true,
       alignment: AlignmentType.CENTER,
       spacing: { before: 100, after: 150 },
-      children: [certRun(title, { bold: true, size: title.length > 65 ? 32 : title.length > 45 ? 38 : 44, color: "006D5E" })],
+      children: certRuns(title, {
+        bold: true,
+        size: title.length > 65 ? 32 : title.length > 45 ? 38 : 44,
+        color: primaryHex,
+      }),
     }),
     ...bodyLines.slice(0, 6).map(
       line =>
@@ -500,10 +615,10 @@ export async function renderStandaloneCertificateDocx(
           bidirectional: true,
           alignment: AlignmentType.CENTER,
           spacing: { after: 90, line: 310 },
-          children: [certRun(line, { size: bodyLines.join(" ").length > 260 ? 22 : 25, color: "0F172A" })],
+          children: certRuns(line, { size: bodyLines.join(" ").length > 260 ? 22 : 25, color: "0F172A" }),
         }),
     ),
-  ];
+  );
 
   const reissueNoticeText =
     renderOptions?.reissueNoticeAr ||
@@ -516,20 +631,20 @@ export async function renderStandaloneCertificateDocx(
         bidirectional: true,
         alignment: AlignmentType.CENTER,
         spacing: { before: 80, after: 120 },
-        children: [certRun(text(reissueNoticeText, 1000), { size: 18, color: "92400E" })],
+        children: certRuns(text(reissueNoticeText, 1000), { size: 18, color: "92400E" }),
       }),
     );
   }
 
   if (institution.signers.length > 0) {
-    const colWidth = Math.floor(13200 / institution.signers.length);
+    const colWidth = Math.floor(signerWidthDxa / institution.signers.length);
     const noBorders = Object.fromEntries(
       ["top", "bottom", "left", "right", "insideHorizontal", "insideVertical"].map(k => [k, { style: BorderStyle.NONE }]),
     );
     frameChildren.push(
       new Table({
         visuallyRightToLeft: true,
-        width: { size: 13200, type: WidthType.DXA },
+        width: { size: signerWidthDxa, type: WidthType.DXA },
         columnWidths: institution.signers.map(() => colWidth),
         layout: TableLayoutType.FIXED,
         borders: noBorders,
@@ -546,13 +661,13 @@ export async function renderStandaloneCertificateDocx(
                       bidirectional: true,
                       alignment: AlignmentType.CENTER,
                       spacing: { after: 40 },
-                      children: [certRun(label, { bold: true, size: 20, color: "006D5E" })],
+                      children: certRuns(label, { bold: true, size: 20, color: primaryHex }),
                     }),
                     new Paragraph({
                       bidirectional: true,
                       alignment: AlignmentType.CENTER,
                       spacing: { after: 60 },
-                      children: [certRun(name || "........................", { size: 20 })],
+                      children: certRuns(name || "........................", { size: 20 }),
                     }),
                   ],
                 }),
@@ -569,13 +684,11 @@ export async function renderStandaloneCertificateDocx(
         bidirectional: true,
         alignment: AlignmentType.CENTER,
         spacing: { before: 140, after: 40 },
-        children: [
-          certRun("مسودة شهادة قابلة للتحرير — غير مُصدرة رسميًا ولا تحمل رمز تحقق بعد.", {
-            bold: true,
-            size: 18,
-            color: "92400E",
-          }),
-        ],
+        children: certRuns("مسودة شهادة قابلة للتحرير — غير مُصدرة رسميًا ولا تحمل رمز تحقق بعد.", {
+          bold: true,
+          size: 18,
+          color: "92400E",
+        }),
       }),
     );
   } else if (rawSnap.shareReference?.url) {
@@ -595,12 +708,7 @@ export async function renderStandaloneCertificateDocx(
     ) {
       throw new ReportDocxValidationError("Invalid certificate share reference");
     }
-    const qrPng = await QRCode.toBuffer(url.href, {
-      type: "png",
-      width: 180,
-      margin: 1,
-      errorCorrectionLevel: "M",
-    });
+    const qrPng = await generateUtf8QrPngBuffer(url.href, 180);
     const label = text(rawSnap.shareReference.label, 255) || "رمز التحقق المعتمد";
     frameChildren.push(
       new Paragraph({
@@ -624,26 +732,31 @@ export async function renderStandaloneCertificateDocx(
         bidirectional: true,
         alignment: AlignmentType.CENTER,
         spacing: { after: 20 },
-        children: [
-          certRun(
-            `${label} (V${versionNumber} · ${digestShort}) — لا يُصادق هذا الرمز على أي نسخة Word معدّلة محليًا بعد التنزيل.`,
-            { size: 16, color: "475569" },
-          ),
-        ],
+        children: certRuns(
+          `${label} (V${versionNumber} · ${digestShort}) — لا يُصادق هذا الرمز على أي نسخة Word معدّلة محليًا بعد التنزيل.`,
+          { size: 16, color: "475569" },
+        ),
       }),
     );
   }
 
+  const borderStyle =
+    certStructure?.frameStyle === "rounded-sadu"
+      ? BorderStyle.DASHED
+      : certStructure?.frameStyle === "ministerial-band" || certStructure?.frameStyle === "transcript-grid"
+        ? BorderStyle.SINGLE
+        : BorderStyle.DOUBLE;
+
   const framedTable = new Table({
     visuallyRightToLeft: true,
-    width: { size: 14800, type: WidthType.DXA },
-    columnWidths: [14800],
+    width: { size: frameWidthDxa, type: WidthType.DXA },
+    columnWidths: [frameWidthDxa],
     layout: TableLayoutType.FIXED,
     borders: {
-      top: { style: BorderStyle.DOUBLE, size: 12, color: "006D5E" },
-      bottom: { style: BorderStyle.DOUBLE, size: 12, color: "006D5E" },
-      left: { style: BorderStyle.DOUBLE, size: 12, color: "006D5E" },
-      right: { style: BorderStyle.DOUBLE, size: 12, color: "006D5E" },
+      top: { style: borderStyle, size: 12, color: primaryHex },
+      bottom: { style: borderStyle, size: 12, color: accentHex },
+      left: { style: borderStyle, size: 12, color: primaryHex },
+      right: { style: borderStyle, size: certStructure?.hasSidebarRibbon ? 36 : 12, color: primaryHex },
       insideHorizontal: { style: BorderStyle.NONE },
       insideVertical: { style: BorderStyle.NONE },
     },
@@ -652,7 +765,7 @@ export async function renderStandaloneCertificateDocx(
         cantSplit: true,
         children: [
           new TableCell({
-            width: { size: 14800, type: WidthType.DXA },
+            width: { size: frameWidthDxa, type: WidthType.DXA },
             margins: { top: 260, bottom: 260, left: 420, right: 420 },
             verticalAlign: VerticalAlign.CENTER,
             children: frameChildren,
@@ -673,8 +786,12 @@ export async function renderStandaloneCertificateDocx(
         properties: {
           page: {
             // docx@9 swaps width and height internally when PageOrientation.LANDSCAPE is set,
-            // so supply portrait A4 dimensions (11906x16838 twips) to emit w:w="16838" w:h="11906" w:orient="landscape".
-            size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE },
+            // so supply portrait A4 dimensions (11906x16838 twips) for both orientations.
+            size: {
+              width: 11906,
+              height: 16838,
+              orientation: isPortraitCert ? PageOrientation.PORTRAIT : PageOrientation.LANDSCAPE,
+            },
             margin: { top: 720, bottom: 720, left: 900, right: 900 },
           },
         },
@@ -701,14 +818,99 @@ export async function renderStandaloneCertificateDocx(
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
 }
 
+async function normalizeSnapshotWebpForDocx(snapshot: ReportSnapshot): Promise<ReportSnapshot> {
+  let changed = false;
+  let nextAssets = snapshot.assets;
+  if (Array.isArray(snapshot.assets)) {
+    const mappedAssets = await Promise.all(
+      snapshot.assets.map(async asset => {
+        const rawFrozen = asset?.frozen as
+          | {
+              referenceVersion?: string;
+              digest?: string;
+              bytes?: number;
+              contentType?: string;
+              sourceAssetId?: number;
+              sourceUploadIntentId?: string;
+              preview?: { mimeType?: string; dataBase64?: string; width?: number; height?: number };
+            }
+          | undefined;
+        const preview = rawFrozen?.preview;
+        if (!rawFrozen || !preview || typeof preview.dataBase64 !== "string") return asset;
+        const cleanedBase64 = preview.dataBase64.replace(/^data:image\/webp;base64,/i, "").trim();
+        let isWebp = rawFrozen.contentType === "image/webp" || preview.mimeType === "image/webp";
+        if (!isWebp && /^[A-Za-z0-9+/=]+$/.test(cleanedBase64) && cleanedBase64.length >= 16) {
+          const head = Buffer.from(cleanedBase64.slice(0, 24), "base64");
+          if (isWebpBuffer(head)) isWebp = true;
+        }
+        if (!isWebp) return asset;
+        const webpBytes = Buffer.from(cleanedBase64, "base64");
+        const pngBytes = await convertWebpToPngBuffer(webpBytes);
+        const pngWidth = pngBytes.readUInt32BE(16);
+        const pngHeight = pngBytes.readUInt32BE(20);
+        changed = true;
+        return {
+          ...asset,
+          frozen: {
+            ...rawFrozen,
+            contentType: "image/png" as const,
+            bytes: pngBytes.byteLength,
+            preview: {
+              ...preview,
+              mimeType: "image/png" as const,
+              dataBase64: pngBytes.toString("base64"),
+              width: pngWidth,
+              height: pngHeight,
+            },
+          },
+        } as ReportProjectionAsset;
+      }),
+    );
+    if (changed) nextAssets = mappedAssets;
+  }
+
+  let nextDraft = snapshot.reportDraft;
+  if (nextDraft && typeof nextDraft === "object") {
+    const draftCopy = { ...nextDraft };
+    let draftChanged = false;
+    const identityObj = draftCopy.reportIdentity as Record<string, unknown> | undefined;
+    if (identityObj && typeof identityObj.schoolLogoPng === "string" && identityObj.schoolLogoPng.length >= 16) {
+      const cleaned = identityObj.schoolLogoPng.replace(/^data:image\/webp;base64,/i, "").trim();
+      if (/^[A-Za-z0-9+/=]+$/.test(cleaned) && isWebpBuffer(Buffer.from(cleaned.slice(0, 24), "base64"))) {
+        const pngBytes = await convertWebpToPngBuffer(Buffer.from(cleaned, "base64"));
+        draftCopy.reportIdentity = { ...identityObj, schoolLogoPng: pngBytes.toString("base64") };
+        draftChanged = true;
+      }
+    }
+    const fieldsObj = draftCopy.fields as Record<string, unknown> | undefined;
+    if (fieldsObj && typeof fieldsObj.schoolLogoPng === "string" && fieldsObj.schoolLogoPng.length >= 16) {
+      const cleaned = fieldsObj.schoolLogoPng.replace(/^data:image\/webp;base64,/i, "").trim();
+      if (/^[A-Za-z0-9+/=]+$/.test(cleaned) && isWebpBuffer(Buffer.from(cleaned.slice(0, 24), "base64"))) {
+        const pngBytes = await convertWebpToPngBuffer(Buffer.from(cleaned, "base64"));
+        draftCopy.fields = { ...fieldsObj, schoolLogoPng: pngBytes.toString("base64") };
+        draftChanged = true;
+      }
+    }
+    if (draftChanged) {
+      nextDraft = draftCopy;
+      changed = true;
+    }
+  }
+
+  return changed ? { ...snapshot, assets: nextAssets, reportDraft: nextDraft } : snapshot;
+}
+
 /** All text comes from the immutable snapshot. No HTML evaluation, external
  * relationship, file URL or storage key is fetched or copied into the document. */
 export async function renderReportWorkVersionDocx(
   value: unknown,
   versionNumber: number,
-  renderOptions?: ReportRenderOptions,
+  renderOptions?: WorkVersionDocxRenderOptions,
 ) {
   if (!Number.isSafeInteger(versionNumber) || versionNumber < 1) throw new ReportDocxValidationError("Invalid version number");
+  if (renderOptions?.enforceTruthSlots) {
+    assertNoUnresolvedTruthSlots(value);
+  }
   if (value && typeof value === "object" && (value as { kind?: unknown }).kind === "portfolio") {
     const pSnap = value as {
       executivePortfolio?: ExecutivePortfolioDocumentInput;
@@ -724,6 +926,10 @@ export async function renderReportWorkVersionDocx(
         versionNumber,
         edition: renderOptions?.audience === "recipient" ? "reviewer_redacted" : pSnap.executivePortfolio.edition,
         layoutMaster: renderOptions?.layoutMaster ?? pSnap.executivePortfolio.layoutMaster,
+        themeId: renderOptions?.themeId ?? pSnap.executivePortfolio.themeId,
+        confidential: renderOptions?.confidential ?? pSnap.executivePortfolio.confidential,
+        enforceTruthSlots: renderOptions?.enforceTruthSlots ?? pSnap.executivePortfolio.enforceTruthSlots,
+        numeralMode: renderOptions?.numeralMode ?? pSnap.executivePortfolio.numeralMode,
         redactMarkers: renderOptions?.redactMarkers ?? pSnap.executivePortfolio.redactMarkers,
       });
     }
@@ -769,6 +975,10 @@ export async function renderReportWorkVersionDocx(
           ? { qrReference: { url: pSnap.shareReference.url, label: pSnap.shareReference.label || "رمز التحقق المعتمد" } }
           : {}),
         layoutMaster: renderOptions?.layoutMaster,
+        themeId: renderOptions?.themeId,
+        confidential: renderOptions?.confidential,
+        enforceTruthSlots: renderOptions?.enforceTruthSlots,
+        numeralMode: renderOptions?.numeralMode,
         redactMarkers: renderOptions?.redactMarkers,
       });
     }
@@ -813,7 +1023,15 @@ export async function renderReportWorkVersionDocx(
         })
       : value;
 
-  const snapshot = normalize(workingValue);
+  const rawNormalizedSnapshot = normalize(workingValue);
+  let snapshot: ReportSnapshot;
+  try {
+    snapshot = await normalizeSnapshotWebpForDocx(rawNormalizedSnapshot);
+  } catch (error) {
+    if (error instanceof ReportDocxValidationError) throw error;
+    throw new ReportDocxValidationError(error instanceof Error ? error.message : "Invalid report WebP image");
+  }
+
   let draft;
   let model;
   try {
@@ -830,10 +1048,32 @@ export async function renderReportWorkVersionDocx(
       : undefined;
   const layoutMaster = renderOptions?.layoutMaster ?? draftLayoutMaster;
   const isLowInk = layoutMaster === "low-ink-print";
-  const headingColor = isLowInk ? "111827" : layoutMaster === "official-moe-card" ? "134E4A" : "000000";
-  const tableHeaderFill = isLowInk ? "FFFFFF" : layoutMaster === "upgrade-formal-frame" ? "E9F6F3" : "EAF1F8";
+  const canonicalTheme = renderOptions?.themeId ? getVisualThemeById(renderOptions.themeId) : null;
+  const headingColor = isLowInk
+    ? "111827"
+    : canonicalTheme
+      ? canonicalTheme.palette.primaryDark.replace(/^#/, "").toUpperCase()
+      : layoutMaster === "official-moe-card"
+        ? "134E4A"
+        : "000000";
+  const tableHeaderFill = isLowInk
+    ? "FFFFFF"
+    : canonicalTheme
+      ? canonicalTheme.palette.surfaceMuted.replace(/^#/, "").toUpperCase()
+      : layoutMaster === "upgrade-formal-frame"
+        ? "E9F6F3"
+        : "EAF1F8";
+  const confidentialMeta = renderOptions?.confidential ?? snapshot.confidential;
+  const confidentialPolicy = confidentialMeta
+    ? resolveConfidentialWatermarkPolicy(
+        confidentialMeta === true ? { isConfidential: true } : confidentialMeta,
+      )
+    : null;
+  const useRichBidi = renderOptions?.useRichBidi ?? DEFAULT_USE_RICH_BIDI;
+  const numeralMode = normalizeNumeralMode(renderOptions?.numeralMode);
+
   const title = text(snapshot.work!.title, 255) || "تقرير";
-  const font = reportFontFamily(draft.fontFamily, "Arial");
+  const font = reportFontFamily(draft.fontFamily, "Cairo");
   const institution = model.identity;
   // A running header is a locator, not a second copy of the cover. Repeating a
   // 255-character title can consume several lines on every page in Word.
@@ -851,8 +1091,27 @@ export async function renderReportWorkVersionDocx(
   const timestamp = captured && Number.isFinite(Date.parse(captured)) ? new Date(captured) : new Date("2000-01-01T00:00:00Z");
   const dateLabel = new Intl.DateTimeFormat("ar-SA", { calendar: "gregory", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(timestamp);
   const numericRange = /^[0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+$/;
-  const runs = (value: string, options: { bold?: boolean; color?: string; size?: number } = {}) =>
-    value.split(/([0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+|[A-Za-z0-9]+(?:[ \t]+[A-Za-z0-9._-]+|[.,:%/_-][A-Za-z0-9.,:%/_-]*|%)*)/g).filter(Boolean).map(part => new TextRun({
+  const runs = (val: string, options: { bold?: boolean; color?: string; size?: number } = {}) => {
+    const formatted =
+      numeralMode === "arabic_indic"
+        ? formatNumeralString(val, "arabic_indic", { smartPreserve: true })
+        : val;
+    if (!useRichBidi || !formatted) {
+      return [
+        new TextRun({
+          text: formatted,
+          font,
+          size: options.size ?? 24,
+          sizeComplexScript: options.size ?? 24,
+          rightToLeft: true,
+          language: { value: "ar-SA", bidirectional: "ar-SA" },
+          bold: options.bold,
+          boldComplexScript: options.bold,
+          color: options.color ?? "263445",
+        }),
+      ];
+    }
+    return formatted.split(/([0-9٠-٩۰-۹]+(?:[-–—/][0-9٠-٩۰-۹]+)+|[A-Za-z0-9]+(?:[ \t]+[A-Za-z0-9._-]+|[.,:%/_-][A-Za-z0-9.,:%/_-]*|%)*)/g).filter(Boolean).map(part => new TextRun({
       // Explicit LTR direction alone does not preserve AN-class Arabic digits
       // across separators. Apply an override to numeric-only ranges, with a
       // closing PDF control so it cannot affect the surrounding Arabic text.
@@ -861,13 +1120,14 @@ export async function renderReportWorkVersionDocx(
       rightToLeft: !numericRange.test(part) && !/^[A-Za-z0-9]/.test(part), language: { value: "ar-SA", bidirectional: "ar-SA" },
       bold: options.bold, boldComplexScript: options.bold, color: options.color ?? "263445",
     }));
-  const paragraph = (value: string, options: IParagraphOptions = {}) => new Paragraph({
+  };
+  const paragraph = (val: string, options: IParagraphOptions = {}) => new Paragraph({
     bidirectional: true, alignment: AlignmentType.START, spacing: { after: 140, line: 360 },
-    widowControl: true, children: runs(value), ...options,
+    widowControl: true, children: runs(val), ...options,
   });
-  const heading = (value: string, pageBreakBefore = false) => paragraph(value, {
+  const heading = (val: string, pageBreakBefore = false) => paragraph(val, {
     heading: HeadingLevel.HEADING_1, pageBreakBefore, keepNext: true,
-    spacing: { before: 260, after: 180 }, children: runs(value, { bold: true, size: 32, color: headingColor }),
+    spacing: { before: 260, after: 180 }, children: runs(val, { bold: true, size: 32, color: headingColor }),
   });
   const contents: (Paragraph | Table)[] = [
     paragraph(model.template.label, { alignment: AlignmentType.CENTER, spacing: { before: compactCover ? 300 : 900, after: compactCover ? 200 : 360, line: 280 }, children: runs(model.template.label, { bold: true, color: "000000", size: 28 }) }),
@@ -887,6 +1147,26 @@ export async function renderReportWorkVersionDocx(
     const image = new ImageRun({ type: "png", data: logo.bytes, transformation: { width: Math.max(1, Math.round(logo.width * scale)), height: Math.max(1, Math.round(logo.height * scale)) }, altText: { name: `report-logo-${index}`, title: logo.alt } });
     return index ? [new TextRun({ text: "        ", font }), image] : [image];
   }) }));
+  if (confidentialPolicy?.required) {
+    contents.unshift(
+      paragraph(`«${confidentialPolicy.watermarkText}» — وثيقة محمية الخصوصية للتداول المقيّد فقط`, {
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 140, line: 280 },
+        shading: { type: ShadingType.CLEAR, color: "auto", fill: "FEE2E2" },
+        border: {
+          top: { style: BorderStyle.SINGLE, size: 6, color: "B91C1C" },
+          bottom: { style: BorderStyle.SINGLE, size: 6, color: "B91C1C" },
+          left: { style: BorderStyle.SINGLE, size: 6, color: "B91C1C" },
+          right: { style: BorderStyle.SINGLE, size: 6, color: "B91C1C" },
+        },
+        children: runs(`«${confidentialPolicy.watermarkText}» — وثيقة محمية الخصوصية للتداول المقيّد فقط`, {
+          bold: true,
+          size: 20,
+          color: "B91C1C",
+        }),
+      }),
+    );
+  }
   const yearLabel = text(snapshot.academicContext?.yearLabel, 100);
   const termLabel = text(snapshot.academicContext?.termLabel, 100);
   if (yearLabel) contents.push(paragraph(`العام الدراسي ${yearLabel}`, { alignment: AlignmentType.CENTER }));
@@ -926,10 +1206,10 @@ export async function renderReportWorkVersionDocx(
   const selected = model.evidence;
   if (selected.length) {
     contents.push(heading("الشواهد المستخدمة", !shortReport));
-    const cell = (value: string, header = false, width = 4500) => new TableCell({
+    const cell = (val: string, header = false, width = 4500) => new TableCell({
       width: { size: width, type: WidthType.DXA }, verticalAlign: VerticalAlign.CENTER, margins: { top: 100, bottom: 100, left: 140, right: 140 },
       shading: header ? { type: ShadingType.CLEAR, fill: tableHeaderFill } : undefined,
-      children: [paragraph(value, { children: runs(value, { bold: header, size: 22 }), spacing: { after: 0, line: 320 } })],
+      children: [paragraph(val, { children: runs(val, { bold: header, size: 22 }), spacing: { after: 0, line: 320 } })],
     });
     const rows = [new TableRow({ tableHeader: true, cantSplit: true, children: [cell("الشاهد والدور", true, 2500), cell("الوصف وتاريخ الملاحظة", true, 2300), cell("الفحص التقني", true, 1700), cell("التحقق البشري", true, 2500)] })];
     for (const [index, asset] of Array.from(selected.entries())) {
@@ -1014,7 +1294,7 @@ export async function renderReportWorkVersionDocx(
       (url.search && url.search !== "?mode=supervisor") ||
       !/^\/output\/[A-Za-z0-9_-]{20,128}$/.test(url.pathname)
     ) throw new ReportDocxValidationError("Invalid report share reference");
-    const qr = await QRCode.toBuffer(url.href, { type: "png", width: 256, margin: 2, errorCorrectionLevel: "M" });
+    const qr = await generateUtf8QrPngBuffer(url.href, 256);
     const label = text(reference.label, 255) || "رابط النسخة المشتركة";
     const digestShort = computeWorkVersionDigest(workingValue, versionNumber).slice(0, 12).toUpperCase();
     contents.push(
@@ -1038,11 +1318,24 @@ export async function renderReportWorkVersionDocx(
     }
   }
 
+  const headerParagraphs = confidentialPolicy?.required
+    ? [
+        paragraph(`«${confidentialPolicy.watermarkText}» · ${runningTitle}`, {
+          children: runs(`«${confidentialPolicy.watermarkText}» · ${runningTitle}`, {
+            color: "B91C1C",
+            bold: true,
+            size: 18,
+          }),
+          spacing: { after: 0, line: 240 },
+        }),
+      ]
+    : [paragraph(runningTitle, { children: runs(runningTitle, { color: "000000", size: 18 }), spacing: { after: 0, line: 240 } })];
+
   const doc = new Document({ creator: "SERS", lastModifiedBy: "SERS", title, subject: `نسخة التقرير ${versionNumber}`, revision: versionNumber,
     styles: { default: { document: { run: { font, size: 24, sizeComplexScript: 24, language: { value: "ar-SA", bidirectional: "ar-SA" } }, paragraph: { alignment: AlignmentType.START, spacing: { after: 140, line: 360 } } } } },
     sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1100, bottom: 1100, left: 1453, right: 1453, header: 500, footer: 500 } } },
-      headers: { default: new Header({ children: [paragraph(runningTitle, { children: runs(runningTitle, { color: "000000", size: 18 }), spacing: { after: 0, line: 240 } })] }) },
-      footers: { default: new Footer({ children: [paragraph(`نسخة ${versionNumber}`, { alignment: AlignmentType.CENTER, children: [...runs(`نسخة ${versionNumber}   |   `, { size: 18 }), new TextRun({ children: [PageNumber.CURRENT], size: 18 })] })] }) },
+      headers: { default: new Header({ children: headerParagraphs }) },
+      footers: { default: new Footer({ children: [paragraph(`نسخة ${versionNumber}`, { alignment: AlignmentType.CENTER, children: [...runs(`نسخة ${versionNumber}   |   صفحة `, { size: 18 }), new TextRun({ children: [PageNumber.CURRENT], font, size: 18 }), ...runs(" من ", { size: 18 }), new TextRun({ children: [PageNumber.TOTAL_PAGES], font, size: 18 })] })] }) },
       children: contents,
     }],
   });

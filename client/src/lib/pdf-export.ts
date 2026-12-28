@@ -10,6 +10,8 @@
  * 4. النتيجة: PDF بجودة عالية مع نصوص عربية مثالية
  */
 
+import { formatNumeralString, type NumeralMode } from "@shared/arabic-plural";
+
 export interface PdfTemplate {
   headerBg: string;
   headerText: string;
@@ -30,6 +32,136 @@ export const DEFAULT_TEMPLATE: PdfTemplate = {
   fontFamily: "Cairo",
 };
 
+export type ExportNumeralMode = NumeralMode;
+
+export type ExportDownloadMethod = "web-share" | "anchor-download" | "cancelled";
+
+export interface DownloadOrShareResult {
+  method: ExportDownloadMethod;
+  filename: string;
+}
+
+export interface DownloadOrShareOptions {
+  title?: string;
+  text?: string;
+  /** Set false to force direct `<a download>` even when Web Share Level 2 is available. */
+  preferShare?: boolean;
+  /** Optional dependency injection for unit testing without mutating global navigator/document/URL. */
+  nav?: Partial<Pick<Navigator, "share" | "canShare">>;
+  doc?: Document;
+  urlApi?: Pick<typeof URL, "createObjectURL" | "revokeObjectURL">;
+}
+
+/**
+ * Formats digits in plain Arabic/bilingual export text between Arabic-Indic (`١٢٣`)
+ * and Western (`123`) numerals via `@shared/arabic-plural` while keeping URLs, emails,
+ * and document codes intact.
+ */
+export function formatExportTextNumerals(
+  input: string,
+  mode: ExportNumeralMode = "western",
+): string {
+  const source = String(input ?? "");
+  if (!source) return source;
+  return formatNumeralString(source, mode, { smartPreserve: true });
+}
+
+/**
+ * Applies Arabic-Indic or Western numeral formatting to visible text segments of an HTML fragment
+ * without mutating tags, attributes, inline styles, or `<style>`/`<script>` blocks.
+ */
+export function applyNumeralModeToHtml(
+  html: string,
+  mode: ExportNumeralMode = "western",
+): string {
+  const source = String(html ?? "");
+  if (!source) return source;
+  const parts = source.split(/(<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]+>)/gi);
+  return parts
+    .map(part => {
+      if (!part || part.startsWith("<")) return part;
+      return formatExportTextNumerals(part, mode);
+    })
+    .join("");
+}
+
+function sanitizeDownloadFilename(filename: string): string {
+  const trimmed = String(filename ?? "").trim();
+  const cleaned = trimmed.replace(/[\\/:*?"<>|\u0000-\u001F]+/g, "_");
+  return cleaned || "document.pdf";
+}
+
+/**
+ * Mobile-friendly export delivery helper (`<= 6` taps on iOS Safari):
+ * - Uses feature detection (`navigator.canShare({ files })` + `navigator.share({ files })`)
+ *   without User-Agent sniffing so iPhone/iPad users can save to Files or share via WhatsApp in one tap.
+ * - Treats `AbortError` as intentional user dismissal (never triggers a duplicate download).
+ * - Falls back cleanly to a temporary `<a download>` anchor with delayed `URL.revokeObjectURL`.
+ */
+export async function downloadOrShareExportBlob(
+  blob: Blob,
+  filename: string,
+  options?: DownloadOrShareOptions,
+): Promise<DownloadOrShareResult> {
+  const safeFilename = sanitizeDownloadFilename(filename);
+  const nav = options?.nav ?? (typeof navigator !== "undefined" ? navigator : undefined);
+  const preferShare = options?.preferShare !== false;
+
+  if (
+    preferShare &&
+    nav &&
+    typeof nav.share === "function" &&
+    typeof nav.canShare === "function" &&
+    typeof File !== "undefined"
+  ) {
+    try {
+      const shareFile = new File([blob], safeFilename, {
+        type: blob.type || "application/octet-stream",
+      });
+      const shareData: ShareData = {
+        files: [shareFile],
+        title: options?.title || safeFilename,
+        ...(options?.text ? { text: options.text } : {}),
+      };
+      if (nav.canShare({ files: [shareFile] })) {
+        await nav.share(shareData);
+        return { method: "web-share", filename: safeFilename };
+      }
+    } catch (err) {
+      const errName = (err as { name?: string } | null)?.name;
+      if (errName === "AbortError") {
+        return { method: "cancelled", filename: safeFilename };
+      }
+      // Fall through cleanly to <a download> when share fails (e.g. expired user gesture)
+    }
+  }
+
+  const doc = options?.doc ?? (typeof document !== "undefined" ? document : undefined);
+  const urlApi = options?.urlApi ?? (typeof URL !== "undefined" ? URL : undefined);
+  if (!doc || !urlApi || typeof urlApi.createObjectURL !== "function") {
+    throw new Error("Download API unavailable in current runtime");
+  }
+
+  const objectUrl = urlApi.createObjectURL(blob);
+  const anchor = doc.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = safeFilename;
+  anchor.rel = "noopener";
+  anchor.style.display = "none";
+  doc.body.appendChild(anchor);
+  anchor.click();
+  doc.body.removeChild(anchor);
+  setTimeout(() => {
+    try {
+      urlApi.revokeObjectURL(objectUrl);
+    } catch {
+      // Ignore cleanup failures
+    }
+  }, 1500);
+
+  return { method: "anchor-download", filename: safeFilename };
+}
+
 /**
  * تصدير PDF عبر Server-Side Rendering
  * يرسل HTML إلى السيرفر الذي يستخدم Puppeteer لتحويله إلى PDF
@@ -38,7 +170,11 @@ export async function exportToPDF(
   elementId: string,
   filename: string = "document.pdf",
   onProgress?: (current: number, total: number) => void,
-  options?: { landscape?: boolean }
+  options?: {
+    landscape?: boolean;
+    numeralMode?: ExportNumeralMode;
+    preferShare?: boolean;
+  }
 ): Promise<boolean> {
   const element = document.getElementById(elementId);
   if (!element) throw new Error("Element not found: " + elementId);
@@ -47,8 +183,11 @@ export async function exportToPDF(
     onProgress?.(1, 4);
 
     // Step 1: استخراج HTML من العنصر مع تحويل الأنماط المحسوبة إلى inline styles
-    const htmlContent = await extractHtmlWithStyles(element);
-    
+    const rawHtmlContent = await extractHtmlWithStyles(element);
+    const htmlContent = options?.numeralMode
+      ? applyNumeralModeToHtml(rawHtmlContent, options.numeralMode)
+      : rawHtmlContent;
+
     onProgress?.(2, 4);
 
     // Step 2: تحويل الصور إلى data URLs (خطوة منفصلة لتحسين الأداء)
@@ -62,6 +201,7 @@ export async function exportToPDF(
         html: htmlContent,
         filename,
         ...(options?.landscape === true ? { landscape: true } : {}),
+        ...(options?.numeralMode ? { numeralMode: options.numeralMode } : {}),
       }),
     });
 
@@ -70,16 +210,12 @@ export async function exportToPDF(
       throw new Error(error.error || 'PDF export failed');
     }
 
-    // Step 4: تحميل الملف
+    // Step 4: تحميل أو مشاركة الملف (متوافق مع Safari / iPhone عبر Web Share API مع fallback)
     const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    await downloadOrShareExportBlob(blob, filename, {
+      title: filename,
+      preferShare: options?.preferShare,
+    });
 
     onProgress?.(4, 4);
     return true;
@@ -384,7 +520,11 @@ export function applyTemplateToElement(element: HTMLElement, template: PdfTempla
 export async function exportMultipleReportsToPDF(
   elementIds: string[],
   filename: string = "تقارير_متعددة.pdf",
-  onProgress?: (current: number, total: number) => void
+  onProgress?: (current: number, total: number) => void,
+  options?: {
+    numeralMode?: ExportNumeralMode;
+    preferShare?: boolean;
+  }
 ): Promise<boolean> {
   if (elementIds.length === 0) throw new Error("No elements to export");
 
@@ -402,12 +542,20 @@ export async function exportMultipleReportsToPDF(
 
     if (!combinedHtml) throw new Error("No content to export");
 
+    const finalHtml = options?.numeralMode
+      ? applyNumeralModeToHtml(combinedHtml, options.numeralMode)
+      : combinedHtml;
+
     onProgress?.(elementIds.length + 1, total);
 
     const response = await fetch('/api/export-pdf', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ html: combinedHtml, filename }),
+      body: JSON.stringify({
+        html: finalHtml,
+        filename,
+        ...(options?.numeralMode ? { numeralMode: options.numeralMode } : {}),
+      }),
     });
 
     if (!response.ok) {
@@ -416,14 +564,10 @@ export async function exportMultipleReportsToPDF(
     }
 
     const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    await downloadOrShareExportBlob(blob, filename, {
+      title: filename,
+      preferShare: options?.preferShare,
+    });
 
     onProgress?.(total, total);
     return true;

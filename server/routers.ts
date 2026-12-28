@@ -118,6 +118,13 @@ import {
   buildNonDiagnosticPdplBadge,
   SpecialistPrivacyForbiddenError,
 } from "./specialist-privacy";
+import {
+  assertActiveOrgMembershipForCertificate,
+  brandingRouter,
+  smartDocsRouter,
+  VerifyAccessError,
+  verifyRouter,
+} from "./verify-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -1448,6 +1455,20 @@ export const appRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
+        if (input.organizationId !== undefined) {
+          try {
+            await assertActiveOrgMembershipForCertificate(
+              ctx.user.id,
+              input.organizationId,
+              { isSystemAdmin: ctx.user.role === "admin" },
+            );
+          } catch (error) {
+            if (error instanceof VerifyAccessError) {
+              throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+            }
+            throw error;
+          }
+        }
         const draft: CertificateDraftState = {
           certificateId: input.certificateId || `cert-${nanoid(12)}`,
           certificateNumber: input.certificateNumber,
@@ -1489,6 +1510,7 @@ export const appRouter = router({
               certificateNumber: issued.certificateNumber,
               versionNumber: issued.versionNumber,
               verificationCode12: verificationRecord.verificationCode12,
+              organizationId: input.organizationId ?? null,
             },
           });
           return {
@@ -1497,7 +1519,7 @@ export const appRouter = router({
             verificationCode12: verificationRecord.verificationCode12,
           };
         } catch (error) {
-          if (error instanceof CertificateAuthorizationError) {
+          if (error instanceof VerifyAccessError || error instanceof CertificateAuthorizationError) {
             throw new TRPCError({ code: "FORBIDDEN", message: error.message });
           }
           if (error instanceof CertificateLifecycleError) {
@@ -2001,6 +2023,11 @@ export const appRouter = router({
         }
       }),
   }),
+
+  // ─── v8.0-S3: Public 12-Char Verification, Smart Documents Catalog & Letterhead/Stamp Branding ───
+  verify: verifyRouter,
+  smartDocs: smartDocsRouter,
+  branding: brandingRouter,
 });
 
 export type AppRouter = typeof appRouter;

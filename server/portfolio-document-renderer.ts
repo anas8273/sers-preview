@@ -24,15 +24,53 @@ import {
   WidthType,
   type IBorderOptions,
 } from "docx";
+import JSZip from "jszip";
 import QRCode from "qrcode";
 import qrcode from "qrcode-generator";
-import { reportFontAssets } from "./work-version-report-assets";
+import {
+  formatArabicCount,
+  formatNumeralString,
+  normalizeNumeralMode,
+  type ArabicCountForms,
+  type NumeralMode,
+} from "../shared/arabic-plural";
+import {
+  assertNoUnresolvedTruthSlots,
+  resolveConfidentialWatermarkPolicy,
+  type ConfidentialDocumentMeta,
+} from "../shared/truth-slots";
+import {
+  getLayoutMasterById,
+  getVisualThemeById,
+  resolveVisualThemeCssVars,
+  type LayoutMasterId,
+  type VisualThemeId,
+} from "../shared/visual-themes-registry";
+import { reportFontAssets, reportInstitutionLogos } from "./work-version-report-assets";
 import {
   escapeCssString,
   isolateArabicBidiHtml,
   stripPromotionalLinksAndSalesQr,
   type ReportLayoutMasterId,
 } from "./work-version-report-renderer";
+
+const CRITERION_ITEM_FORMS: ArabicCountForms = {
+  one: "بند واحد",
+  singular: "بند",
+  dual: "بندان",
+  plural: "بنود",
+  accusativeSingular: "بندًا",
+  genitiveSingular: "بند",
+};
+
+const APPENDIX_ITEM_FORMS: ArabicCountForms = {
+  one: "ملحق واحد",
+  singular: "ملحق",
+  dual: "ملحقان",
+  plural: "ملاحق",
+  accusativeSingular: "ملحقًا",
+  genitiveSingular: "ملحق",
+};
 
 export type PortfolioEdition = "owner" | "reviewer_redacted";
 export type PortfolioRoleKind = "teacher" | "leadership" | "specialist";
@@ -118,6 +156,23 @@ export interface ExecutivePortfolioDocumentInput {
     altText?: string;
   };
   layoutMaster?: ReportLayoutMasterId;
+  /** Canonical SERS v8 visual theme (8 MoE-compliant themes). */
+  themeId?: VisualThemeId | string;
+  /** Canonical SERS v8 structural Layout Master (L1..L5). */
+  structuralLayoutId?: LayoutMasterId | string;
+  /** Numeral formatting mode (western 123 vs arabic_indic ١٢٣). */
+  numeralMode?: NumeralMode;
+  /** Optional M-12 confidential red diagonal watermark («سري»). */
+  confidential?: boolean | ConfidentialDocumentMeta;
+  /** When true, rejects unresolved [[SLOT]]/placeholder tokens with TruthSlotConflictError (HTTP 409). */
+  enforceTruthSlots?: boolean;
+  /** Optional transparent school stamp & signature block. */
+  stampSignature?: {
+    stampDataUrl?: string;
+    stampLabelAr?: string;
+    signatureDataUrl?: string;
+    showStampSlot?: boolean;
+  };
   grayscalePrint?: boolean;
   /** Explicit privacy markers to strip in reviewer_redacted edition. */
   redactMarkers?: readonly string[];
@@ -514,7 +569,30 @@ export function sanitizePortfolioDocumentSnapshot(
  * and accurate page numbering.
  */
 export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentInput): string {
+  if (input.enforceTruthSlots) {
+    assertNoUnresolvedTruthSlots(input);
+  }
   const doc = sanitizePortfolioDocumentSnapshot(input);
+  const numeralMode = normalizeNumeralMode(input.numeralMode);
+  const fmtNum = (val: string | number) =>
+    numeralMode === "arabic_indic"
+      ? formatNumeralString(val, "arabic_indic", { smartPreserve: true })
+      : String(val);
+  const canonicalTheme = input.themeId ? getVisualThemeById(input.themeId) : null;
+  const structuralLayout = input.structuralLayoutId
+    ? getLayoutMasterById(input.structuralLayoutId)
+    : null;
+  const watermarkPolicy = input.confidential
+    ? resolveConfidentialWatermarkPolicy(
+        input.confidential === true ? { isConfidential: true } : input.confidential,
+      )
+    : null;
+  const themeCssVars = canonicalTheme
+    ? Object.entries(resolveVisualThemeCssVars(canonicalTheme.id))
+        .map(([k, v]) => `      ${k}: ${v};`)
+        .join("\n")
+    : "";
+
   const fonts = reportFontAssets("Cairo");
   const printFont = fonts ? "'SERS Cairo'" : "Arial";
   const fontFaces = fonts
@@ -526,37 +604,51 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
         .join("\n")
     : "";
 
+  const ministryLogos = reportInstitutionLogos({ ministryLogo: true, schoolLogo: "" });
+  const ministryLogoSrc = ministryLogos[0]
+    ? `data:image/png;base64,${ministryLogos[0].bytes.toString("base64")}`
+    : "";
+
   const primary = doc.grayscalePrint
     ? "#111827"
-    : doc.roleKind === "leadership"
-      ? "#1E3A5F"
-      : "#0D6E6E";
+    : canonicalTheme
+      ? canonicalTheme.palette.primary
+      : doc.roleKind === "leadership"
+        ? "#1E3A5F"
+        : "#0D6E6E";
   const primaryDark = doc.grayscalePrint
     ? "#0F172A"
-    : doc.roleKind === "leadership"
-      ? "#0F294A"
-      : "#0B4F4F";
+    : canonicalTheme
+      ? canonicalTheme.palette.primaryDark
+      : doc.roleKind === "leadership"
+        ? "#0F294A"
+        : "#0B4F4F";
   const softBg = doc.grayscalePrint
     ? "#F8FAFC"
-    : doc.roleKind === "leadership"
-      ? "#EFF6FF"
-      : "#F0FDFA";
+    : canonicalTheme
+      ? canonicalTheme.palette.surfaceMuted
+      : doc.roleKind === "leadership"
+        ? "#EFF6FF"
+        : "#F0FDFA";
   const border = doc.grayscalePrint
     ? "#CBD5E1"
-    : doc.roleKind === "leadership"
-      ? "#BFDBFE"
-      : "#99F6E4";
+    : canonicalTheme
+      ? canonicalTheme.palette.border
+      : doc.roleKind === "leadership"
+        ? "#BFDBFE"
+        : "#99F6E4";
 
-  const renderText = (val: string) => isolateArabicBidiHtml(escapeHtml(val));
-  const runningHeader = `${doc.schoolName} — ${doc.title}`.slice(0, 64);
+  const renderText = (val: string) =>
+    isolateArabicBidiHtml(escapeHtml(numeralMode === "arabic_indic" ? fmtNum(val) : val));
+  const runningHeader = fmtNum(`${doc.schoolName} — ${doc.title}`.slice(0, 64));
 
   const tocRowsHtml = doc.criteria
     .map(
       c => `<li>
         <a href="#${c.anchorId}">
-          <span class="toc-num">${c.ordinal}</span>
+          <span class="toc-num">${fmtNum(c.ordinal)}</span>
           <span class="toc-title">${renderText(c.title)}</span>
-          <span class="toc-meta">${c.weightPercent !== undefined ? `الوزن ${c.weightPercent}% · ` : ""}${c.evidences.length} شاهد</span>
+          <span class="toc-meta">${c.weightPercent !== undefined ? `الوزن ${fmtNum(c.weightPercent)}% · ` : ""}${formatArabicCount(c.evidences.length, "evidence", numeralMode)}</span>
         </a>
       </li>`,
     )
@@ -564,7 +656,7 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
 
   const appendicesTocItem =
     doc.appendices.length > 0
-      ? `<li><a href="#section-appendices"><span class="toc-num">م</span><span class="toc-title">الملاحق والوثائق المساندة</span><span class="toc-meta">${doc.appendices.length} ملحق</span></a></li>`
+      ? `<li><a href="#section-appendices"><span class="toc-num">م</span><span class="toc-title">الملاحق والوثائق المساندة</span><span class="toc-meta">${formatArabicCount(doc.appendices.length, APPENDIX_ITEM_FORMS, numeralMode)}</span></a></li>`
       : "";
 
   const criteriaHtml = doc.criteria
@@ -592,7 +684,7 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
                   : "";
               return `<article class="evidence-card">
                   <div class="ev-head">
-                    <div class="ev-title">${c.ordinal}.${eIdx + 1} ${renderText(ev.title)}</div>
+                    <div class="ev-title"><bdo dir="ltr">${fmtNum(c.ordinal)}.${fmtNum(eIdx + 1)}</bdo> ${renderText(ev.title)}</div>
                     <span class="decision-badge ${statusClass}">${escapeHtml(ev.reviewerDecisionLabelAr)}</span>
                   </div>
                   <div class="ev-body-grid${thumbHtml ? " has-thumb" : ""}">
@@ -623,14 +715,14 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
       return `<section id="${c.anchorId}" class="criterion-section">
         <div class="criterion-lead">
           <div class="criterion-divider">
-            <div class="criterion-ordinal">${c.ordinal}</div>
+            <div class="criterion-ordinal">${fmtNum(c.ordinal)}</div>
             <div class="criterion-heading">
               <h2>${renderText(c.title)}</h2>
               <div class="criterion-sub">
                 ${c.domainLabel ? `<span>${renderText(c.domainLabel)}</span> · ` : ""}
-                ${c.weightPercent !== undefined ? `<span>الوزن المرجعي: ${c.weightPercent}%</span> · ` : ""}
-                <span>الشواهد الموثّقة: ${c.evidences.length}</span> ·
-                <span>المعتمدة من المراجع: ${approvedCount}/${c.evidences.length}</span>
+                ${c.weightPercent !== undefined ? `<span>الوزن المرجعي: ${fmtNum(c.weightPercent)}%</span> · ` : ""}
+                <span>الشواهد الموثّقة: ${formatArabicCount(c.evidences.length, "evidence", numeralMode)}</span> ·
+                <span>المعتمدة من المراجع: <bdo dir="ltr">${fmtNum(approvedCount)}/${fmtNum(c.evidences.length)}</bdo></span>
               </div>
             </div>
           </div>
@@ -675,6 +767,9 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
 
   let qrHtml = "";
   if (doc.qrReference) {
+    const utf8Encoder = new TextEncoder();
+    (qrcode as unknown as { stringToBytes: (s: string) => number[] }).stringToBytes = (s: string) =>
+      Array.from(utf8Encoder.encode(s));
     const code = qrcode(0, "M");
     code.addData(doc.qrReference.url, "Byte");
     code.make();
@@ -988,17 +1083,62 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
     .signer-box { flex: 1; }
     .signer-role { font-size: 8.4pt; font-weight: 800; color: ${primaryDark}; }
     .signer-name { font-size: 8.4pt; margin: 1mm 0 2.5mm; }
-    .signer-line { width: 70%; margin: 0 auto; border-bottom: 1px solid #94a3b8; }
+    .signer-line { width: 70%; margin: 0 auto; border-bottom: 1.2px solid #334155; }
+    .inst-header { grid-template-columns: 1fr auto 1fr; gap: 3mm; }
+    .inst-center { text-align: center; }
+    .inst-center img { max-height: 13mm; max-width: 28mm; object-fit: contain; display: block; margin: 0 auto; }
+    ${themeCssVars ? `:root {\n${themeCssVars}\n    }` : ""}
+    .sers-portfolio-stamp-row {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 6mm;
+      margin-top: 3mm;
+      break-inside: avoid;
+    }
+    .sers-stamp-circle {
+      width: 28mm;
+      height: 28mm;
+      border: 1.2px dashed #475569;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 7.4pt;
+      color: #475569;
+      text-align: center;
+    }
+    .sers-stamp-circle img { max-width: 26mm; max-height: 26mm; object-fit: contain; mix-blend-mode: multiply; }
+    .sers-confidential-watermark {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 9999;
+    }
+    .sers-confidential-watermark span {
+      font-family: ${printFont}, 'Cairo', sans-serif;
+      font-size: 96pt;
+      font-weight: 900;
+      color: #B91C1C;
+      opacity: 0.14;
+      transform: rotate(-35deg);
+    }
   </style>
 </head>
 <body>
-  <article class="portfolio-doc" data-portfolio-edition="${doc.edition}" data-portfolio-role="${doc.roleKind}" data-portfolio-selective="${doc.isSelective ? "true" : "false"}" dir="rtl">
+  <article class="portfolio-doc${structuralLayout ? ` ${structuralLayout.cssClass}` : ""}" data-portfolio-edition="${doc.edition}" data-portfolio-role="${doc.roleKind}" data-portfolio-selective="${doc.isSelective ? "true" : "false"}"${canonicalTheme ? ` data-sers-theme="${canonicalTheme.id}"` : ""}${structuralLayout ? ` data-sers-layout="${structuralLayout.id}"` : ""} dir="rtl">
     <div class="${useSeparateCoverBreak ? "cover-end-break" : ""}">
       <header class="inst-header">
         <div class="inst-right">
           <div>المملكة العربية السعودية · وزارة التعليم</div>
           ${doc.educationDepartment ? `<div>${renderText(doc.educationDepartment)}</div>` : ""}
           <div>${renderText(doc.schoolName)}</div>
+        </div>
+        <div class="inst-center">
+          ${ministryLogoSrc ? `<img src="${ministryLogoSrc}" alt="شعار وزارة التعليم" />` : ""}
         </div>
         <div class="inst-left">
           <div><strong>العام الدراسي:</strong> ${renderText(doc.academicYear)}</div>
@@ -1045,19 +1185,19 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
 
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-val">${doc.metrics.documentedCriteriaCount} / ${doc.metrics.includedCriteriaCount}</div>
+          <div class="kpi-val"><bdo dir="ltr">${fmtNum(doc.metrics.documentedCriteriaCount)} / ${fmtNum(doc.metrics.includedCriteriaCount)}</bdo></div>
           <div class="kpi-lbl">البنود الموثّقة من المشمولة</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-val">${doc.metrics.totalEvidencesCount}</div>
+          <div class="kpi-val">${fmtNum(doc.metrics.totalEvidencesCount)}</div>
           <div class="kpi-lbl">إجمالي شواهد الممارسة</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-val">${doc.metrics.approvedEvidencesCount} / ${doc.metrics.totalEvidencesCount}</div>
+          <div class="kpi-val"><bdo dir="ltr">${fmtNum(doc.metrics.approvedEvidencesCount)} / ${fmtNum(doc.metrics.totalEvidencesCount)}</bdo></div>
           <div class="kpi-lbl">الشواهد المعتمدة من المراجع</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-val">${doc.metrics.measuredImpactCount} / ${doc.metrics.totalEvidencesCount}</div>
+          <div class="kpi-val"><bdo dir="ltr">${fmtNum(doc.metrics.measuredImpactCount)} / ${fmtNum(doc.metrics.totalEvidencesCount)}</bdo></div>
           <div class="kpi-lbl">شواهد بأثر مقاس موثّق</div>
         </div>
       </div>
@@ -1065,7 +1205,7 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
       ${doc.introduction ? `<div class="intro-box"><strong>مقدمة الملف:</strong> ${renderText(doc.introduction)}</div>` : ""}
 
       <nav class="toc-nav" aria-label="فهرس المحتويات">
-        <h2>فهرس المحتويات القابل للنقر (${doc.criteria.length} ${doc.criteria.length === 1 ? "بند" : "بنود"})</h2>
+        <h2>فهرس المحتويات القابل للنقر (${formatArabicCount(doc.criteria.length, CRITERION_ITEM_FORMS, numeralMode)})</h2>
         <ol>${tocRowsHtml}${appendicesTocItem}</ol>
       </nav>
     </div>
@@ -1076,8 +1216,22 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
     <div class="closing-group">
       ${qrHtml}
       ${signersHtml}
+      ${
+        input.stampSignature &&
+        (input.stampSignature.stampDataUrl || input.stampSignature.showStampSlot)
+          ? `<div class="sers-portfolio-stamp-row"><div class="sers-stamp-circle">${
+              input.stampSignature.stampDataUrl &&
+              /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(
+                input.stampSignature.stampDataUrl.trim(),
+              )
+                ? `<img src="${input.stampSignature.stampDataUrl.trim()}" alt="${escapeHtml(input.stampSignature.stampLabelAr || "الختم المدرسي")}" />`
+                : `<span>${escapeHtml(input.stampSignature.stampLabelAr || "الختم المدرسي")}</span>`
+            }</div></div>`
+          : ""
+      }
     </div>
   </article>
+  ${watermarkPolicy?.required ? `<div class="sers-confidential-watermark" data-watermark-policy="M-12" aria-hidden="true"><span>«${watermarkPolicy.watermarkText}»</span></div>` : ""}
 </body>
 </html>`;
 }
@@ -1091,28 +1245,52 @@ export function renderExecutivePortfolioHtml(input: ExecutivePortfolioDocumentIn
 export async function renderExecutivePortfolioDocx(
   input: ExecutivePortfolioDocumentInput,
 ): Promise<Buffer> {
+  if (input.enforceTruthSlots) {
+    assertNoUnresolvedTruthSlots(input);
+  }
   const docData = sanitizePortfolioDocumentSnapshot(input);
+  const numeralMode = normalizeNumeralMode(input.numeralMode);
+  const fmtNum = (val: string | number) =>
+    numeralMode === "arabic_indic"
+      ? formatNumeralString(val, "arabic_indic", { smartPreserve: true })
+      : String(val);
+  const canonicalTheme = input.themeId ? getVisualThemeById(input.themeId) : null;
+  const watermarkPolicy = input.confidential
+    ? resolveConfidentialWatermarkPolicy(
+        input.confidential === true ? { isConfidential: true } : input.confidential,
+      )
+    : null;
+  const stripHexColor = (hex: string) => hex.trim().replace(/^#/, "").toUpperCase();
+
   const contentWidth = 10466; // A4 (11906) - 2*720 margins
   const primaryHex = docData.grayscalePrint
     ? "111827"
-    : docData.roleKind === "leadership"
-      ? "1E3A5F"
-      : "0D6E6E";
+    : canonicalTheme
+      ? stripHexColor(canonicalTheme.palette.primary)
+      : docData.roleKind === "leadership"
+        ? "1E3A5F"
+        : "0D6E6E";
   const primaryDarkHex = docData.grayscalePrint
     ? "0F172A"
-    : docData.roleKind === "leadership"
-      ? "0F294A"
-      : "0B4F4F";
+    : canonicalTheme
+      ? stripHexColor(canonicalTheme.palette.primaryDark)
+      : docData.roleKind === "leadership"
+        ? "0F294A"
+        : "0B4F4F";
   const softBgHex = docData.grayscalePrint
     ? "F8FAFC"
-    : docData.roleKind === "leadership"
-      ? "EFF6FF"
-      : "F0FDFA";
+    : canonicalTheme
+      ? stripHexColor(canonicalTheme.palette.surfaceMuted)
+      : docData.roleKind === "leadership"
+        ? "EFF6FF"
+        : "F0FDFA";
   const borderHex = docData.grayscalePrint
     ? "CBD5E1"
-    : docData.roleKind === "leadership"
-      ? "BFDBFE"
-      : "99F6E4";
+    : canonicalTheme
+      ? stripHexColor(canonicalTheme.palette.border)
+      : docData.roleKind === "leadership"
+        ? "BFDBFE"
+        : "99F6E4";
 
   const noneB: IBorderOptions = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
   const solidB = (color = borderHex, size = 4): IBorderOptions => ({
@@ -1134,7 +1312,7 @@ export async function renderExecutivePortfolioDocx(
     opts: { bold?: boolean; size?: number; color?: string; rightToLeft?: boolean } = {},
   ) =>
     new TextRun({
-      text,
+      text: numeralMode === "arabic_indic" ? fmtNum(text) : text,
       font: { ascii: "Cairo", hAnsi: "Cairo", cs: "Cairo" },
       bold: opts.bold,
       boldComplexScript: opts.bold,
@@ -1163,12 +1341,57 @@ export async function renderExecutivePortfolioDocx(
 
   const children: Array<Paragraph | Table> = [];
 
-  // 1. Institutional Header Table
+  if (watermarkPolicy?.required) {
+    children.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        bidirectional: true,
+        spacing: { after: 60 },
+        shading: { type: ShadingType.CLEAR, color: "auto", fill: "FEE2E2" },
+        border: {
+          top: solidB("B91C1C", 8),
+          bottom: solidB("B91C1C", 8),
+          left: solidB("B91C1C", 8),
+          right: solidB("B91C1C", 8),
+        },
+        children: [
+          run(`«${watermarkPolicy.watermarkText}» — وثيقة محمية الخصوصية للتداول المقيّد فقط`, {
+            bold: true,
+            size: 18,
+            color: "B91C1C",
+          }),
+        ],
+      }),
+    );
+  }
+
+  const ministryLogo = reportInstitutionLogos({ ministryLogo: true, schoolLogo: "" })[0];
+  const ministryLogoCellChildren: Paragraph[] = ministryLogo
+    ? [
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 0 },
+          children: [
+            new ImageRun({
+              type: "png",
+              data: ministryLogo.bytes,
+              transformation: {
+                width: Math.max(1, Math.round(ministryLogo.width * Math.min(72 / ministryLogo.width, 46 / ministryLogo.height))),
+                height: Math.max(1, Math.round(ministryLogo.height * Math.min(72 / ministryLogo.width, 46 / ministryLogo.height))),
+              },
+              altText: { name: "portfolio-ministry-logo", title: ministryLogo.alt },
+            }),
+          ],
+        }),
+      ]
+    : [new Paragraph({ alignment: AlignmentType.CENTER, children: [] })];
+
+  // 1. Institutional Header Table (3-column Saudi MoE header with embedded logo)
   children.push(
     new Table({
       visuallyRightToLeft: true,
       width: { size: contentWidth, type: WidthType.DXA },
-      columnWidths: [5466, 5000],
+      columnWidths: [4466, 1500, 4500],
       layout: TableLayoutType.FIXED,
       borders: {
         top: noneB,
@@ -1183,7 +1406,7 @@ export async function renderExecutivePortfolioDocx(
           cantSplit: true,
           children: [
             new TableCell({
-              width: { size: 5466, type: WidthType.DXA },
+              width: { size: 4466, type: WidthType.DXA },
               margins: { top: 20, bottom: 70, left: 40, right: 40 },
               children: [
                 new Paragraph({
@@ -1211,7 +1434,13 @@ export async function renderExecutivePortfolioDocx(
               ],
             }),
             new TableCell({
-              width: { size: 5000, type: WidthType.DXA },
+              width: { size: 1500, type: WidthType.DXA },
+              verticalAlign: VerticalAlign.CENTER,
+              margins: { top: 20, bottom: 70, left: 20, right: 20 },
+              children: ministryLogoCellChildren,
+            }),
+            new TableCell({
+              width: { size: 4500, type: WidthType.DXA },
               margins: { top: 20, bottom: 70, left: 40, right: 40 },
               children: [
                 new Paragraph({
@@ -1349,13 +1578,13 @@ export async function renderExecutivePortfolioDocx(
           children: [
             metaCell("البنود الموثّقة", true, metaWidths[0]!),
             metaCell(
-              `${docData.metrics.documentedCriteriaCount} / ${docData.metrics.includedCriteriaCount} بندًا`,
+              `${fmtNum(docData.metrics.documentedCriteriaCount)} من ${formatArabicCount(docData.metrics.includedCriteriaCount, CRITERION_ITEM_FORMS, numeralMode)}`,
               false,
               metaWidths[1]!,
             ),
             metaCell("الشواهد المعتمدة / الأثر المقاس", true, metaWidths[2]!),
             metaCell(
-              `معتمد: ${docData.metrics.approvedEvidencesCount}/${docData.metrics.totalEvidencesCount} · أثر مقاس: ${docData.metrics.measuredImpactCount}/${docData.metrics.totalEvidencesCount}`,
+              `معتمد: \u202d${fmtNum(docData.metrics.approvedEvidencesCount)}/${fmtNum(docData.metrics.totalEvidencesCount)}\u202c · أثر مقاس: \u202d${fmtNum(docData.metrics.measuredImpactCount)}/${fmtNum(docData.metrics.totalEvidencesCount)}\u202c`,
               false,
               metaWidths[3]!,
             ),
@@ -1389,7 +1618,7 @@ export async function renderExecutivePortfolioDocx(
       spacing: { before: 90, after: 50 },
       shading: { type: ShadingType.CLEAR, color: "auto", fill: softBgHex },
       children: [
-        run(`فهرس المحتويات القابل للنقر (${docData.criteria.length})`, {
+        run(`فهرس المحتويات القابل للنقر (${formatArabicCount(docData.criteria.length, CRITERION_ITEM_FORMS, numeralMode)})`, {
           bold: true,
           size: 19,
           color: primaryDarkHex,
@@ -1409,7 +1638,7 @@ export async function renderExecutivePortfolioDocx(
             anchor: bookmarkId,
             children: [
               new TextRun({
-                text: `${crit.ordinal}. ${crit.title}`,
+                text: `${fmtNum(crit.ordinal)}. ${crit.title}`,
                 font: { ascii: "Cairo", hAnsi: "Cairo", cs: "Cairo" },
                 bold: true,
                 boldComplexScript: true,
@@ -1423,7 +1652,7 @@ export async function renderExecutivePortfolioDocx(
             ],
           }),
           run(
-            ` — ${crit.weightPercent !== undefined ? `الوزن ${crit.weightPercent}% · ` : ""}${crit.evidences.length} شاهد`,
+            ` — ${crit.weightPercent !== undefined ? `الوزن ${fmtNum(crit.weightPercent)}% · ` : ""}${formatArabicCount(crit.evidences.length, "evidence", numeralMode)}`,
             { size: 16, color: "475569" },
           ),
         ],
@@ -1443,7 +1672,7 @@ export async function renderExecutivePortfolioDocx(
         alignment: AlignmentType.START,
         bidirectional: true,
         keepNext: true,
-        pageBreakBefore: docData.criteria.length >= 3 && critIdx === 1,
+        pageBreakBefore: !docData.isSelective && docData.criteria.length >= 4 && critIdx === 0,
         spacing: { before: 140, after: 45 },
         shading: { type: ShadingType.CLEAR, color: "auto", fill: softBgHex },
         border: { right: solidB(primaryHex, 18), bottom: solidB(borderHex, 4) },
@@ -1451,7 +1680,7 @@ export async function renderExecutivePortfolioDocx(
           new Bookmark({
             id: bookmarkId,
             children: [
-              run(`${crit.ordinal}. ${crit.title}`, { bold: true, size: 20, color: primaryDarkHex }),
+              run(`${fmtNum(crit.ordinal)}. ${crit.title}`, { bold: true, size: 20, color: primaryDarkHex }),
             ],
           }),
         ],
@@ -1463,7 +1692,7 @@ export async function renderExecutivePortfolioDocx(
         spacing: { after: 55 },
         children: [
           run(
-            `${crit.weightPercent !== undefined ? `الوزن المرجعي: ${crit.weightPercent}% · ` : ""}الشواهد الموثّقة: ${crit.evidences.length} · المعتمدة من المراجع: ${approvedCount}/${crit.evidences.length}`,
+            `${crit.weightPercent !== undefined ? `الوزن المرجعي: ${fmtNum(crit.weightPercent)}% · ` : ""}الشواهد الموثّقة: ${formatArabicCount(crit.evidences.length, "evidence", numeralMode)} · المعتمدة من المراجع: \u202d${fmtNum(approvedCount)}/${fmtNum(crit.evidences.length)}\u202c`,
             { size: 16, color: "475569" },
           ),
         ],
@@ -1859,7 +2088,7 @@ export async function renderExecutivePortfolioDocx(
     );
   }
 
-  const runningHeaderText = `${docData.schoolName} — ${docData.title}`.slice(0, 64);
+  const runningHeaderText = `${watermarkPolicy?.required ? "«سري» · " : ""}${docData.schoolName} — ${docData.title}`.slice(0, 64);
   const doc = new Document({
     creator: "SERS",
     lastModifiedBy: "SERS",
@@ -1880,7 +2109,13 @@ export async function renderExecutivePortfolioDocx(
                 alignment: AlignmentType.START,
                 bidirectional: true,
                 spacing: { after: 0 },
-                children: [run(runningHeaderText, { size: 15, color: "64748B" })],
+                children: [
+                  run(runningHeaderText, {
+                    size: 15,
+                    bold: Boolean(watermarkPolicy?.required),
+                    color: watermarkPolicy?.required ? "B91C1C" : "64748B",
+                  }),
+                ],
               }),
             ],
           }),
@@ -1908,5 +2143,39 @@ export async function renderExecutivePortfolioDocx(
     ],
   });
 
-  return Buffer.from(await Packer.toBuffer(doc));
+  const packed = Buffer.from(await Packer.toBuffer(doc));
+  const cairoFonts = reportFontAssets("Cairo");
+  if (!cairoFonts) return packed;
+
+  const zip = await JSZip.loadAsync(packed);
+  const part = "word/fontTable.xml";
+  const relsPart = "word/_rels/fontTable.xml.rels";
+  const fontTable = await zip.file(part)?.async("string");
+  const rels = await zip.file(relsPart)?.async("string");
+  if (fontTable && rels && fontTable.endsWith("/>") && rels.endsWith("/>") && !fontTable.includes("<w:font ")) {
+    const entries = Object.entries(cairoFonts).map(([weight, source], index) => {
+      const id = `rId${index + 1}`;
+      const target = `fonts/report-${weight}.odttf`;
+      const guid = createHash("sha256").update(source).digest().subarray(0, 16);
+      guid[6] = (guid[6]! & 0x0f) | 0x40;
+      guid[8] = (guid[8]! & 0x3f) | 0x80;
+      const hex = guid.toString("hex").toUpperCase();
+      const key = `{${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}}`;
+      const bytes = Buffer.from(source);
+      const mask = Buffer.from(hex, "hex").reverse();
+      for (let i = 0; i < 32; i++) bytes[i] = bytes[i]! ^ mask[i % 16]!;
+      zip.file(`word/${target}`, bytes);
+      return {
+        reference: `<w:embed${weight === "regular" ? "Regular" : "Bold"} r:id="${id}" w:fontKey="${key}"/>`,
+        relationship: `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="${target}"/>`,
+      };
+    });
+    zip.file(part, `${fontTable.slice(0, -2)}><w:font w:name="Cairo">${entries.map(e => e.reference).join("")}</w:font></w:fonts>`);
+    zip.file(relsPart, `${rels.slice(0, -2)}>${entries.map(e => e.relationship).join("")}</Relationships>`);
+    const settings = await zip.file("word/settings.xml")?.async("string");
+    if (settings && !settings.includes("<w:embedTrueTypeFonts")) {
+      zip.file("word/settings.xml", settings.replace("<w:evenAndOddHeaders", "<w:embedTrueTypeFonts/><w:evenAndOddHeaders"));
+    }
+  }
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
 }

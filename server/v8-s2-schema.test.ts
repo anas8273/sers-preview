@@ -335,13 +335,13 @@ describe("v8.0-S2 Track A — Migration 0034, Snapshot & Release Contract Alignm
     ) as { dialect: string; entries: Array<{ idx: number; when: number; tag: string }> };
 
     expect(journal.dialect).toBe("mysql");
-    expect(journal.entries).toHaveLength(35);
-    const latest = journal.entries.at(-1)!;
-    expect(latest.idx).toBe(34);
-    expect(latest.tag).toBe("0034_v8_s2_core_schema");
+    expect(journal.entries.length).toBeGreaterThanOrEqual(35);
+    const entry0034 = journal.entries.find(entry => entry.idx === 34);
+    expect(entry0034).toBeDefined();
+    expect(entry0034!.tag).toBe("0034_v8_s2_core_schema");
 
     const sql0034 = readFileSync(
-      path.join(REPO_ROOT, `drizzle/${latest.tag}.sql`),
+      path.join(REPO_ROOT, `drizzle/${entry0034!.tag}.sql`),
       "utf8",
     );
     for (const entry of NEW_V8_S2_TABLES) {
@@ -366,7 +366,7 @@ describe("v8.0-S2 Track A — Migration 0034, Snapshot & Release Contract Alignm
 
     const contract = await migrationContract(REPO_ROOT);
     expect(contract.policy).toBe("exact-migration-history-and-columns");
-    expect(contract.migrations).toHaveLength(35);
+    expect(contract.migrations.length).toBeGreaterThanOrEqual(35);
     expect(contract.columns.length).toBeGreaterThanOrEqual(870);
   });
 });

@@ -18,8 +18,36 @@ try {
   const core = await archive.file("docProps/core.xml")!.async("string");
   const title = plainXml(core.match(/<dc:title>([\s\S]*?)<\/dc:title>/)?.[1] || "");
   assert.ok(title.length > 180, "The cover acceptance fixture must exercise a long title");
-  const header = plainXml(await archive.file("word/header1.xml")!.async("string"));
-  assert.ok(Array.from(header).length <= 64 && header.endsWith("…"), "Running header must be bounded without truncating the cover title");
+  const headerXml = await archive.file("word/header1.xml")!.async("string");
+  const header = plainXml(headerXml).trim();
+  const headerChars = Array.from(header).length;
+  const headerMatchesTitlePrefix =
+    header.length > 0 &&
+    comparableText(title).startsWith(comparableText(header.replace(/…$/, "")));
+  assert.ok(
+    headerChars > 0 &&
+      headerChars <= 64 &&
+      !comparableText(header).includes(comparableText(title)) &&
+      (!headerMatchesTitlePrefix || header.endsWith("…")),
+    `Running header must be bounded (1..64 chars, got ${headerChars}) without duplicating the full cover title`,
+  );
+  const documentXml = await archive.file("word/document.xml")!.async("string");
+  const fontTableXml = await archive.file("word/fontTable.xml")?.async("string") ?? "";
+  const settingsXml = await archive.file("word/settings.xml")?.async("string") ?? "";
+  assert.ok(
+    /<w:bidi(?:\s*\/>|\s+w:val="(?:1|true)")/.test(documentXml) &&
+      /<w:rtl(?:\s*\/>|\s+w:val="(?:1|true)")/.test(documentXml),
+    "Word document must preserve Arabic RTL/BiDi markup",
+  );
+  assert.ok(
+    /<w:bidi(?:\s*\/>|\s+w:val="(?:1|true)")/.test(headerXml) ||
+      /<w:rtl(?:\s*\/>|\s+w:val="(?:1|true)")/.test(headerXml),
+    "Running header must preserve Arabic RTL/BiDi markup",
+  );
+  assert.ok(
+    fontTableXml.includes("<w:embedRegular") && settingsXml.includes("<w:embedTrueTypeFonts/>"),
+    "Word fixture must embed its Arabic TrueType font weights",
+  );
   execFileSync("soffice", [`-env:UserInstallation=${pathToFileURL(profile).href}`, "--headless", "--convert-to", "pdf", "--outdir", directory, source], { timeout: 120_000, stdio: "pipe" });
   const pdf = join(directory, `${basename(source, ".docx")}.pdf`);
   const coverText = execFileSync("pdftotext", ["-f", "1", "-l", "1", "-enc", "UTF-8", pdf, "-"], { encoding: "utf8" });
@@ -32,7 +60,7 @@ try {
   assert.ok(!comparableText(coverText).includes(comparableText("ملخص التقرير")), "Report content must start after its cover");
   execFileSync("pdftoppm", ["-f", "1", "-singlefile", "-png", "-scale-to", "1400", pdf, join(directory, "cover")], { timeout: 60_000, stdio: "pipe" });
   await writeFile(join(directory, "acceptance.json"), JSON.stringify({ passed: true, synthetic: true, fullTitleOnCover: true,
-    contextOnCover: true, runningHeaderCharacters: Array.from(header).length,
+    contextOnCover: true, runningHeaderCharacters: headerChars, rtlVerified: true, embeddedFontsVerified: true,
     scope: "Actual LibreOffice Writer layout of the long-title Arabic fixture. Microsoft Word remains a separate application acceptance gate." }, null, 2) + "\n");
   console.log(`Verified long Arabic Word cover in Writer: ${directory}`);
 } finally { await rm(profile, { recursive: true, force: true }); }
