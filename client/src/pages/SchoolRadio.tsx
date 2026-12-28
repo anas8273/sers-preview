@@ -7,14 +7,14 @@ import { privateLocalStorage as localStorage } from "@/lib/private-browser-stora
  * - تصدير PDF
  * - 6 ثيمات/قوالب مختلفة
  */
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
 import {
   ArrowLeft, Radio, Plus, Trash2, Save, Edit3,
   ChevronDown, ChevronUp, Sparkles, BookOpen,
   Mic, Heart, Lightbulb, Clock, Search,
   Copy, Loader2, Eye, Printer, FileDown, Maximize2, Minimize2,
-  Star, Quote, ChevronLeft, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert
+  Star, Quote, ChevronLeft, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert, CloudOff, RefreshCw, Cloud
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -23,14 +23,21 @@ import { aiFailureMessage } from "@/lib/ai-feedback";
 import TemplateSelector, { THEMES, type ThemeConfig } from "@/components/TemplateSelector";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { usePreviewScale } from "@/hooks/usePreviewScale";
+import {
+  REPORT_SCHEMA_VERSION,
+  REPORT_TEMPLATE_DEFINITIONS,
+  type ReportFieldDefinition,
+} from "@shared/report-projection";
+import { reportFontFamily } from "@shared/report-appearance";
 
 const A4_WIDTH_PX = 793.7;
+const DEFAULT_RADIO_REPORT_TEMPLATE = REPORT_TEMPLATE_DEFINITIONS.custom;
 
 // ═══════════════════════════════════════════════════════════════
 // Types & Data
 // ═══════════════════════════════════════════════════════════════
 
-interface RadioSegment {
+export interface RadioSegment {
   id: string;
   type: SegmentType;
   title: string;
@@ -40,7 +47,7 @@ interface RadioSegment {
 
 type SegmentType = "quran" | "hadith" | "wisdom" | "poem" | "info" | "news" | "dua" | "custom";
 
-interface SavedRadio {
+export interface SavedRadio {
   id: string;
   title: string;
   date: string;
@@ -49,6 +56,19 @@ interface SavedRadio {
   fontFamily: string;
   segments: RadioSegment[];
   createdAt: number;
+  cloudWorkId?: number;
+}
+
+interface RadioUnsavedDraft {
+  programId: string | null;
+  cloudWorkId?: number;
+  title: string;
+  date: string;
+  radioTheme: string;
+  themeId: string;
+  fontFamily: string;
+  segments: RadioSegment[];
+  updatedAt: number;
 }
 
 export interface RadioReadinessCheck {
@@ -71,6 +91,106 @@ export function calculateRadioReadiness(title: string, date: string, segments: R
   return { score: checks.reduce((total, check) => total + (check.complete ? check.weight : 0), 0), checks, completed: checks.filter((check) => check.complete).length };
 }
 
+export function normalizeRadioArabicSearch(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .trim();
+}
+
+/**
+ * Serializes a SchoolRadio program into rich `reportDraft.save` fields so cloud saves
+ * update a single work item in-place with full segment text instead of empty stubs (P1-06).
+ */
+export function buildSchoolRadioReportFields(input: {
+  title: string;
+  date: string;
+  radioTheme: string;
+  segments: RadioSegment[];
+}): Record<string, string> {
+  const fields: Record<string, string> = {};
+  const summaryLines = [
+    input.title.trim() ? `عنوان البرنامج: ${input.title.trim()}` : "",
+    input.radioTheme.trim() ? `الموضوع: ${input.radioTheme.trim()}` : "",
+    input.date.trim() ? `التاريخ: ${input.date.trim()}` : "",
+    `عدد الفقرات: ${input.segments.length}`,
+  ].filter(Boolean);
+  if (summaryLines.length > 0) fields.summary = summaryLines.join("\n").slice(0, 19_000);
+
+  const presenters = Array.from(
+    new Set(input.segments.map(s => s.presenter?.trim()).filter((p): p is string => Boolean(p))),
+  );
+  if (presenters.length > 0) {
+    fields.audience = `المقدمون: ${presenters.join("، ")}`.slice(0, 19_000);
+  }
+
+  const segmentsText = input.segments
+    .map((seg, idx) => {
+      const header = `${idx + 1}. ${seg.title.trim() || "فقرة"}${seg.presenter?.trim() ? ` (تقديم: ${seg.presenter.trim()})` : ""}`;
+      return `${header}\n${seg.content.trim() || "..."}`;
+    })
+    .join("\n\n");
+  if (segmentsText) fields.implementation = segmentsText.slice(0, 19_000);
+
+  return fields;
+}
+
+export function buildSchoolRadioReportDraftSaveInput(params: {
+  workItemId: number;
+  expectedRevision: number;
+  program: {
+    title: string;
+    date: string;
+    radioTheme: string;
+    fontFamily?: string;
+    segments: RadioSegment[];
+  };
+  existingDraft?: {
+    templateId?: string;
+    templateVersionId?: string;
+    themeId?: string;
+    fontFamily?: string;
+    fieldDefinitions?: readonly ReportFieldDefinition[];
+  } | null;
+}) {
+  const existing = params.existingDraft;
+  const defs = existing?.fieldDefinitions?.length
+    ? existing.fieldDefinitions
+    : DEFAULT_RADIO_REPORT_TEMPLATE.fields;
+  const fieldDefinitions = defs.map(field => ({
+    key: field.key,
+    label: field.label,
+    type: field.type,
+    ...(field.placeholder !== undefined ? { placeholder: field.placeholder } : {}),
+    ...(field.options ? { options: [...field.options] } : {}),
+    ...(field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
+    ...(field.rows !== undefined ? { rows: field.rows } : {}),
+  }));
+  const allowedKeys = new Set(fieldDefinitions.map(f => f.key));
+  const fields = Object.fromEntries(
+    Object.entries(buildSchoolRadioReportFields(params.program)).filter(
+      ([key, value]) => allowedKeys.has(key) && value.trim().length > 0,
+    ),
+  );
+  return {
+    workItemId: params.workItemId,
+    expectedRevision: params.expectedRevision,
+    schemaVersion: REPORT_SCHEMA_VERSION,
+    templateId: existing?.templateId || DEFAULT_RADIO_REPORT_TEMPLATE.id,
+    templateVersionId:
+      existing?.templateVersionId ||
+      `${DEFAULT_RADIO_REPORT_TEMPLATE.id}@${DEFAULT_RADIO_REPORT_TEMPLATE.version}`,
+    themeId: existing?.themeId || "classic",
+    fontFamily: reportFontFamily(params.program.fontFamily ?? existing?.fontFamily, "Cairo"),
+    fieldDefinitions,
+    fields,
+    evidenceAssetIds: [] as number[],
+  };
+}
+
 const SEGMENT_TYPES: { id: SegmentType; label: string; icon: React.ComponentType<any>; color: string; defaultTitle: string }[] = [
   { id: "quran", label: "القرآن الكريم", icon: BookOpen, color: "#0d9488", defaultTitle: "آيات من الذكر الحكيم" },
   { id: "hadith", label: "الحديث الشريف", icon: Star, color: "#7c3aed", defaultTitle: "من السنة النبوية" },
@@ -89,8 +209,23 @@ const RADIO_THEMES = [
 ];
 
 const STORAGE_KEY = "sers-radio-programs";
+const ACTIVE_DRAFT_KEY = "sers-radio-active-draft";
 function loadPrograms(): SavedRadio[] { try { const s = localStorage.getItem(STORAGE_KEY); if (s) return JSON.parse(s); } catch {} return []; }
 function saveProgramsToStorage(programs: SavedRadio[]) { return localStorage.setItemDurably(STORAGE_KEY, JSON.stringify(programs)); }
+function loadUnsavedDraft(): RadioUnsavedDraft | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RadioUnsavedDraft>;
+    if (!parsed || !Array.isArray(parsed.segments)) return null;
+    return parsed as RadioUnsavedDraft;
+  } catch {
+    return null;
+  }
+}
+function clearUnsavedDraft() {
+  try { localStorage.removeItem(ACTIVE_DRAFT_KEY); } catch {}
+}
 function generateId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
 // ═══════════════════════════════════════════════════════════════
@@ -194,6 +329,7 @@ export default function SchoolRadio() {
   const [, navigate] = useLocation();
   const [view, setView] = useState<"list" | "editor" | "preview">("list");
   const [programs, setPrograms] = useState<SavedRadio[]>(loadPrograms);
+  const [recoverableDraft, setRecoverableDraft] = useState<RadioUnsavedDraft | null>(loadUnsavedDraft);
   const [currentProgram, setCurrentProgram] = useState<SavedRadio | null>(null);
   const [title, setTitle] = useState("الإذاعة المدرسية");
   const [date, setDate] = useState("");
@@ -205,14 +341,72 @@ export default function SchoolRadio() {
   const [aiLoading, setAiLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [cloudSyncState, setCloudSyncState] = useState<"idle" | "saving" | "synced" | "local_only_error">("idle");
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [autoSaveSavedAt, setAutoSaveSavedAt] = useState<number | null>(null);
+  const skipNextAutoSaveRef = useRef(true);
   const readiness = useMemo(() => calculateRadioReadiness(title, date, segments), [title, date, segments]);
 
   const { containerRef: previewContainerRef, pageRef: previewPageRef, previewScale, wrapperWidth, wrapperHeight, zoomLevel, zoomIn, zoomOut, resetZoom } = usePreviewScale();
 
+  const utils = trpc.useUtils();
   const generateRadioMutation = trpc.genAI.generateRadio.useMutation();
   const createCloudWorkMutation = trpc.domain.work.create.useMutation();
+  const updateCloudWorkMutation = trpc.domain.work.update.useMutation();
+  const saveReportDraftMutation = trpc.domain.reportDraft.save.useMutation();
+
+  // Debounced encrypted local draft auto-save while editing
+  useEffect(() => {
+    if (view !== "editor") return;
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        const draft: RadioUnsavedDraft = {
+          programId: currentProgram?.id ?? null,
+          cloudWorkId: currentProgram?.cloudWorkId,
+          title,
+          date,
+          radioTheme,
+          themeId: selectedTheme.id,
+          fontFamily: selectedFont,
+          segments,
+          updatedAt: Date.now(),
+        };
+        localStorage.setItem(ACTIVE_DRAFT_KEY, JSON.stringify(draft));
+        setAutoSaveSavedAt(draft.updatedAt);
+      } catch {
+        // Best-effort draft backup
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [view, currentProgram?.id, currentProgram?.cloudWorkId, title, date, radioTheme, selectedTheme.id, selectedFont, segments]);
+
+  const restoreUnsavedDraft = useCallback(() => {
+    if (!recoverableDraft) return;
+    const existing = recoverableDraft.programId
+      ? programs.find(p => p.id === recoverableDraft.programId) ?? null
+      : null;
+    skipNextAutoSaveRef.current = true;
+    setTitle(recoverableDraft.title);
+    setDate(recoverableDraft.date);
+    setRadioTheme(recoverableDraft.radioTheme);
+    setSegments(recoverableDraft.segments);
+    setCurrentProgram(existing);
+    const t = THEMES.find(th => th.id === recoverableDraft.themeId);
+    if (t) setSelectedTheme(t);
+    if (recoverableDraft.fontFamily) setSelectedFont(recoverableDraft.fontFamily);
+    setCloudSyncState("idle");
+    setCloudSyncError(null);
+    setRecoverableDraft(null);
+    setView("editor");
+    toast.success("تمت استعادة مسودة الإذاعة غير المحفوظة");
+  }, [programs, recoverableDraft]);
 
   const startNew = useCallback(() => {
+    skipNextAutoSaveRef.current = true;
     setTitle("الإذاعة المدرسية");
     setDate("");
     setRadioTheme("العلم والمعرفة");
@@ -224,15 +418,22 @@ export default function SchoolRadio() {
       { id: generateId(), type: "dua", title: "دعاء الختام", content: "", presenter: "" },
     ]);
     setCurrentProgram(null);
+    setCloudSyncState("idle");
+    setCloudSyncError(null);
+    setAutoSaveSavedAt(null);
     setView("editor");
   }, []);
 
   const editProgram = useCallback((prog: SavedRadio) => {
+    skipNextAutoSaveRef.current = true;
     setTitle(prog.title);
     setDate(prog.date);
     setRadioTheme(prog.theme);
     setSegments(prog.segments);
     setCurrentProgram(prog);
+    setCloudSyncState(prog.cloudWorkId ? "synced" : "idle");
+    setCloudSyncError(null);
+    setAutoSaveSavedAt(null);
     const theme = THEMES.find((t) => t.id === prog.themeId);
     if (theme) setSelectedTheme(theme);
     if (prog.fontFamily) setSelectedFont(prog.fontFamily);
@@ -263,34 +464,128 @@ export default function SchoolRadio() {
     });
   }, []);
 
-  const handleSave = useCallback(async () => {
-    try {
-    const now = Date.now();
-    if (currentProgram) {
-      const updated = programs.map((p) =>
-        p.id === currentProgram.id ? { ...p, title, date, theme: radioTheme, themeId: selectedTheme.id, fontFamily: selectedFont, segments, createdAt: now } : p
-      );
-      await saveProgramsToStorage(updated);
-      setPrograms(updated);
-      setCurrentProgram({ ...currentProgram, title, date, theme: radioTheme, themeId: selectedTheme.id, fontFamily: selectedFont, segments, createdAt: now });
-      toast.success("تم تحديث البرنامج بنجاح");
-    } else {
-      const newProg: SavedRadio = { id: generateId(), title, date, theme: radioTheme, themeId: selectedTheme.id, fontFamily: selectedFont, segments, createdAt: now };
-      const updated = [newProg, ...programs];
-      await saveProgramsToStorage(updated);
-      setPrograms(updated);
-      setCurrentProgram(newProg);
-      toast.success("تم حفظ البرنامج بنجاح");
+  const syncRadioToCloud = useCallback(async (prog: SavedRadio): Promise<number> => {
+    const workTitle = `إذاعة مدرسية: ${prog.title || prog.theme}`.slice(0, 180);
+    let targetWorkId = prog.cloudWorkId;
+    let expectedRevision = 0;
+    let existingDraftContract: {
+      templateId?: string;
+      templateVersionId?: string;
+      themeId?: string;
+      fontFamily?: string;
+      fieldDefinitions?: readonly ReportFieldDefinition[];
+    } | null = null;
+
+    if (targetWorkId) {
+      const existingDraft = await utils.domain.reportDraft.get
+        .fetch({ workItemId: targetWorkId })
+        .catch(() => null);
+      if (existingDraft) {
+        expectedRevision = existingDraft.draft.revision;
+        existingDraftContract = existingDraft.draft;
+        await updateCloudWorkMutation.mutateAsync({ id: targetWorkId, title: workTitle });
+      } else {
+        targetWorkId = undefined;
+      }
     }
-    try {
-      await createCloudWorkMutation.mutateAsync({
+
+    if (!targetWorkId) {
+      const created = await createCloudWorkMutation.mutateAsync({
         type: "report",
-        title: `إذاعة مدرسية: ${title || radioTheme}`.slice(0, 180),
+        title: workTitle,
+        ownerType: "personal",
       });
-    } catch { /* Local copy is already persisted durably */ }
-    if (readiness.score < 100) toast.info(`حُفظ البرنامج كمسودة. أكمل ${readiness.checks.filter((check) => !check.complete).length} عناصر قبل التصدير.`);
-    } catch { toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة."); }
-  }, [currentProgram, programs, title, date, radioTheme, selectedTheme, selectedFont, segments, readiness]);
+      if (!created?.id) throw new Error("تعذّر إنشاء سجل الإذاعة في السحابة");
+      targetWorkId = created.id;
+      expectedRevision = 0;
+    }
+
+    await saveReportDraftMutation.mutateAsync(
+      buildSchoolRadioReportDraftSaveInput({
+        workItemId: targetWorkId,
+        expectedRevision,
+        program: {
+          title: prog.title,
+          date: prog.date,
+          radioTheme: prog.theme,
+          fontFamily: prog.fontFamily,
+          segments: prog.segments,
+        },
+        existingDraft: existingDraftContract,
+      }),
+    );
+    await utils.domain.work.list.invalidate();
+    return targetWorkId;
+  }, [createCloudWorkMutation, saveReportDraftMutation, updateCloudWorkMutation, utils.domain.reportDraft.get, utils.domain.work.list]);
+
+  const handleSave = useCallback(async () => {
+    setCloudSyncError(null);
+    const now = Date.now();
+    let savedProg: SavedRadio;
+    let updatedPrograms: SavedRadio[];
+
+    try {
+      if (currentProgram) {
+        savedProg = {
+          ...currentProgram,
+          title,
+          date,
+          theme: radioTheme,
+          themeId: selectedTheme.id,
+          fontFamily: selectedFont,
+          segments,
+          createdAt: now,
+        };
+        updatedPrograms = programs.map((p) => (p.id === currentProgram.id ? savedProg : p));
+      } else {
+        savedProg = {
+          id: generateId(),
+          title,
+          date,
+          theme: radioTheme,
+          themeId: selectedTheme.id,
+          fontFamily: selectedFont,
+          segments,
+          createdAt: now,
+        };
+        updatedPrograms = [savedProg, ...programs];
+      }
+      await saveProgramsToStorage(updatedPrograms);
+      clearUnsavedDraft();
+      setRecoverableDraft(null);
+      setPrograms(updatedPrograms);
+      setCurrentProgram(savedProg);
+    } catch {
+      toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة.");
+      return;
+    }
+
+    setCloudSyncState("saving");
+    try {
+      const wasUpdate = Boolean(savedProg.cloudWorkId);
+      const cloudWorkId = await syncRadioToCloud(savedProg);
+      const withCloudId: SavedRadio = { ...savedProg, cloudWorkId };
+      const syncedList = updatedPrograms.map(p => (p.id === savedProg.id ? withCloudId : p));
+      await saveProgramsToStorage(syncedList).catch(() => undefined);
+      setPrograms(syncedList);
+      setCurrentProgram(withCloudId);
+      setCloudSyncState("synced");
+      toast.success(
+        wasUpdate
+          ? `تم تحديث البرنامج محليًا وسحابيًا (#${cloudWorkId}) دون تكرار`
+          : `تم حفظ البرنامج محليًا وسحابيًا بنجاح (#${cloudWorkId})`,
+      );
+    } catch (err: any) {
+      const message = err?.message || "تعذّر حفظ النسخة السحابية حاليًا.";
+      setCloudSyncState("local_only_error");
+      setCloudSyncError(message);
+      toast.warning("حُفظ برنامج الإذاعة محليًا فقط — تعذّر الحفظ السحابي. يمكنك إعادة المحاولة.");
+    }
+
+    if (readiness.score < 100) {
+      toast.info(`حُفظ البرنامج كمسودة. أكمل ${readiness.checks.filter((check) => !check.complete).length} عناصر قبل التصدير.`);
+    }
+  }, [currentProgram, programs, title, date, radioTheme, selectedTheme, selectedFont, segments, readiness, syncRadioToCloud]);
 
   const handleDelete = useCallback(async (id: string) => {
     try {
@@ -344,15 +639,22 @@ export default function SchoolRadio() {
     try { printElement("radio-preview-content"); } catch { toast.error("حدث خطأ أثناء الطباعة"); }
   }, []);
 
-  const copyToClipboard = useCallback((text: string) => {
-    navigator.clipboard.writeText(text);
-    toast.success("تم النسخ");
+  const copyToClipboard = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("تم النسخ");
+    } catch {
+      toast.error("تعذر النسخ تلقائيًا");
+    }
   }, []);
 
   const filteredPrograms = useMemo(() => {
-    if (!searchQuery.trim()) return programs;
-    const q = searchQuery.toLowerCase();
-    return programs.filter((p) => p.title.includes(q) || p.theme.includes(q));
+    const q = normalizeRadioArabicSearch(searchQuery);
+    if (!q) return programs;
+    return programs.filter((p) =>
+      normalizeRadioArabicSearch(p.title).includes(q) ||
+      normalizeRadioArabicSearch(p.theme).includes(q),
+    );
   }, [programs, searchQuery]);
 
   return (
@@ -381,6 +683,22 @@ export default function SchoolRadio() {
           {/* ═══ List View ═══ */}
           {view === "list" && (
             <div key="list">
+              {recoverableDraft && (
+                <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs text-teal-950">
+                  <div>
+                    <p className="font-bold">توجد مسودة إذاعة غير محفوظة: «{recoverableDraft.title || "إذاعة مدرسية"}»</p>
+                    <p className="text-[11px] text-teal-800 mt-0.5">حُفظت تلقائيًا محليًا قبل مغادرة الصفحة.</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button type="button" size="sm" onClick={restoreUnsavedDraft} className="bg-teal-700 hover:bg-teal-800 text-white text-xs h-8">
+                      استعادة المسودة
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => { clearUnsavedDraft(); setRecoverableDraft(null); }} className="text-xs h-8">
+                      تجاهل
+                    </Button>
+                  </div>
+                </div>
+              )}
               <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
                 <h2 className="text-lg font-bold text-gray-900" style={{ fontFamily: "'Tajawal', sans-serif" }}>برامج الإذاعة</h2>
                 <div className="flex flex-wrap items-center gap-2">
@@ -432,21 +750,50 @@ export default function SchoolRadio() {
           {view === "editor" && (
             <div key="editor">
               <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-                <button onClick={() => setView("list")} className="flex items-center gap-2 text-gray-500 hover:text-gray-700">
+                <button type="button" onClick={() => setView("list")} className="flex items-center gap-2 text-gray-500 hover:text-gray-700">
                   <ArrowLeft className="w-4 h-4" /><span className="text-sm">العودة للقائمة</span>
                 </button>
                 <div className="flex items-center gap-2 flex-wrap">
+                  {autoSaveSavedAt && (
+                    <span role="status" className="text-[11px] text-teal-700 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg font-bold">
+                      حُفظت المسودة محليًا تلقائيًا
+                    </span>
+                  )}
                   <Button onClick={handleAIFill} variant="outline" size="sm" disabled={aiLoading}
                     className="gap-1.5 border-purple-200 text-purple-600 hover:bg-purple-50">
                     {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                     {aiLoading ? "جاري التوليد..." : "تعبئة بالذكاء الاصطناعي"}
                   </Button>
-                  <Button onClick={handleSave} variant="outline" size="sm" className="gap-1"><Save className="w-4 h-4" /> حفظ</Button>
+                  <Button onClick={() => void handleSave()} disabled={cloudSyncState === "saving"} variant="outline" size="sm" className="gap-1">
+                    {cloudSyncState === "saving" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                    {currentProgram?.cloudWorkId ? "تحديث الحفظ" : "حفظ"}
+                  </Button>
                   <Button onClick={() => setView("preview")} size="sm" className="gap-1 bg-teal-600 hover:bg-teal-700 text-white">
                     <Eye className="w-4 h-4" /> معاينة وتصدير
                   </Button>
                 </div>
               </div>
+
+              {cloudSyncState === "local_only_error" && (
+                <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+                  <div className="flex items-start gap-2">
+                    <CloudOff className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+                    <div>
+                      <p className="font-bold">تم الحفظ محليًا فقط — تعذّرت المزامنة السحابية</p>
+                      {cloudSyncError && <p className="mt-0.5 text-[11px] text-amber-900">{cloudSyncError}</p>}
+                    </div>
+                  </div>
+                  <Button type="button" size="sm" variant="outline" onClick={() => void handleSave()} className="gap-1.5 border-amber-400 bg-white text-amber-950 hover:bg-amber-100 text-xs">
+                    <RefreshCw className="h-3.5 w-3.5" /> إعادة محاولة الحفظ السحابي
+                  </Button>
+                </div>
+              )}
+              {cloudSyncState === "synced" && currentProgram?.cloudWorkId && (
+                <div role="status" className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900">
+                  <Cloud className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>البرنامج متزامن في أعمالك السحابية (عمل #{currentProgram.cloudWorkId}) — يتم التحديث في نفس السجل دون تكرار.</span>
+                </div>
+              )}
 
               {/* Theme Selector */}
               <div className="mb-4">

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { isAssignmentWritableNow } from "./assignment-db";
 import {
   assets,
@@ -24,6 +24,19 @@ import {
   shiftOpenDraftWeeks,
   type CurriculumPlanWeek,
 } from "../shared/hijri-school-triggers";
+import {
+  validateQuranQuotesInText,
+  type QuranValidationResult,
+} from "../shared/quran-guard";
+import { isValidRolePackId } from "../shared/role-pack-registry";
+import {
+  getCurrentSaudiAcademicWeek,
+  getOfficialHolidaysForRegion,
+  parseRiyadhEndOfDay,
+  resolveSaudiCalendarRegion,
+  toRiyadhIsoDate,
+  type SaudiCalendarRegion,
+} from "../shared/saudi-calendar-2026";
 import {
   computeMeetingAttendancePercent,
   computeOperationalPlanSummary,
@@ -95,6 +108,70 @@ function isMysqlDuplicateError(error: unknown): boolean {
 
 export function sanitizeReportIdentity(rawIdentity: unknown, fallbackSchoolName?: string) {
   return sanitizeModuleReportIdentity(rawIdentity, fallbackSchoolName);
+}
+
+function collectTextFieldsForQuranGuard(
+  value: unknown,
+  out: string[],
+  depth = 0,
+): void {
+  if (depth > 6 || out.length >= 250 || value === null || value === undefined) return;
+  if (typeof value === "string") {
+    if (value.trim().length > 0) out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectTextFieldsForQuranGuard(item, out, depth + 1);
+      if (out.length >= 250) break;
+    }
+    return;
+  }
+  if (typeof value === "object") {
+    for (const val of Object.values(value as Record<string, unknown>)) {
+      collectTextFieldsForQuranGuard(val, out, depth + 1);
+      if (out.length >= 250) break;
+    }
+  }
+}
+
+/**
+ * M-09: Validates all Quranic quotes (﴿...﴾ or قال تعالى: "...") inside school content
+ * (morning radio, plans, reports, minutes) against the verified canonical Mushaf corpus.
+ */
+export function validateSchoolContentQuranSafety(input: {
+  title?: string | null;
+  texts?: ReadonlyArray<string | null | undefined>;
+  payloadJson?: Record<string, unknown> | null;
+}): QuranValidationResult {
+  const segments: string[] = [];
+  if (input.title?.trim()) segments.push(input.title);
+  if (input.texts) {
+    for (const t of input.texts) {
+      if (t?.trim()) segments.push(t);
+    }
+  }
+  if (input.payloadJson) {
+    collectTextFieldsForQuranGuard(input.payloadJson, segments);
+  }
+  if (segments.length === 0) {
+    return validateQuranQuotesInText("");
+  }
+  return validateQuranQuotesInText(segments.join("\n"));
+}
+
+export function assertSchoolContentQuranSafety(input: {
+  title?: string | null;
+  texts?: ReadonlyArray<string | null | undefined>;
+  payloadJson?: Record<string, unknown> | null;
+}): QuranValidationResult {
+  const result = validateSchoolContentQuranSafety(input);
+  if (!result.ok) {
+    throw new SchoolModuleValidationError(
+      `QURAN_QUOTE_UNVERIFIED: ${result.blockingMessageAr ?? "اقتباس قرآني غير موثّق"}`,
+    );
+  }
+  return result;
 }
 
 export async function requireActiveOrgMemberInTx(
@@ -192,6 +269,11 @@ export async function createModuleRecord(input: {
   payloadJson: Record<string, unknown>;
   allowedRoles?: readonly OrgRole[];
 }): Promise<SchoolModuleRecord> {
+  assertSchoolContentQuranSafety({
+    title: input.title,
+    payloadJson: input.payloadJson,
+  });
+
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -710,6 +792,14 @@ export async function createOperationalPlanForUser(
     programs: OperationalPlanProgram[];
   },
 ) {
+  assertSchoolContentQuranSafety({
+    title: input.title,
+    texts: [
+      ...input.goals.map(g => g.title),
+      ...input.programs.map(p => p.title),
+    ],
+  });
+
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -1026,13 +1116,82 @@ export async function getOperationalPlanSummaryForUser(
 // 2. MTG-MINUTES — Meeting Minutes & Decisions Linked to WorkAssignment
 // ===========================================================================
 
+/**
+ * Resolves a committee decision deadline in explicit Asia/Riyadh (UTC+3) timezone
+ * (`YYYY-MM-DDT23:59:59+03:00`), never UTC (`Z`), with a 90-day fallback if omitted or past.
+ */
+export function resolveMeetingDecisionEndsAtRiyadh(
+  dueDate?: string | null,
+  startsAt: Date = new Date(Math.floor(Date.now() / 1000) * 1000),
+): Date {
+  const baseStart = new Date(Math.floor(startsAt.getTime() / 1000) * 1000);
+  const parsedDue = dueDate ? parseRiyadhEndOfDay(dueDate) : null;
+  if (parsedDue && Number.isFinite(parsedDue.getTime()) && parsedDue.getTime() > baseStart.getTime()) {
+    return new Date(Math.floor(parsedDue.getTime() / 1000) * 1000);
+  }
+  return new Date(baseStart.getTime() + 90 * 86_400_000);
+}
+
+/**
+ * Dynamically resolves the assignee's effective `rolePackId` from:
+ * 1) Explicit valid rolePackId on the decision (if supplied),
+ * 2) Active writable work_assignments (via isAssignmentWritableNow), preferring
+ *    specialist/leadership packs over generic teacher-general when holding multiple roles,
+ * 3) Organization membership role fallback (`owner -> principal`, `admin -> deputy-school`,
+ *    `reviewer -> reviewer-supervisor`, `member -> teacher-general`).
+ */
+export function resolveAssigneeRolePackId(input: {
+  explicitRolePackId?: string | null;
+  activeAssignments?: ReadonlyArray<{
+    rolePackId: string;
+    status: "draft" | "active" | "expired" | "revoked" | "reassigned" | string;
+    startsAt: Date;
+    endsAt: Date;
+  }>;
+  membershipRole?: string | null;
+  now?: Date;
+}): string {
+  const explicit = input.explicitRolePackId?.trim();
+  if (explicit && isValidRolePackId(explicit)) {
+    return explicit;
+  }
+
+  const now = input.now ?? new Date();
+  const writableAssignments = (input.activeAssignments ?? []).filter(
+    a =>
+      isValidRolePackId(a.rolePackId) &&
+      a.status === "active" &&
+      isAssignmentWritableNow(
+        { status: "active", startsAt: a.startsAt, endsAt: a.endsAt },
+        now,
+      ),
+  );
+
+  if (writableAssignments.length > 0) {
+    // Prefer a specific leadership/specialist role pack over teacher-general if the user holds multiple concurrent roles
+    const specialized = writableAssignments.find(a => a.rolePackId !== "teacher-general");
+    return (specialized ?? writableAssignments[0]!).rolePackId;
+  }
+
+  switch (input.membershipRole) {
+    case "owner":
+      return "principal";
+    case "admin":
+      return "deputy-school";
+    case "reviewer":
+      return "reviewer-supervisor";
+    default:
+      return "teacher-general";
+  }
+}
+
 async function ensureMeetingDecisionAssignmentInTx(
   tx: any,
   params: {
     organizationId: number;
     actorUserId: number;
     canIssueAssignment: boolean;
-    decision: MeetingDecisionItem;
+    decision: MeetingDecisionItem & { rolePackId?: string };
   },
 ): Promise<MeetingDecisionItem> {
   const assigneeId = params.decision.assigneeUserId ?? params.decision.ownerUserId ?? null;
@@ -1056,20 +1215,37 @@ async function ensureMeetingDecisionAssignmentInTx(
   let assignmentId = params.decision.assignmentId ?? null;
   if (!assignmentId && params.canIssueAssignment) {
     const startsAt = new Date(Math.floor(Date.now() / 1000) * 1000);
-    const parsedDue = params.decision.dueDate
-      ? new Date(`${params.decision.dueDate}T23:59:59Z`)
-      : null;
-    const endsAt =
-      parsedDue &&
-      Number.isFinite(parsedDue.getTime()) &&
-      parsedDue.getTime() > startsAt.getTime()
-        ? new Date(Math.floor(parsedDue.getTime() / 1000) * 1000)
-        : new Date(startsAt.getTime() + 90 * 86_400_000);
+    const endsAt = resolveMeetingDecisionEndsAtRiyadh(params.decision.dueDate, startsAt);
+
+    const existingAssignments = await tx
+      .select({
+        rolePackId: workAssignments.rolePackId,
+        status: workAssignments.status,
+        startsAt: workAssignments.startsAt,
+        endsAt: workAssignments.endsAt,
+      })
+      .from(workAssignments)
+      .where(
+        and(
+          eq(workAssignments.organizationId, params.organizationId),
+          eq(workAssignments.assigneeUserId, assigneeId),
+          eq(workAssignments.status, "active"),
+        ),
+      )
+      .orderBy(desc(workAssignments.id));
+
+    const resolvedRolePackId = resolveAssigneeRolePackId({
+      explicitRolePackId: params.decision.rolePackId,
+      activeAssignments: existingAssignments,
+      membershipRole: assigneeMember.role,
+      now: startsAt,
+    });
+
     const [assignRes] = await tx.insert(workAssignments).values({
       organizationId: params.organizationId,
       assigneeUserId: assigneeId,
       issuerUserId: params.actorUserId,
-      rolePackId: "teacher-general",
+      rolePackId: resolvedRolePackId,
       title: params.decision.text.trim().slice(0, 255) || `قرار اجتماع ${params.decision.code}`,
       decisionRef: params.decision.code,
       startsAt,
@@ -1104,10 +1280,19 @@ export async function createMeetingMinutesForUser(
       assigneeUserId?: number | null;
       ownerUserId?: number | null;
       dueDate?: string;
+      rolePackId?: string;
     }>;
     decisionCode?: string;
   },
 ) {
+  assertSchoolContentQuranSafety({
+    title: input.title,
+    texts: [
+      input.committeeName,
+      ...(input.decisions ?? []).map(d => d.text),
+    ],
+  });
+
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -1154,6 +1339,7 @@ export async function createMeetingMinutesForUser(
           ownerUserId: assigneeId,
           assignmentId: null,
           dueDate: dec.dueDate,
+          rolePackId: "rolePackId" in dec ? dec.rolePackId : undefined,
           status: "planned",
         },
       });
@@ -1162,7 +1348,7 @@ export async function createMeetingMinutesForUser(
 
     const payload = {
       committeeName: input.committeeName?.trim() || "لجنة مدرسية",
-      meetingDate: input.meetingDate || new Date().toISOString().slice(0, 10),
+      meetingDate: input.meetingDate || toRiyadhIsoDate(),
       invitedCount: input.invitedCount,
       actualAttendees,
       apologized,
@@ -1452,6 +1638,312 @@ export async function getMeetingMinutesForUser(actorUserId: number, id: number) 
 // 3. SCH-CAL & PLAN-CURR — School Calendar & Curriculum Plans
 // ===========================================================================
 
+export const CALENDAR_SHIFT_ELIGIBLE_MODULE_CODES = [
+  "PLAN-CURR",
+  "SCH-CAL",
+  "SCH-OPERATE",
+  "WEEKLY-PLAN",
+  "ACT-PLAN",
+] as const;
+
+export const PRESERVED_CALENDAR_HISTORICAL_STATUSES = new Set<string>([
+  "completed",
+  "archived",
+  "closed",
+  "evaluated",
+  "applied",
+  "cancelled",
+  "revoked",
+]);
+
+export type CalendarShiftCandidateRecord = {
+  id: number;
+  moduleCode: string;
+  status: string;
+  revision: number;
+  payloadJson: Record<string, unknown> | null;
+};
+
+export type CalendarShiftMutation = {
+  recordId: number;
+  nextPayloadJson: Record<string, unknown>;
+  nextRevision?: number;
+};
+
+export type CalendarHolidayShiftPlan = {
+  mutations: CalendarShiftMutation[];
+  shiftedDraftCount: number;
+  preservedPublishedVersionCount: number;
+  shiftedCalendarCount: number;
+  shiftedOperationalPlanCount: number;
+  preservedHistoricalCount: number;
+  shiftedRecordIds: number[];
+  noticeText: string;
+};
+
+/**
+ * Pure deterministic holiday-shift planner across ALL active/draft/published school calendars
+ * and curriculum/operational plans, while preserving published snapshots and all completed/archived
+ * historical records strictly untouched.
+ */
+export function computeCalendarHolidayShiftMutations(
+  records: readonly CalendarShiftCandidateRecord[],
+  shift: { week: number; oldDate?: string; newDate: string },
+  nowIso: string = new Date().toISOString(),
+): CalendarHolidayShiftPlan {
+  const noticeText = `تم ترحيل موعد الأسبوع ${shift.week} إلى ${shift.newDate} في المسودة المفتوحة بسبب تعديل التقويم المدرسي، مع بقاء النسخة المنشورة ثابتة.`;
+  const mutations: CalendarShiftMutation[] = [];
+  const shiftedRecordIds: number[] = [];
+
+  let shiftedDraftCount = 0;
+  let preservedPublishedVersionCount = 0;
+  let shiftedCalendarCount = 0;
+  let shiftedOperationalPlanCount = 0;
+  let preservedHistoricalCount = 0;
+
+  // Identify child open_draft rows owned by published PLAN-CURR parents so they are never double-shifted
+  const linkedOpenDraftIds = new Set<number>();
+  for (const rec of records) {
+    if (rec.moduleCode === "PLAN-CURR" && rec.status === "published") {
+      const payload = (rec.payloadJson ?? {}) as { openDraft?: CurriculumOpenDraft };
+      if (typeof payload.openDraft?.id === "number") {
+        linkedOpenDraftIds.add(payload.openDraft.id);
+      }
+    }
+  }
+
+  for (const rec of records) {
+    if (PRESERVED_CALENDAR_HISTORICAL_STATUSES.has(rec.status)) {
+      preservedHistoricalCount += 1;
+      continue;
+    }
+
+    const payload = (rec.payloadJson ?? {}) as Record<string, unknown>;
+
+    // 1. Published PLAN-CURR: preserve publishedVersion immutably, shift openDraft + its child record
+    if (rec.moduleCode === "PLAN-CURR" && rec.status === "published") {
+      const typed = payload as {
+        publishedVersion?: CurriculumPublishedVersion;
+        openDraft?: CurriculumOpenDraft;
+        holidayWarning?: boolean;
+      };
+      if (typed.publishedVersion) {
+        preservedPublishedVersionCount += 1;
+      }
+      if (typed.openDraft && Array.isArray(typed.openDraft.weeks)) {
+        const res = shiftOpenDraftWeeks(typed.openDraft.weeks, shift);
+        if (res.shifted) {
+          shiftedDraftCount += 1;
+          shiftedRecordIds.push(rec.id);
+          const nextOpenDraft: CurriculumOpenDraft = {
+            ...typed.openDraft,
+            weeks: res.weeks,
+            calendarChangeNotice: noticeText,
+            shiftNotice: noticeText,
+            updatedAt: nowIso,
+          };
+          mutations.push({
+            recordId: rec.id,
+            nextPayloadJson: {
+              ...payload,
+              openDraft: nextOpenDraft,
+            },
+            nextRevision: rec.revision + 1,
+          });
+          if (typeof typed.openDraft.id === "number") {
+            mutations.push({
+              recordId: typed.openDraft.id,
+              nextPayloadJson: {
+                weeks: res.weeks,
+                calendarChangeNotice: noticeText,
+                shiftNotice: noticeText,
+              },
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    // Skip child open_draft rows already handled via their published parent
+    if (linkedOpenDraftIds.has(rec.id)) {
+      continue;
+    }
+
+    // 2. Standalone draft/open_draft/active PLAN-CURR
+    if (rec.moduleCode === "PLAN-CURR") {
+      const weeks = Array.isArray(payload.weeks) ? (payload.weeks as CurriculumPlanWeek[]) : null;
+      const openDraft = payload.openDraft as CurriculumOpenDraft | undefined;
+      let changed = false;
+      const nextPayload: Record<string, unknown> = { ...payload };
+
+      if (weeks) {
+        const res = shiftOpenDraftWeeks(weeks, shift);
+        if (res.shifted) {
+          changed = true;
+          nextPayload.weeks = res.weeks;
+        }
+      }
+      if (openDraft && Array.isArray(openDraft.weeks)) {
+        const res = shiftOpenDraftWeeks(openDraft.weeks, shift);
+        if (res.shifted) {
+          changed = true;
+          nextPayload.openDraft = {
+            ...openDraft,
+            weeks: res.weeks,
+            calendarChangeNotice: noticeText,
+            shiftNotice: noticeText,
+            updatedAt: nowIso,
+          };
+        }
+      }
+      if (changed) {
+        shiftedDraftCount += 1;
+        shiftedRecordIds.push(rec.id);
+        nextPayload.calendarChangeNotice = noticeText;
+        nextPayload.shiftNotice = noticeText;
+        nextPayload.updatedAt = nowIso;
+        mutations.push({
+          recordId: rec.id,
+          nextPayloadJson: nextPayload,
+          nextRevision: rec.revision + 1,
+        });
+      }
+      continue;
+    }
+
+    // 3. Active/draft SCH-CAL, WEEKLY-PLAN, ACT-PLAN (shift weeks & scheduled events)
+    if (
+      rec.moduleCode === "SCH-CAL" ||
+      rec.moduleCode === "WEEKLY-PLAN" ||
+      rec.moduleCode === "ACT-PLAN"
+    ) {
+      let changed = false;
+      const nextPayload: Record<string, unknown> = { ...payload };
+
+      if (Array.isArray(payload.weeks)) {
+        const res = shiftOpenDraftWeeks(payload.weeks as CurriculumPlanWeek[], shift);
+        if (res.shifted) {
+          changed = true;
+          nextPayload.weeks = res.weeks;
+        }
+      }
+
+      if (Array.isArray(payload.events)) {
+        const events = payload.events as Array<Record<string, unknown>>;
+        const nextEvents = events.map(ev => {
+          const matchesWeek = ev.week === shift.week;
+          const matchesOldDate = !shift.oldDate || ev.date === shift.oldDate;
+          if (matchesWeek && matchesOldDate && ev.status !== "completed" && ev.status !== "archived") {
+            changed = true;
+            return { ...ev, date: shift.newDate, calendarShiftNotice: noticeText };
+          }
+          return ev;
+        });
+        if (changed) {
+          nextPayload.events = nextEvents;
+        }
+      }
+
+      if (changed) {
+        shiftedCalendarCount += 1;
+        shiftedDraftCount += 1;
+        shiftedRecordIds.push(rec.id);
+        nextPayload.calendarChangeNotice = noticeText;
+        nextPayload.shiftNotice = noticeText;
+        nextPayload.updatedAt = nowIso;
+        mutations.push({
+          recordId: rec.id,
+          nextPayloadJson: nextPayload,
+          nextRevision: rec.revision + 1,
+        });
+      }
+      continue;
+    }
+
+    // 4. Active/draft SCH-OPERATE: shift unexecuted programs scheduled in the shifted week (preserve executed ones!)
+    if (rec.moduleCode === "SCH-OPERATE" && Array.isArray(payload.programs)) {
+      let changed = false;
+      const programs = payload.programs as Array<OperationalPlanProgram & { scheduledDate?: string; calendarShiftNotice?: string }>;
+      const nextPrograms = programs.map(prog => {
+        if (prog.executed) return prog;
+        const matchesWeek = prog.week === shift.week || prog.dueWeek === shift.week;
+        const matchesOldDate = Boolean(shift.oldDate && prog.scheduledDate === shift.oldDate);
+        if (matchesWeek || matchesOldDate) {
+          changed = true;
+          return {
+            ...prog,
+            scheduledDate: shift.newDate,
+            calendarShiftNotice: noticeText,
+          };
+        }
+        return prog;
+      });
+      if (changed) {
+        shiftedOperationalPlanCount += 1;
+        shiftedDraftCount += 1;
+        shiftedRecordIds.push(rec.id);
+        mutations.push({
+          recordId: rec.id,
+          nextPayloadJson: {
+            ...payload,
+            programs: nextPrograms,
+            calendarChangeNotice: noticeText,
+            shiftNotice: noticeText,
+            updatedAt: nowIso,
+          },
+          nextRevision: rec.revision + 1,
+        });
+      }
+    }
+  }
+
+  return {
+    mutations,
+    shiftedDraftCount,
+    preservedPublishedVersionCount,
+    shiftedCalendarCount,
+    shiftedOperationalPlanCount,
+    preservedHistoricalCount,
+    shiftedRecordIds,
+    noticeText,
+  };
+}
+
+export async function getSchoolAcademicWeekForUser(
+  actorUserId: number,
+  input?: {
+    organizationId?: number;
+    date?: Date | string;
+    region?: SaudiCalendarRegion | string;
+    hijriDayOffset?: number;
+  },
+) {
+  let effectiveRegion = input?.region;
+  let effectiveOffset = input?.hijriDayOffset;
+
+  if (input?.organizationId !== undefined) {
+    const db = await getDb();
+    if (!db) throw new Error("Database not available");
+    await db.transaction(async tx => {
+      const { org } = await requireActiveOrgMemberInTx(tx, actorUserId, input.organizationId!);
+      const settings = (org.settings ?? {}) as Record<string, unknown>;
+      if (!effectiveRegion && typeof settings.calendarRegion === "string") {
+        effectiveRegion = settings.calendarRegion;
+      }
+      if (effectiveOffset === undefined && typeof settings.hijriDayOffset === "number") {
+        effectiveOffset = settings.hijriDayOffset;
+      }
+    });
+  }
+
+  return getCurrentSaudiAcademicWeek({
+    date: input?.date,
+    region: effectiveRegion,
+    hijriDayOffset: effectiveOffset,
+  });
+}
+
 export async function publishCurriculumPlanForUser(
   actorUserId: number,
   input: {
@@ -1460,8 +1952,14 @@ export async function publishCurriculumPlanForUser(
     weeks?: CurriculumPlanWeek[];
     weekNumber?: number;
     overlapsHoliday?: boolean;
+    calendarRegion?: SaudiCalendarRegion | string;
   },
 ) {
+  assertSchoolContentQuranSafety({
+    title: input.title,
+    texts: (input.weeks ?? []).map(w => w.topic),
+  });
+
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
@@ -1471,6 +1969,17 @@ export async function publishCurriculumPlanForUser(
       "admin",
       "member",
     ]);
+
+    const orgSettings = (org.settings ?? {}) as Record<string, unknown>;
+    const calendarRegion = resolveSaudiCalendarRegion(
+      input.calendarRegion ??
+        (typeof orgSettings.calendarRegion === "string" ? orgSettings.calendarRegion : undefined),
+    );
+    const regionalHolidays = getOfficialHolidaysForRegion(calendarRegion);
+    const mergedHolidays = [
+      ...DEFAULT_OFFICIAL_HOLIDAYS,
+      ...regionalHolidays.filter(h => !DEFAULT_OFFICIAL_HOLIDAYS.some(d => d.id === h.id)),
+    ];
 
     const title = input.title?.trim() || "خطة توزيع المنهج الدراسي";
     const weeks: CurriculumPlanWeek[] = input.weeks?.length
@@ -1485,8 +1994,13 @@ export async function publishCurriculumPlanForUser(
           ]
         : [];
 
-    const overlaps = detectHolidayOverlaps(weeks, DEFAULT_OFFICIAL_HOLIDAYS);
+    const overlaps = detectHolidayOverlaps(weeks, mergedHolidays);
     const holidayWarning = Boolean(input.overlapsHoliday) || overlaps.length > 0;
+    const academicWeekContext = getCurrentSaudiAcademicWeek({
+      region: calendarRegion,
+      hijriDayOffset:
+        typeof orgSettings.hijriDayOffset === "number" ? orgSettings.hijriDayOffset : 0,
+    });
 
     const [inserted] = await tx.insert(schoolModuleRecords).values({
       moduleCode: "PLAN-CURR",
@@ -1508,7 +2022,7 @@ export async function publishCurriculumPlanForUser(
       .for("update");
 
     const { reportIdentity } = sanitizeModuleReportIdentity(
-      (org.settings as Record<string, unknown> | null)?.reportIdentity,
+      orgSettings.reportIdentity,
       org.name,
     );
 
@@ -1523,7 +2037,10 @@ export async function publishCurriculumPlanForUser(
       sections: [
         {
           title: "توزيع الأسابيع الدراسية",
-          paragraphs: [`عدد الأسابيع المنشورة: ${weeks.length}`],
+          paragraphs: [
+            `عدد الأسابيع المنشورة: ${weeks.length}`,
+            `مسار التقويم المعتمد: ${academicWeekContext.regionLabelAr}`,
+          ],
         },
       ],
       tables: weeks.length
@@ -1550,6 +2067,7 @@ export async function publishCurriculumPlanForUser(
       revision: 1,
       payloadJson: {
         weeks: weeks.map(w => ({ ...w })),
+        calendarRegion,
         calendarChangeNotice: null,
         shiftNotice: null,
       },
@@ -1579,6 +2097,7 @@ export async function publishCurriculumPlanForUser(
         payloadJson: {
           publishedVersion,
           openDraft,
+          calendarRegion,
           holidayWarning,
           overlaps,
         },
@@ -1591,6 +2110,7 @@ export async function publishCurriculumPlanForUser(
       publishedVersionId: frozen.workVersionId,
       openDraftId,
       holidayWarning,
+      calendarRegion,
     };
   });
 }
@@ -1609,76 +2129,52 @@ export async function shiftCalendarHolidayForUser(
   if (!db) throw new Error("Database not available");
 
   return db.transaction(async tx => {
-    await requireActiveOrgMemberInTx(tx, actorUserId, input.organizationId, [
+    const { org } = await requireActiveOrgMemberInTx(tx, actorUserId, input.organizationId, [
       "owner",
       "admin",
       "member",
     ]);
 
-    const plans = await tx
+    const orgSettings = (org.settings ?? {}) as Record<string, unknown>;
+    const calendarRegion = resolveSaudiCalendarRegion(
+      typeof orgSettings.calendarRegion === "string" ? orgSettings.calendarRegion : undefined,
+    );
+
+    const candidateRecords = await tx
       .select()
       .from(schoolModuleRecords)
       .where(
         and(
           eq(schoolModuleRecords.organizationId, input.organizationId),
-          eq(schoolModuleRecords.moduleCode, "PLAN-CURR"),
-          eq(schoolModuleRecords.status, "published"),
+          inArray(schoolModuleRecords.moduleCode, [...CALENDAR_SHIFT_ELIGIBLE_MODULE_CODES]),
           isNull(schoolModuleRecords.deletedAt),
         ),
       )
       .for("update");
 
-    let shiftedDraftCount = 0;
-    let preservedPublishedVersionCount = 0;
-    const noticeText = `تم ترحيل موعد الأسبوع ${input.week} إلى ${input.newDate} في المسودة المفتوحة بسبب تعديل التقويم المدرسي، مع بقاء النسخة المنشورة ثابتة.`;
+    const shiftPlan = computeCalendarHolidayShiftMutations(
+      candidateRecords.map(r => ({
+        id: r.id,
+        moduleCode: r.moduleCode,
+        status: r.status,
+        revision: r.revision,
+        payloadJson: (r.payloadJson ?? {}) as Record<string, unknown>,
+      })),
+      {
+        week: input.week,
+        oldDate: input.oldDate,
+        newDate: input.newDate,
+      },
+    );
 
-    for (const plan of plans) {
-      const payload = (plan.payloadJson ?? {}) as {
-        publishedVersion?: CurriculumPublishedVersion;
-        openDraft?: CurriculumOpenDraft;
-        holidayWarning?: boolean;
-      };
-      if (payload.publishedVersion) {
-        preservedPublishedVersionCount += 1;
-      }
-      if (payload.openDraft && Array.isArray(payload.openDraft.weeks)) {
-        const res = shiftOpenDraftWeeks(payload.openDraft.weeks, {
-          week: input.week,
-          oldDate: input.oldDate,
-          newDate: input.newDate,
-        });
-        if (res.shifted) {
-          shiftedDraftCount += 1;
-          const nextOpenDraft: CurriculumOpenDraft = {
-            ...payload.openDraft,
-            weeks: res.weeks,
-            calendarChangeNotice: noticeText,
-            shiftNotice: noticeText,
-            updatedAt: new Date().toISOString(),
-          };
-          await tx
-            .update(schoolModuleRecords)
-            .set({
-              payloadJson: {
-                ...payload,
-                openDraft: nextOpenDraft,
-              },
-              revision: plan.revision + 1,
-            })
-            .where(eq(schoolModuleRecords.id, plan.id));
-
-          await tx
-            .update(schoolModuleRecords)
-            .set({
-              payloadJson: {
-                weeks: res.weeks,
-                calendarChangeNotice: noticeText,
-                shiftNotice: noticeText,
-              },
-            })
-            .where(eq(schoolModuleRecords.id, payload.openDraft.id));
-        }
-      }
+    for (const mut of shiftPlan.mutations) {
+      await tx
+        .update(schoolModuleRecords)
+        .set({
+          payloadJson: mut.nextPayloadJson,
+          ...(mut.nextRevision !== undefined ? { revision: mut.nextRevision } : {}),
+        })
+        .where(eq(schoolModuleRecords.id, mut.recordId));
     }
 
     await tx.insert(schoolModuleRecords).values({
@@ -1695,14 +2191,25 @@ export async function shiftCalendarHolidayForUser(
         oldDate: input.oldDate ?? null,
         newDate: input.newDate,
         reason: input.reason ?? null,
-        shiftedDraftCount,
-        preservedPublishedVersionCount,
+        calendarRegion,
+        appliedOnRiyadhDate: toRiyadhIsoDate(),
+        shiftedDraftCount: shiftPlan.shiftedDraftCount,
+        preservedPublishedVersionCount: shiftPlan.preservedPublishedVersionCount,
+        shiftedCalendarCount: shiftPlan.shiftedCalendarCount,
+        shiftedOperationalPlanCount: shiftPlan.shiftedOperationalPlanCount,
+        preservedHistoricalCount: shiftPlan.preservedHistoricalCount,
+        shiftedRecordIds: shiftPlan.shiftedRecordIds,
       },
     });
 
     return {
-      shiftedDraftCount,
-      preservedPublishedVersionCount,
+      shiftedDraftCount: shiftPlan.shiftedDraftCount,
+      preservedPublishedVersionCount: shiftPlan.preservedPublishedVersionCount,
+      shiftedCalendarCount: shiftPlan.shiftedCalendarCount,
+      shiftedOperationalPlanCount: shiftPlan.shiftedOperationalPlanCount,
+      preservedHistoricalCount: shiftPlan.preservedHistoricalCount,
+      shiftedRecordIds: shiftPlan.shiftedRecordIds,
+      calendarRegion,
     };
   });
 }

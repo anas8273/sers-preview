@@ -1321,3 +1321,964 @@ export function computeSelfEvaluationSummary(
     },
   };
 }
+
+// ============================================================================
+// ETEC 2026 Edition 2 (v2) — Non-Destructive Versioned Tracks (49 / 50 / 52)
+// Preserves historical 1447 (v1) SELF_EVALUATION_INDICATORS (48/51) untouched!
+// ============================================================================
+
+export const ETEC_HISTORICAL_1447_V1_FRAMEWORK_ID = "etec-school-accreditation-1447-v1" as const;
+export const ETEC_2026_ED2_FRAMEWORK_ID = "etec-2026-ed2" as const;
+
+export type Etec2026TrackKey =
+  | "public_49"
+  | "early_childhood_50"
+  | "private_international_52";
+
+export type Etec2026IndicatorDef = Omit<SelfEvaluationIndicatorDef, "applicableTo"> & {
+  applicableTo: "all" | "private_only" | "early_childhood";
+  frameworkVersionId: typeof ETEC_2026_ED2_FRAMEWORK_ID;
+};
+
+export type EtecLearnerRightItem = {
+  id: string;
+  ordinal: 1 | 2 | 3 | 4 | 5;
+  standardCode: "1-5";
+  indicatorKey: "1-5-1-1";
+  titleAr: string;
+  descriptionAr: string;
+  evidenceHintAr: string;
+  pdplProtected: boolean;
+};
+
+export type EtecCompliance8Item = {
+  key: string;
+  ordinal: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  titleAr: string;
+  descriptionAr: string;
+  mandatory: true;
+  linkedIndicatorKeys: readonly string[];
+  requiredEvidenceHintAr: string;
+  applicableTracks: readonly Etec2026TrackKey[];
+};
+
+export type EtecCompliance8ItemStatus = "met" | "partial" | "not_met";
+
+export type EtecCompliance8InputEntry = {
+  status: EtecCompliance8ItemStatus;
+  evidenceAssetIds?: readonly number[];
+  note?: string;
+};
+
+export type Etec2026TrackDefinition = {
+  trackKey: Etec2026TrackKey;
+  frameworkVersionId: typeof ETEC_2026_ED2_FRAMEWORK_ID;
+  editionLabelAr: string;
+  schoolTypeLabelAr: string;
+  expectedIndicatorCount: 49 | 50 | 52;
+  standards: readonly SelfEvaluationStandardDef[];
+  indicators: readonly Etec2026IndicatorDef[];
+  learnerRights: readonly EtecLearnerRightItem[];
+  compliance8: readonly EtecCompliance8Item[];
+};
+
+export const ETEC_2026_LEARNER_RIGHTS_STANDARD: SelfEvaluationStandardDef = {
+  code: "1-5",
+  domainKey: "administration",
+  title: "حقوق المتعلم وحمايته",
+  description:
+    "حماية حقوق المتعلم وسلامته الجسدية والنفسية والرقمية، وضمان تكافؤ الفرص وخصوصية بياناته وفق الأنظمة الوطنية.",
+} as const;
+
+export const ETEC_2026_STANDARDS: readonly SelfEvaluationStandardDef[] = [
+  ...SELF_EVALUATION_STANDARDS.slice(0, 4),
+  ETEC_2026_LEARNER_RIGHTS_STANDARD,
+  ...SELF_EVALUATION_STANDARDS.slice(4),
+] as const;
+
+export const ETEC_LEARNER_RIGHTS_5: readonly EtecLearnerRightItem[] = [
+  {
+    id: "LR-1",
+    ordinal: 1,
+    standardCode: "1-5",
+    indicatorKey: "1-5-1-1",
+    titleAr: "حماية السلامة الجسدية والنفسية ومنع التنمر والإيذاء",
+    descriptionAr:
+      "تطبيق سياسات الوقاية من العنف والتنمر وتوفير إجراءات إبلاغ آمنة وفورية لحماية المتعلم داخل المدرسة ومرافقها.",
+    evidenceHintAr: "سياسة حماية المتعلم، سجلات التوعية ضد التنمر، آليات الإبلاغ والتدخل المعتمدة (منزوعة الهوية).",
+    pdplProtected: true,
+  },
+  {
+    id: "LR-2",
+    ordinal: 2,
+    standardCode: "1-5",
+    indicatorKey: "1-5-1-1",
+    titleAr: "تكافؤ الفرص التعليمية والعدالة في التقويم والرعاية",
+    descriptionAr:
+      "ضمان عدالة فرص التعلم والتقويم والمشاركة لجميع المتعلمين بمن فيهم ذوو الإعاقة والموهوبون دون تمييز.",
+    evidenceHintAr: "خطط التمايز والتكييف الصفي، تقارير تكافؤ الفرص والوصول الشامل، شواهد مشاركة جميع الفئات.",
+    pdplProtected: false,
+  },
+  {
+    id: "LR-3",
+    ordinal: 3,
+    standardCode: "1-5",
+    indicatorKey: "1-5-1-1",
+    titleAr: "صون خصوصية بيانات المتعلم وسجلاته الصحية والسلوكية (PDPL)",
+    descriptionAr:
+      "قصر الوصول إلى السجلات الصحية والسلوكية والتربية الخاصة على المختصين المكلفين، واستخدام شارات سلامة غير تشخيصية للمعلمين.",
+    evidenceHintAr: "مصفوفة صلاحيات الخصوصية، إقرارات حماية البيانات، تقارير إحصائية منزوعة الهوية للقيادة.",
+    pdplProtected: true,
+  },
+  {
+    id: "LR-4",
+    ordinal: 4,
+    standardCode: "1-5",
+    indicatorKey: "1-5-1-1",
+    titleAr: "تمكين صوت المتعلم وقنوات التظلم والشكوى الآمنة",
+    descriptionAr:
+      "إتاحة قنوات منظمة وموثوقة لسماع آراء المتعلمين وأسرهم ومعالجة التظلمات والشكاوى التربوية بشفافية وزمن محدد.",
+    evidenceHintAr: "استبانات رضا المتعلمين وأولياء الأمور، سجل معالجة المقترحات والشكاوى، تقارير التحسين الناتجة.",
+    pdplProtected: false,
+  },
+  {
+    id: "LR-5",
+    ordinal: 5,
+    standardCode: "1-5",
+    indicatorKey: "1-5-1-1",
+    titleAr: "حماية المتعلم في البيئة الرقمية والمواطنة السيبرانية",
+    descriptionAr:
+      "توعية المتعلمين بالاستخدام الآمن للمنصات الرقمية وحمايتهم من المحتوى غير الملائم والمخاطر الإلكترونية أثناء التعلم.",
+    evidenceHintAr: "برامج التوعية بالأمن السيبراني والمواطنة الرقمية، ضوابط التصوير والموافقة الأسرية المعتمدة.",
+    pdplProtected: true,
+  },
+] as const;
+
+export const ETEC_2026_LEARNER_RIGHTS_INDICATOR: Etec2026IndicatorDef = {
+  key: "1-5-1-1",
+  code: "1-5-1-1",
+  domainKey: "administration",
+  standardCode: "1-5",
+  standardTitle: "حقوق المتعلم وحمايته",
+  title: "تلتزم المدرسة بحماية حقوق المتعلم وسلامته وتكافؤ الفرص وخصوصية بياناته.",
+  description:
+    "تطبيق منظومة حقوق المتعلم الـ 5: الحماية من الأذى والتنمر، تكافؤ الفرص، سرية البيانات (PDPL)، قنوات التظلم، والأمان الرقمي.",
+  measurementTools: ["تحليل الوثائق", "الاستبانات", "المقابلات", "الملاحظة"],
+  suggestedEvidenceHint:
+    "وثيقة حماية المتعلم، سجل معالجة الشكاوى، شواهد التوعية الرقمية، ضوابط خصوصية السجلات الصحية والسلوكية.",
+  applicableTo: "all",
+  frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+} as const;
+
+export const ETEC_2026_EARLY_CHILDHOOD_INDICATOR: Etec2026IndicatorDef = {
+  key: "2-1-2-1",
+  code: "2-1-2-1",
+  domainKey: "teaching_learning",
+  standardCode: "2-1",
+  standardTitle: "بناء خبرات التعلم",
+  title: "تهيئ مدرسة الطفولة المبكرة بيئة وأركان تعلم نمائية آمنة وملائمة لخصائص النمو المبكر.",
+  description:
+    "تنظيم أركان التعلم باللعب والأنشطة النمائية والملاحظة المستمرة للطفل وفق معايير التعلم المبكر النمائية السعودية (SELS).",
+  measurementTools: ["الملاحظة", "تحليل الوثائق", "المقابلات"],
+  suggestedEvidenceHint:
+    "خطط أركان التعلم باللعب، سجلات ملاحظة الطفل الدورية (OBS-CHILD)، تقارير جاهزية بيئة الطفولة المبكرة.",
+  applicableTo: "early_childhood",
+  frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+} as const;
+
+export const ETEC_COMPLIANCE_8: readonly EtecCompliance8Item[] = [
+  {
+    key: "COMP-01",
+    ordinal: 1,
+    titleAr: "الالتزام بقواعد السلوك والمواظبة والانضباط المدرسي",
+    descriptionAr: "تطبيق لوائح السلوك والمواظبة المعتمدة ورصد الحضور والغياب ومعالجة الأعذار بدقة يومية.",
+    mandatory: true,
+    linkedIndicatorKeys: ["1-2-1-3", "3-2-1-5"],
+    requiredEvidenceHintAr: "سجلات المواظبة اليومية، محاضر لجنة التوجيه الطلابي، تقارير معالجة الغياب.",
+    applicableTracks: ["public_49", "early_childhood_50", "private_international_52"],
+  },
+  {
+    key: "COMP-02",
+    ordinal: 2,
+    titleAr: "استيفاء متطلبات الأمن والسلامة وخطط الإخلاء",
+    descriptionAr: "توافر أدوات السلامة ومخارج الطوارئ وتنفيذ فرضيات الإخلاء وإغلاق ملاحظات المخاطر بشواهد موثقة.",
+    mandatory: true,
+    linkedIndicatorKeys: ["4-2-1-1", "4-2-1-2"],
+    requiredEvidenceHintAr: "شهادة السلامة، سجلات فرضيات الإخلاء، تقارير إغلاق بلاغات المخاطر (SAFE-LOG).",
+    applicableTracks: ["public_49", "early_childhood_50", "private_international_52"],
+  },
+  {
+    key: "COMP-03",
+    ordinal: 3,
+    titleAr: "سلامة التراخيص والكادر المؤهل والبيانات المؤسسية",
+    descriptionAr: "تحديث بيانات المدرسة والمنسوبين في الأنظمة الرسمية ومتابعة الرخص المهنية وتكليفات العمل المعتمدة.",
+    mandatory: true,
+    linkedIndicatorKeys: ["1-4-1-4", "1-4-1-1", "1-4-1-2"],
+    requiredEvidenceHintAr: "بيان الملاك والتكليفات السارية، سجل الرخص المهنية، تراخيص المدارس الأهلية والعالمية.",
+    applicableTracks: ["public_49", "early_childhood_50", "private_international_52"],
+  },
+  {
+    key: "COMP-04",
+    ordinal: 4,
+    titleAr: "الالتزام بحماية المتعلم وخصوصية البيانات الشخصية (PDPL)",
+    descriptionAr: "تطبيق معيار حقوق المتعلم الـ 5 وعزل السجلات السرية للقاصرين ومنع تداول التشخيصات الطبية أو السلوكية.",
+    mandatory: true,
+    linkedIndicatorKeys: ["1-5-1-1", "1-2-1-4"],
+    requiredEvidenceHintAr: "ضوابط الوصول للسجلات السرية، موافقات التصوير الأسرية، إقرارات الخصوصية.",
+    applicableTracks: ["public_49", "early_childhood_50", "private_international_52"],
+  },
+  {
+    key: "COMP-05",
+    ordinal: 5,
+    titleAr: "سلامة البيئة الصحية والعيادة وفحص المقصف المدرسي",
+    descriptionAr: "انتظام فحص المقصف المدرسي (م ن 107)، وجاهزية العيادة والإسعافات، وحصر الحالات الصحية المزمنة بأمان.",
+    mandatory: true,
+    linkedIndicatorKeys: ["4-1-1-4", "4-2-1-3", "3-2-1-3"],
+    requiredEvidenceHintAr: "استمارات فحص المقصف (م ن 107)، جرد العيادة وصلاحية الإسعافات، ملخص الحصر الصحي المنزوع الهوية.",
+    applicableTracks: ["public_49", "early_childhood_50", "private_international_52"],
+  },
+  {
+    key: "COMP-06",
+    ordinal: 6,
+    titleAr: "الالتزام بزمن التعلم والخطط الدراسية وتغطية حصص الانتظار",
+    descriptionAr: "الانتظام في تنفيذ الخطط الدراسية المعتمدة وتوزيع حصص الانتظار بعدالة وضبط سقف الأنشطة داخل الدوام.",
+    mandatory: true,
+    linkedIndicatorKeys: ["2-1-1-2", "1-1-1-2"],
+    requiredEvidenceHintAr: "الجداول المدرسية، سجلات تغطية حصص الانتظار، تقارير إنجاز المناهج وفق التقويم الدراسي.",
+    applicableTracks: ["public_49", "early_childhood_50", "private_international_52"],
+  },
+  {
+    key: "COMP-07",
+    ordinal: 7,
+    titleAr: "نزاهة التقويم والاختبارات والالتزام بدليل الاختبارات",
+    descriptionAr: "تطبيق ضوابط بناء الاختبارات وجداول المواصفات والسرية وتوزيع اللجان ومنع تضارب المصالح.",
+    mandatory: true,
+    linkedIndicatorKeys: ["2-2-1-1", "2-2-1-2", "2-2-1-3"],
+    requiredEvidenceHintAr: "جداول المواصفات، محاضر لجان الاختبارات والكنترول، تقارير تحليل النتائج والخطط العلاجية.",
+    applicableTracks: ["public_49", "early_childhood_50", "private_international_52"],
+  },
+  {
+    key: "COMP-08",
+    ordinal: 8,
+    titleAr: "الحوكمة التشغيلية وتفعيل اللجان والتواصل مع الأسرة",
+    descriptionAr: "تشكيل اللجان المدرسية وتوثيق محاضرها ومتابعة قراراتها وتفعيل قنوات التواصل والشراكة مع أولياء الأمور.",
+    mandatory: true,
+    linkedIndicatorKeys: ["1-1-1-1", "1-3-1-2", "1-4-1-6"],
+    requiredEvidenceHintAr: "قرارات تشكيل اللجان، محاضر الاجتماعات المعتمدة، تقارير التواصل الأسري والاستبانات.",
+    applicableTracks: ["public_49", "early_childhood_50", "private_international_52"],
+  },
+] as const;
+
+const ETEC_V2_BASE_PUBLIC_48: readonly Etec2026IndicatorDef[] = SELF_EVALUATION_INDICATORS
+  .filter(ind => ind.applicableTo === "all")
+  .map(ind => ({
+    ...ind,
+    applicableTo: "all" as const,
+    frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+  }));
+
+const ETEC_V2_PRIVATE_ONLY_3: readonly Etec2026IndicatorDef[] = SELF_EVALUATION_INDICATORS
+  .filter(ind => ind.applicableTo === "private_only")
+  .map(ind => ({
+    ...ind,
+    applicableTo: "private_only" as const,
+    frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+  }));
+
+const ETEC_V2_PUBLIC_49_INDICATORS: readonly Etec2026IndicatorDef[] = [
+  ...ETEC_V2_BASE_PUBLIC_48,
+  ETEC_2026_LEARNER_RIGHTS_INDICATOR,
+];
+
+const ETEC_V2_EARLY_CHILDHOOD_50_INDICATORS: readonly Etec2026IndicatorDef[] = [
+  ...ETEC_V2_BASE_PUBLIC_48,
+  ETEC_2026_LEARNER_RIGHTS_INDICATOR,
+  ETEC_2026_EARLY_CHILDHOOD_INDICATOR,
+];
+
+const ETEC_V2_PRIVATE_INTERNATIONAL_52_INDICATORS: readonly Etec2026IndicatorDef[] = [
+  ...ETEC_V2_BASE_PUBLIC_48,
+  ...ETEC_V2_PRIVATE_ONLY_3,
+  ETEC_2026_LEARNER_RIGHTS_INDICATOR,
+];
+
+export const ETEC_2026_ED2_TRACKS: Readonly<Record<Etec2026TrackKey, Etec2026TrackDefinition>> = {
+  public_49: {
+    trackKey: "public_49",
+    frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+    editionLabelAr: "إطار التقويم المدرسي 2026 — الإصدار الثاني (حكومي)",
+    schoolTypeLabelAr: "المدارس الحكومية (49 مؤشرًا)",
+    expectedIndicatorCount: 49,
+    standards: ETEC_2026_STANDARDS,
+    indicators: ETEC_V2_PUBLIC_49_INDICATORS,
+    learnerRights: ETEC_LEARNER_RIGHTS_5,
+    compliance8: ETEC_COMPLIANCE_8,
+  },
+  early_childhood_50: {
+    trackKey: "early_childhood_50",
+    frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+    editionLabelAr: "إطار التقويم المدرسي 2026 — الإصدار الثاني (الطفولة المبكرة)",
+    schoolTypeLabelAr: "مدارس الطفولة المبكرة (50 مؤشرًا)",
+    expectedIndicatorCount: 50,
+    standards: ETEC_2026_STANDARDS,
+    indicators: ETEC_V2_EARLY_CHILDHOOD_50_INDICATORS,
+    learnerRights: ETEC_LEARNER_RIGHTS_5,
+    compliance8: ETEC_COMPLIANCE_8,
+  },
+  private_international_52: {
+    trackKey: "private_international_52",
+    frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+    editionLabelAr: "إطار التقويم المدرسي 2026 — الإصدار الثاني (الأهلي والعالمي)",
+    schoolTypeLabelAr: "المدارس الأهلية والعالمية (52 مؤشرًا)",
+    expectedIndicatorCount: 52,
+    standards: ETEC_2026_STANDARDS,
+    indicators: ETEC_V2_PRIVATE_INTERNATIONAL_52_INDICATORS,
+    learnerRights: ETEC_LEARNER_RIGHTS_5,
+    compliance8: ETEC_COMPLIANCE_8,
+  },
+} as const;
+
+export const ETEC_HISTORICAL_1447_V1_PACK = {
+  frameworkVersionId: ETEC_HISTORICAL_1447_V1_FRAMEWORK_ID,
+  legacyFrameworkId: SELF_EVALUATION_FRAMEWORK_ID,
+  academicYearLabel: "1447هـ",
+  historicalLocked: true as const,
+  publicIndicatorCount: SELF_EVALUATION_INDICATORS.filter(i => i.applicableTo === "all").length,
+  privateIndicatorCount: SELF_EVALUATION_INDICATORS.length,
+  indicators: SELF_EVALUATION_INDICATORS,
+} as const;
+
+export function getEtec2026Track(trackKey: Etec2026TrackKey): Etec2026TrackDefinition {
+  return ETEC_2026_ED2_TRACKS[trackKey];
+}
+
+export type EtecCompliance8Summary = {
+  totalCount: 8;
+  metCount: number;
+  partialCount: number;
+  notMetCount: number;
+  compliancePercent: number;
+  isFullyCompliant: boolean;
+  missingKeys: string[];
+  items: Array<{
+    key: string;
+    ordinal: number;
+    titleAr: string;
+    status: EtecCompliance8ItemStatus;
+    evidenceCount: number;
+    note: string;
+  }>;
+};
+
+export function evaluateEtecCompliance8(
+  entries?: Readonly<Record<string, EtecCompliance8InputEntry | undefined>> | null,
+): EtecCompliance8Summary {
+  let metCount = 0;
+  let partialCount = 0;
+  let notMetCount = 0;
+  let weightedPoints = 0;
+  const missingKeys: string[] = [];
+
+  const items = ETEC_COMPLIANCE_8.map(item => {
+    const raw = entries?.[item.key];
+    const status: EtecCompliance8ItemStatus =
+      raw?.status === "met" || raw?.status === "partial" ? raw.status : "not_met";
+    const evidenceCount = Array.isArray(raw?.evidenceAssetIds) ? raw!.evidenceAssetIds.length : 0;
+    const note = typeof raw?.note === "string" ? raw.note.trim().slice(0, 500) : "";
+
+    if (status === "met") {
+      metCount += 1;
+      weightedPoints += 1;
+    } else if (status === "partial") {
+      partialCount += 1;
+      weightedPoints += 0.5;
+      missingKeys.push(item.key);
+    } else {
+      notMetCount += 1;
+      missingKeys.push(item.key);
+    }
+
+    return {
+      key: item.key,
+      ordinal: item.ordinal,
+      titleAr: item.titleAr,
+      status,
+      evidenceCount,
+      note,
+    };
+  });
+
+  const compliancePercent = Math.round((weightedPoints / ETEC_COMPLIANCE_8.length) * 10000) / 100;
+  return {
+    totalCount: 8,
+    metCount,
+    partialCount,
+    notMetCount,
+    compliancePercent,
+    isFullyCompliant: metCount === ETEC_COMPLIANCE_8.length,
+    missingKeys,
+    items,
+  };
+}
+
+export type EtecEstimatedScore100Result = {
+  trackKey: Etec2026TrackKey;
+  frameworkVersionId: typeof ETEC_2026_ED2_FRAMEWORK_ID;
+  totalIndicators: number;
+  ratedIndicators: number;
+  coveragePercent: number;
+  isComplete: boolean;
+  /** Official-style complete weighted estimate (0..100), strictly null until 100% of track indicators are justified. */
+  score100: number | null;
+  /** Live provisional weighted estimate (0..100) across currently rated domains for executive tracking. */
+  provisionalScore100: number | null;
+  estimatedBandAr: string | null;
+  provisionalBandAr: string | null;
+  domainBreakdown: Array<{
+    domainKey: SelfEvaluationDomainKey;
+    title: string;
+    weightPercent: number;
+    ratedCount: number;
+    totalCount: number;
+    averageLevel: number | null;
+    domainScore100: number | null;
+    weightedContribution: number | null;
+  }>;
+  compliance8: EtecCompliance8Summary;
+  disclaimerAr: string;
+};
+
+function resolveEtecBandLabel(score100: number | null): string | null {
+  if (score100 === null) return null;
+  if (score100 >= 90) return "التميز";
+  if (score100 >= 75) return "التقدم";
+  if (score100 >= 50) return "الانطلاق";
+  return "التهيئة";
+}
+
+export function computeEtecEstimatedScore100(input: {
+  trackKey: Etec2026TrackKey;
+  assessments: Readonly<
+    Record<
+      string,
+      | {
+          level: SelfEvaluationLevel | null;
+          rationale: string;
+          evidenceAssetIds?: readonly number[];
+        }
+      | undefined
+    >
+  >;
+  compliance8?: Readonly<Record<string, EtecCompliance8InputEntry | undefined>> | null;
+}): EtecEstimatedScore100Result {
+  const track = ETEC_2026_ED2_TRACKS[input.trackKey];
+  const totalIndicators = track.indicators.length;
+  let ratedIndicators = 0;
+  let weightedSum = 0;
+  let ratedWeightSum = 0;
+
+  const domainBreakdown = SELF_EVALUATION_DOMAINS.map(domain => {
+    const domainIndicators = track.indicators.filter(ind => ind.domainKey === domain.key);
+    let ratedCount = 0;
+    let levelSum = 0;
+
+    for (const ind of domainIndicators) {
+      const candidate = input.assessments[ind.key];
+      const level = candidate?.level ?? null;
+      const rationale = typeof candidate?.rationale === "string" ? candidate.rationale.trim() : "";
+      if (level !== null && isValidLevel(level) && rationale.length >= 5) {
+        ratedCount += 1;
+        ratedIndicators += 1;
+        levelSum += level;
+      }
+    }
+
+    const averageLevel = ratedCount > 0 ? Math.round((levelSum / ratedCount) * 100) / 100 : null;
+    const domainScore100 =
+      averageLevel !== null ? Math.round(((averageLevel / 4) * 100) * 100) / 100 : null;
+    const weightedContribution =
+      domainScore100 !== null
+        ? Math.round((domainScore100 * (domain.weightPercent / 100)) * 100) / 100
+        : null;
+
+    if (domainScore100 !== null) {
+      weightedSum += domainScore100 * (domain.weightPercent / 100);
+      ratedWeightSum += domain.weightPercent;
+    }
+
+    return {
+      domainKey: domain.key,
+      title: domain.title,
+      weightPercent: domain.weightPercent,
+      ratedCount,
+      totalCount: domainIndicators.length,
+      averageLevel,
+      domainScore100,
+      weightedContribution,
+    };
+  });
+
+  const coveragePercent =
+    totalIndicators > 0 ? Math.round((ratedIndicators / totalIndicators) * 10000) / 100 : 0;
+  const isComplete = ratedIndicators === totalIndicators && totalIndicators > 0;
+  const provisionalScore100 =
+    ratedWeightSum > 0 ? Math.round(((weightedSum / (ratedWeightSum / 100))) * 100) / 100 : null;
+  const score100 = isComplete ? Math.round(weightedSum * 100) / 100 : null;
+  const compliance8 = evaluateEtecCompliance8(input.compliance8);
+
+  return {
+    trackKey: input.trackKey,
+    frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+    totalIndicators,
+    ratedIndicators,
+    coveragePercent,
+    isComplete,
+    score100,
+    provisionalScore100,
+    estimatedBandAr: resolveEtecBandLabel(score100),
+    provisionalBandAr: resolveEtecBandLabel(provisionalScore100),
+    domainBreakdown,
+    compliance8,
+    disclaimerAr:
+      "تقدير جاهزية مدرسي داخلي استرشادي من 100 مبني على الشواهد والمبررات الموثقة، ولا يُعد بديلًا عن قرار الاعتماد الخارجي الرسمي الصادر من هيئة تقويم التعليم والتدريب (منصة تميز).",
+  };
+}
+
+export type EtecDeltaCycleInput = {
+  cycleLabel: string;
+  frameworkVersionId: string;
+  trackKey?: Etec2026TrackKey;
+  schoolCategory?: SelfEvaluationSchoolCategory;
+  assessments: Readonly<
+    Record<
+      string,
+      | {
+          level: SelfEvaluationLevel | null;
+          rationale?: string;
+        }
+      | undefined
+    >
+  >;
+};
+
+export type EtecIndicatorDeltaStatus =
+  | "improved"
+  | "declined"
+  | "unchanged"
+  | "newly_rated"
+  | "unrated"
+  | "added_in_new_version"
+  | "only_in_previous_version";
+
+export type EtecIndicatorDeltaItem = {
+  indicatorKey: string;
+  domainKey: SelfEvaluationDomainKey;
+  title: string;
+  previousLevel: SelfEvaluationLevel | null;
+  currentLevel: SelfEvaluationLevel | null;
+  deltaLevel: number | null;
+  status: EtecIndicatorDeltaStatus;
+};
+
+export type EtecDeltaResult = {
+  previousCycleLabel: string;
+  currentCycleLabel: string;
+  previousFrameworkVersionId: string;
+  currentFrameworkVersionId: string;
+  historicalDenominatorPreserved: true;
+  previousIndicatorCount: number;
+  currentIndicatorCount: number;
+  sharedIndicatorCount: number;
+  previousScore100: number | null;
+  currentScore100: number | null;
+  deltaScore100: number | null;
+  improvedKeys: string[];
+  declinedKeys: string[];
+  unchangedKeys: string[];
+  addedInTargetKeys: string[];
+  onlyInPreviousKeys: string[];
+  domainDeltas: Array<{
+    domainKey: SelfEvaluationDomainKey;
+    title: string;
+    previousAverageLevel: number | null;
+    currentAverageLevel: number | null;
+    deltaAverageLevel: number | null;
+  }>;
+  items: EtecIndicatorDeltaItem[];
+};
+
+function resolveCycleIndicatorsForDelta(
+  cycle: EtecDeltaCycleInput,
+): readonly { key: string; domainKey: SelfEvaluationDomainKey; title: string }[] {
+  if (cycle.trackKey && cycle.trackKey in ETEC_2026_ED2_TRACKS) {
+    return ETEC_2026_ED2_TRACKS[cycle.trackKey].indicators;
+  }
+  const cat = cycle.schoolCategory ?? "government";
+  return getApplicableIndicators(cat);
+}
+
+function computeCycleWeightedAverageScore100(
+  indicators: readonly { key: string; domainKey: SelfEvaluationDomainKey }[],
+  assessments: EtecDeltaCycleInput["assessments"],
+): number | null {
+  let weightedSum = 0;
+  let weightCovered = 0;
+  for (const domain of SELF_EVALUATION_DOMAINS) {
+    const domInds = indicators.filter(i => i.domainKey === domain.key);
+    let sum = 0;
+    let count = 0;
+    for (const ind of domInds) {
+      const a = assessments[ind.key];
+      if (a && isValidLevel(a.level)) {
+        sum += a.level;
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      const domPct = ((sum / count) / 4) * 100;
+      weightedSum += domPct * (domain.weightPercent / 100);
+      weightCovered += domain.weightPercent;
+    }
+  }
+  if (weightCovered === 0) return null;
+  return Math.round((weightedSum / (weightCovered / 100)) * 100) / 100;
+}
+
+export function computeEtecDelta(
+  previousCycle: EtecDeltaCycleInput,
+  currentCycle: EtecDeltaCycleInput,
+): EtecDeltaResult {
+  const prevIndicators = resolveCycleIndicatorsForDelta(previousCycle);
+  const currIndicators = resolveCycleIndicatorsForDelta(currentCycle);
+  const prevMap = new Map(prevIndicators.map(i => [i.key, i]));
+  const currMap = new Map(currIndicators.map(i => [i.key, i]));
+
+  const items: EtecIndicatorDeltaItem[] = [];
+  const improvedKeys: string[] = [];
+  const declinedKeys: string[] = [];
+  const unchangedKeys: string[] = [];
+  const addedInTargetKeys: string[] = [];
+  const onlyInPreviousKeys: string[] = [];
+  let sharedIndicatorCount = 0;
+
+  for (const currInd of currIndicators) {
+    const prevInd = prevMap.get(currInd.key);
+    const currLevel = isValidLevel(currentCycle.assessments[currInd.key]?.level)
+      ? currentCycle.assessments[currInd.key]!.level!
+      : null;
+
+    if (!prevInd) {
+      addedInTargetKeys.push(currInd.key);
+      items.push({
+        indicatorKey: currInd.key,
+        domainKey: currInd.domainKey,
+        title: currInd.title,
+        previousLevel: null,
+        currentLevel: currLevel,
+        deltaLevel: null,
+        status: "added_in_new_version",
+      });
+      continue;
+    }
+
+    sharedIndicatorCount += 1;
+    const prevLevel = isValidLevel(previousCycle.assessments[currInd.key]?.level)
+      ? previousCycle.assessments[currInd.key]!.level!
+      : null;
+    const deltaLevel =
+      prevLevel !== null && currLevel !== null ? currLevel - prevLevel : null;
+
+    let status: EtecIndicatorDeltaStatus;
+    if (prevLevel !== null && currLevel !== null) {
+      if (deltaLevel! > 0) {
+        status = "improved";
+        improvedKeys.push(currInd.key);
+      } else if (deltaLevel! < 0) {
+        status = "declined";
+        declinedKeys.push(currInd.key);
+      } else {
+        status = "unchanged";
+        unchangedKeys.push(currInd.key);
+      }
+    } else if (prevLevel === null && currLevel !== null) {
+      status = "newly_rated";
+    } else {
+      status = "unrated";
+    }
+
+    items.push({
+      indicatorKey: currInd.key,
+      domainKey: currInd.domainKey,
+      title: currInd.title,
+      previousLevel: prevLevel,
+      currentLevel: currLevel,
+      deltaLevel,
+      status,
+    });
+  }
+
+  for (const prevInd of prevIndicators) {
+    if (currMap.has(prevInd.key)) continue;
+    onlyInPreviousKeys.push(prevInd.key);
+    const prevLevel = isValidLevel(previousCycle.assessments[prevInd.key]?.level)
+      ? previousCycle.assessments[prevInd.key]!.level!
+      : null;
+    items.push({
+      indicatorKey: prevInd.key,
+      domainKey: prevInd.domainKey,
+      title: prevInd.title,
+      previousLevel: prevLevel,
+      currentLevel: null,
+      deltaLevel: null,
+      status: "only_in_previous_version",
+    });
+  }
+
+  const domainDeltas = SELF_EVALUATION_DOMAINS.map(domain => {
+    const prevDom = prevIndicators.filter(i => i.domainKey === domain.key);
+    const currDom = currIndicators.filter(i => i.domainKey === domain.key);
+    const prevVals = prevDom
+      .map(i => previousCycle.assessments[i.key]?.level)
+      .filter((v): v is SelfEvaluationLevel => isValidLevel(v));
+    const currVals = currDom
+      .map(i => currentCycle.assessments[i.key]?.level)
+      .filter((v): v is SelfEvaluationLevel => isValidLevel(v));
+    const previousAverageLevel =
+      prevVals.length > 0
+        ? Math.round((prevVals.reduce((s, v) => s + v, 0) / prevVals.length) * 100) / 100
+        : null;
+    const currentAverageLevel =
+      currVals.length > 0
+        ? Math.round((currVals.reduce((s, v) => s + v, 0) / currVals.length) * 100) / 100
+        : null;
+    const deltaAverageLevel =
+      previousAverageLevel !== null && currentAverageLevel !== null
+        ? Math.round((currentAverageLevel - previousAverageLevel) * 100) / 100
+        : null;
+    return {
+      domainKey: domain.key,
+      title: domain.title,
+      previousAverageLevel,
+      currentAverageLevel,
+      deltaAverageLevel,
+    };
+  });
+
+  const previousScore100 = computeCycleWeightedAverageScore100(
+    prevIndicators,
+    previousCycle.assessments,
+  );
+  const currentScore100 = computeCycleWeightedAverageScore100(
+    currIndicators,
+    currentCycle.assessments,
+  );
+  const deltaScore100 =
+    previousScore100 !== null && currentScore100 !== null
+      ? Math.round((currentScore100 - previousScore100) * 100) / 100
+      : null;
+
+  return {
+    previousCycleLabel: previousCycle.cycleLabel,
+    currentCycleLabel: currentCycle.cycleLabel,
+    previousFrameworkVersionId: previousCycle.frameworkVersionId,
+    currentFrameworkVersionId: currentCycle.frameworkVersionId,
+    historicalDenominatorPreserved: true,
+    previousIndicatorCount: prevIndicators.length,
+    currentIndicatorCount: currIndicators.length,
+    sharedIndicatorCount,
+    previousScore100,
+    currentScore100,
+    deltaScore100,
+    improvedKeys,
+    declinedKeys,
+    unchangedKeys,
+    addedInTargetKeys,
+    onlyInPreviousKeys,
+    domainDeltas,
+    items,
+  };
+}
+
+export type AlternativePlanPriority = "critical" | "high" | "medium";
+
+export type AlternativeImprovementPlanItem = {
+  id: string;
+  indicatorKey: string;
+  indicatorTitle: string;
+  domainKey: SelfEvaluationDomainKey;
+  priority: AlternativePlanPriority;
+  triggerType: "declined_indicator" | "missed_action_target" | "stagnant_low_level" | "compliance_gap";
+  triggerReasonAr: string;
+  recommendedInterventionAr: string;
+  escalationOwnerRoleAr: string;
+  suggestedHorizonWeeks: 4 | 6 | 8;
+  verificationMethodAr: string;
+  requiresPrincipalSignoff: boolean;
+};
+
+export type AlternativeImprovementPlanResult = {
+  planTitleAr: string;
+  trackKey: Etec2026TrackKey;
+  generatedAt: string;
+  items: AlternativeImprovementPlanItem[];
+  summary: {
+    totalItems: number;
+    criticalCount: number;
+    highCount: number;
+    mediumCount: number;
+  };
+};
+
+export function computeAlternativeImprovementPlan(input: {
+  trackKey: Etec2026TrackKey;
+  assessments: Readonly<
+    Record<
+      string,
+      | {
+          level: SelfEvaluationLevel | null;
+          rationale?: string;
+        }
+      | undefined
+    >
+  >;
+  improvementActions?: readonly Pick<
+    ImprovementAction,
+    "id" | "indicatorKey" | "goal" | "action" | "status" | "baseline" | "target" | "postMeasure"
+  >[];
+  delta?: EtecDeltaResult | null;
+  compliance8?: Readonly<Record<string, EtecCompliance8InputEntry | undefined>> | null;
+}): AlternativeImprovementPlanResult {
+  const track = ETEC_2026_ED2_TRACKS[input.trackKey];
+  const indicatorByKey = new Map(track.indicators.map(ind => [ind.key, ind]));
+  const items: AlternativeImprovementPlanItem[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushItem = (item: AlternativeImprovementPlanItem) => {
+    const dedupeKey = `${item.triggerType}:${item.indicatorKey}`;
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+    items.push(item);
+  };
+
+  // 1. Compliance-8 gaps -> critical priority
+  if (input.compliance8) {
+    const compSummary = evaluateEtecCompliance8(input.compliance8);
+    for (const comp of compSummary.items) {
+      if (comp.status === "met") continue;
+      const def = ETEC_COMPLIANCE_8.find(c => c.key === comp.key)!;
+      const linkedIndKey = def.linkedIndicatorKeys[0] ?? "1-5-1-1";
+      const linkedInd = indicatorByKey.get(linkedIndKey);
+      pushItem({
+        id: `alt-comp-${comp.key}`,
+        indicatorKey: comp.key,
+        indicatorTitle: def.titleAr,
+        domainKey: linkedInd?.domainKey ?? "administration",
+        priority: comp.status === "not_met" ? "critical" : "high",
+        triggerType: "compliance_gap",
+        triggerReasonAr:
+          comp.status === "not_met"
+            ? `فجوة التزام إلزامية في ملف الالتزام الـ 8 (${def.titleAr})`
+            : `استيفاء جزئي لبند ملف الالتزام الـ 8 (${def.titleAr}) يتطلب استكمال الشاهد`,
+        recommendedInterventionAr: `تفعيل مسار تصحيحي فوري لاستيفاء متطلبات «${def.titleAr}» وتوثيق الشواهد المطلوبة: ${def.requiredEvidenceHintAr}`,
+        escalationOwnerRoleAr: "مدير المدرسة ولجنة التميز والجودة",
+        suggestedHorizonWeeks: 4,
+        verificationMethodAr: "مراجعة شاهد التنفيذ واعتماد الإغلاق من مدير المدرسة",
+        requiresPrincipalSignoff: true,
+      });
+    }
+  }
+
+  // 2. Missed or extended original improvement actions
+  for (const act of input.improvementActions ?? []) {
+    const missedTarget =
+      typeof act.target === "number" &&
+      typeof act.postMeasure === "number" &&
+      act.postMeasure < act.target;
+    const isExtended = act.status === "extended";
+    if (!missedTarget && !isExtended) continue;
+    const ind = indicatorByKey.get(act.indicatorKey);
+    pushItem({
+      id: `alt-act-${act.id}`,
+      indicatorKey: act.indicatorKey,
+      indicatorTitle: ind?.title ?? act.goal,
+      domainKey: ind?.domainKey ?? "teaching_learning",
+      priority: missedTarget ? "critical" : "high",
+      triggerType: "missed_action_target",
+      triggerReasonAr: missedTarget
+        ? `تعثر تحقيق المستهدف في الخطة الأصلية (القياس البعدي ${act.postMeasure} أقل من المستهدف ${act.target})`
+        : `تمديد إجراء التحسين الأصلي «${act.goal}» دون إغلاق ناجح`,
+      recommendedInterventionAr: `اعتماد إجراء بديل مركّز بدعم إشرافي مباشر وتجزئة المستهدف لمرحلتين مع قياس تتبّعي مرحلي لمعالجة: ${act.goal}`,
+      escalationOwnerRoleAr: "وكيل المدرسة ورئيس لجنة التحسين",
+      suggestedHorizonWeeks: 6,
+      verificationMethodAr: "قياس قبلي/بعدي موثّق عبر أداة التحليل (DIAG-PAIR) ودليل تنفيذ فعلي",
+      requiresPrincipalSignoff: true,
+    });
+  }
+
+  // 3. Declined indicators compared to previous cycle
+  if (input.delta) {
+    for (const key of input.delta.declinedKeys) {
+      const ind = indicatorByKey.get(key);
+      const deltaRow = input.delta.items.find(i => i.indicatorKey === key);
+      pushItem({
+        id: `alt-decline-${key}`,
+        indicatorKey: key,
+        indicatorTitle: ind?.title ?? deltaRow?.title ?? key,
+        domainKey: ind?.domainKey ?? deltaRow?.domainKey ?? "administration",
+        priority: (deltaRow?.currentLevel ?? 2) <= 1 ? "critical" : "high",
+        triggerType: "declined_indicator",
+        triggerReasonAr: `تراجع مستوى المؤشر من المستوى ${deltaRow?.previousLevel ?? "—"} إلى المستوى ${deltaRow?.currentLevel ?? "—"} مقارنة بالدورة السابقة`,
+        recommendedInterventionAr: `إعادة تشخيص أسباب التراجع في المؤشر (${key}) وتكليف فريق تدخل بديل مع متابعة أسبوعية وتوفير شواهد: ${ind?.suggestedEvidenceHint ?? "شواهد تنفيذ وأثر موثقة"}`,
+        escalationOwnerRoleAr: "لجنة التميز والجودة ووكيل المجال",
+        suggestedHorizonWeeks: 6,
+        verificationMethodAr: "تقرير أثر بعدي ومقارنة دورية على نفس المؤشر",
+        requiresPrincipalSignoff: true,
+      });
+    }
+  }
+
+  // 4. Stagnant low-level indicators (level 1 or 2)
+  for (const ind of track.indicators) {
+    const assessment = input.assessments[ind.key];
+    const level = assessment?.level ?? null;
+    if (level !== 1 && level !== 2) continue;
+    pushItem({
+      id: `alt-low-${ind.key}`,
+      indicatorKey: ind.key,
+      indicatorTitle: ind.title,
+      domainKey: ind.domainKey,
+      priority: level === 1 ? "high" : "medium",
+      triggerType: "stagnant_low_level",
+      triggerReasonAr:
+        level === 1
+          ? `المؤشر في مستوى التهيئة (1 من 4) ويحتاج خطة تدخل بديلة مكثفة`
+          : `المؤشر في مستوى الانطلاق (2 من 4) ويحتاج تدخلًا منظمًا للانتقال إلى التقدم`,
+      recommendedInterventionAr: `تنفيذ مبادرة تحسين بديلة ومزمنة لمعالجة فجوة المؤشر (${ind.code}) وتوثيق: ${ind.suggestedEvidenceHint}`,
+      escalationOwnerRoleAr: "عضو لجنة التقويم الذاتي المختص بالمجال",
+      suggestedHorizonWeeks: level === 1 ? 6 : 8,
+      verificationMethodAr: "مراجعة شواهد التنفيذ الدورية واعتماد المراجع الداخلي",
+      requiresPrincipalSignoff: level === 1,
+    });
+  }
+
+  const priorityRank: Record<AlternativePlanPriority, number> = {
+    critical: 0,
+    high: 1,
+    medium: 2,
+  };
+  items.sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
+
+  return {
+    planTitleAr: `الخطة البديلة للتدخل التحسيني — ${track.schoolTypeLabelAr}`,
+    trackKey: input.trackKey,
+    generatedAt: new Date().toISOString(),
+    items,
+    summary: {
+      totalItems: items.length,
+      criticalCount: items.filter(i => i.priority === "critical").length,
+      highCount: items.filter(i => i.priority === "high").length,
+      mediumCount: items.filter(i => i.priority === "medium").length,
+    },
+  };
+}
+

@@ -239,6 +239,13 @@
       "when": 1798415109035,
       "tag": "0033_composite_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "5",
+      "when": 1798418666637,
+      "tag": "0034_v8_s2_core_schema",
+      "breakpoints": true
     }
   ]
 }

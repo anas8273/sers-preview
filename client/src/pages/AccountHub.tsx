@@ -2,6 +2,17 @@ import { useEffect, useState } from "react";
 import { Building2, CalendarDays, Download, Loader2, LogOut, Plus, UserRound } from "lucide-react";
 import { useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
+import SharedDeviceSessionBanner from "@/components/SharedDeviceSessionBanner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { getLoginUrl } from "@/const";
@@ -601,6 +612,8 @@ export default function AccountHub() {
   const activeGender = normalizeEducatorGender(personalInfo.gender);
   const activeRoleKey = normalizeEducatorRoleKey(personalInfo.roleKey);
   const [profileSavedNotice, setProfileSavedNotice] = useState(false);
+  const [profileSaveError, setProfileSaveError] = useState("");
+  const [confirmLegacyImportOpen, setConfirmLegacyImportOpen] = useState(false);
   const [exportSavedNotice, setExportSavedNotice] = useState(false);
   const refresh = async () => { await Promise.all([utils.account.overview.invalidate(), utils.domain.organization.listMine.invalidate(), utils.account.academicYears.invalidate()]); };
   const createSchool = trpc.account.createSchool.useMutation({ onSuccess: async () => { setSchoolName(""); await refresh(); } });
@@ -623,8 +636,8 @@ export default function AccountHub() {
     },
   });
   const manageable = overview.data?.schools.filter(s => s.status === "active" && ["owner", "admin"].includes(s.role)) ?? [];
-  const importLegacyProfile = async () => {
-    if (!window.confirm("لا يمكن إثبات مالك النسخة المحلية القديمة تلقائيًا. هل تؤكد أنها تخص هذا الحساب وتريد نسخها إلى الخزنة المشفرة؟ لن تُحذف النسخة الأصلية إلا بعد نجاح الحفظ المشفر.")) return;
+  const executeLegacyProfileImport = async () => {
+    setConfirmLegacyImportOpen(false);
     setLegacyImportStatus("importing");
     setLegacyImportError("");
     let sourceRemoved = false;
@@ -649,13 +662,40 @@ export default function AccountHub() {
       setLegacyImportError(sourceRemoved ? "" : (error instanceof Error ? error.message : "تعذر حفظ النسخة القديمة بأمان"));
     }
   };
+  const handleConfirmSaveLocalPreferences = async () => {
+    setProfileSaveError("");
+    setProfileSavedNotice(false);
+    try {
+      await privateLocalStorage.flush();
+      setProfileSavedNotice(true);
+    } catch {
+      setProfileSaveError("تعذّر حفظ التفضيلات في خزنة الجهاز الآن. أعد المحاولة.");
+    }
+  };
   if (!user) return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24"><AppSidebar currentPath={location} /><main className="px-4 py-8 lg:mr-72"><h1 className="mr-12 text-3xl font-black text-slate-950 lg:mr-0">الحساب والمدرسة</h1>{authLoading ? <Loader2 aria-label="جارٍ التحميل" className="mt-6 animate-spin" /> : <a href={getLoginUrl()} className="mt-6 inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}</main></div>;
   return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24 lg:pb-8">
     <AppSidebar currentPath={location} />
     <main className="lg:mr-72"><div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
       <header className="mr-12 lg:mr-0"><p className="text-xs font-bold text-teal-700">الهوية والملكية</p><h1 className="mt-2 text-3xl font-black text-slate-950">الحساب والمدرسة</h1><p className="mt-3 text-sm leading-7 text-slate-500">عضويات واضحة وسنوات دراسية مستقلة تحفظ أعمال كل عام في سياقها.</p></header>
       {user ? <div><button type="button" disabled={authLoading} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50" onClick={() => { setLogoutError(""); void logout().catch(() => setLogoutError("تعذر إنهاء الجلسة الآن. أعد المحاولة حتى يكتمل تسجيل الخروج.")); }}><LogOut className="h-4 w-4" />تسجيل الخروج</button>{logoutError && <p role="alert" className="mt-2 text-sm text-red-700">{logoutError}</p>}</div> : !authLoading && <a href={getLoginUrl()} className="inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}
-      {legacyImportStatus !== "none" && legacyImportStatus !== "imported" && <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5" aria-live="polite"><h2 className="font-bold text-amber-950">نسخة محلية قديمة متاحة</h2><p className="mt-2 text-sm leading-7 text-amber-900">لا ننسب هذه النسخة تلقائيًا لأي حساب ولا نعرض محتواها قبل موافقتك. إذا كانت تخص هذا الحساب، يمكنك نسخها إلى الخزنة المشفرة المرتبطة بجلسة الدخول. تبقى النسخة الأصلية حتى ينجح الحفظ.</p>{legacyImportStatus === "available" && <button type="button" className={`${button} mt-3 bg-amber-800`} onClick={() => void importLegacyProfile()}>مراجعة واستيراد النسخة بموافقتي</button>}{legacyImportStatus === "importing" && <p role="status" className="mt-3 text-sm">جارٍ حفظ نسخة مشفرة durable…</p>}{legacyImportStatus === "preserved" && <p role="status" className="mt-3 text-sm">حُفظت النسخة المشفرة، وتعذر حذف الأصل؛ بقي الأصل دون حذف صامت.</p>}{legacyImportStatus === "error" && <p role="alert" className="mt-3 text-sm text-red-800">{legacyImportError || "تعذر الاستيراد؛ بقيت النسخة القديمة دون تغيير."}</p>}</section>}
+      <SharedDeviceSessionBanner userId={user.id} onLogout={logout} />
+      {legacyImportStatus !== "none" && legacyImportStatus !== "imported" && <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5" aria-live="polite"><h2 className="font-bold text-amber-950">نسخة محلية قديمة متاحة</h2><p className="mt-2 text-sm leading-7 text-amber-900">لا ننسب هذه النسخة تلقائيًا لأي حساب ولا نعرض محتواها قبل موافقتك. إذا كانت تخص هذا الحساب، يمكنك نسخها إلى الخزنة المشفرة المرتبطة بجلسة الدخول. تبقى النسخة الأصلية حتى ينجح الحفظ.</p>{legacyImportStatus === "available" && <button type="button" className={`${button} mt-3 bg-amber-800`} onClick={() => setConfirmLegacyImportOpen(true)}>مراجعة واستيراد النسخة بموافقتي</button>}{legacyImportStatus === "importing" && <p role="status" className="mt-3 text-sm">جارٍ حفظ النسخة المشفرة بأمان...</p>}{legacyImportStatus === "preserved" && <p role="status" className="mt-3 text-sm">حُفظت النسخة المشفرة، وتعذر حذف الأصل؛ بقي الأصل دون حذف صامت.</p>}{legacyImportStatus === "error" && <p role="alert" className="mt-3 text-sm text-red-800">{legacyImportError || "تعذر الاستيراد؛ بقيت النسخة القديمة دون تغيير."}</p>}</section>}
+      <AlertDialog open={confirmLegacyImportOpen} onOpenChange={setConfirmLegacyImportOpen}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader className="text-right sm:text-right">
+            <AlertDialogTitle>تأكيد استيراد النسخة المحلية القديمة</AlertDialogTitle>
+            <AlertDialogDescription>
+              لا يمكن إثبات مالك النسخة المحلية القديمة تلقائيًا. هل تؤكد أنها تخص هذا الحساب وتريد نسخها إلى الخزنة المشفرة؟ لن تُحذف النسخة الأصلية إلا بعد نجاح الحفظ المشفر.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="sm:justify-start gap-2">
+            <AlertDialogAction onClick={() => void executeLegacyProfileImport()} className="bg-amber-800 text-white hover:bg-amber-900">
+              نعم، استيراد إلى الخزنة المشفرة
+            </AlertDialogAction>
+            <AlertDialogCancel>إلغاء</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {overview.isLoading && <Loader2 aria-label="جارٍ التحميل" className="animate-spin" />}
       {overview.error && <p role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">تعذر تحميل الحساب. سجل الدخول ثم أعد المحاولة.</p>}
       {overview.data && (
@@ -747,7 +787,7 @@ export default function AccountHub() {
           <label className="text-xs font-bold text-slate-700">
             اسم {formatEducatorRoleLabel("principal", activeGender)} (اختياري)
             <input
-              aria-label="اسم قائد أو قائدة المدرسة الافتراضي"
+              aria-label="اسم مدير أو مديرة المدرسة الافتراضي"
               value={personalInfo.principalName ?? ""}
               onChange={e => {
                 setProfileSavedNotice(false);
@@ -775,13 +815,14 @@ export default function AccountHub() {
           <p className="text-[11px] text-slate-500">المسمى المعتمد للتعبئة: <strong>{formatEducatorRoleLabel(activeRoleKey, activeGender)}</strong> · الفئة المستفيدة: <strong>{formatBeneficiaryPlural(activeGender)}</strong></p>
           <button
             type="button"
-            onClick={() => setProfileSavedNotice(true)}
+            onClick={() => void handleConfirmSaveLocalPreferences()}
             className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100"
           >
             تأكيد حفظ التفضيلات محليًا
           </button>
         </div>
         {profileSavedNotice && <p role="status" className="mt-2 text-xs font-semibold text-teal-800">تم حفظ تفضيلات الصياغة والتعبئة في خزنة جهازك.</p>}
+        {profileSaveError && <p role="alert" className="mt-2 text-xs font-semibold text-red-700">{profileSaveError}</p>}
       </section>
       {overview.data?.schools.filter(s => s.status === "invited").map(school => <section key={school.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-5"><div><h2 className="font-bold">دعوة إلى {school.name}</h2><p className="mt-2 text-sm">الدور المقترح: {roleLabels[school.role]}</p></div><button className={button} disabled={accept.isPending} onClick={() => accept.mutate({ organizationId: school.id })}>قبول الدعوة</button></section>)}
       {accept.error && <p role="alert" className="text-sm text-red-700">{accept.error.message}</p>}

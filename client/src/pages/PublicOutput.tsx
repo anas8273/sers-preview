@@ -20,6 +20,59 @@ import { safeImageSrc } from "@/lib/safe-url";
 import { REPORT_MINISTRY_LOGO_ALT, REPORT_SCHOOL_LOGO_ALT } from "@shared/report-appearance";
 import ministryLogoUrl from "@shared/report-assets/ministry-logo.png";
 
+export interface ParsedPortfolioIntroSection {
+  heading: string;
+  lines: string[];
+}
+
+const INTRO_SECTION_PREFIXES: Array<{ match: RegExp; heading: string }> = [
+  { match: /^(?:الاسم|المسمى الوظيفي|المدرسة|الجهة|التخصص|القسم|المؤهل|سنوات الخبرة|البريد|الهاتف)\s*:/, heading: "الهوية والبيانات المهنية" },
+  { match: /^الدورات والشهادات/, heading: "الدورات والشهادات" },
+  { match: /^الإنجازات/, heading: "الإنجازات والجوائز" },
+  { match: /^الأنشطة والمبادرات/, heading: "الأنشطة والمبادرات" },
+  { match: /^الأهداف المهنية/, heading: "الأهداف المهنية" },
+  { match: /^الانعكاس المهني/, heading: "الانعكاس المهني" },
+];
+
+/**
+ * Parses portfolio cloud `introduction` text (personal info, certificates,
+ * achievements, activities, goals, reflection) into clean structured sections
+ * so `/output/:token` displays it cleanly even when `selectedItemIds` filters items (P1-03).
+ */
+export function parsePortfolioIntroduction(
+  introduction?: string | null,
+): ParsedPortfolioIntroSection[] {
+  if (!introduction || !introduction.trim()) return [];
+  const rawLines = introduction
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+  if (rawLines.length === 0) return [];
+
+  const buckets = new Map<string, string[]>();
+  let currentHeading = "نبذة عن ملف الإنجاز";
+
+  for (const line of rawLines) {
+    const matched = INTRO_SECTION_PREFIXES.find(rule => rule.match.test(line));
+    if (matched) {
+      currentHeading = matched.heading;
+      const isHeaderOnly =
+        /^(?:الأهداف المهنية|الانعكاس المهني)\s*:?\s*$/.test(line);
+      if (isHeaderOnly) continue;
+    }
+    const cleanLine = line.replace(/^[-•*]\s*/, "").trim();
+    if (!cleanLine) continue;
+    const list = buckets.get(currentHeading) ?? [];
+    list.push(cleanLine);
+    buckets.set(currentHeading, list);
+  }
+
+  return Array.from(buckets.entries()).map(([heading, lines]) => ({
+    heading,
+    lines,
+  }));
+}
+
 export default function PublicOutput() {
   const [, params] = useRoute<{ token: string }>("/output/:token");
   const token = params?.token?.trim() || "";
@@ -118,6 +171,11 @@ function PublicOutputSession({ token }: { token: string }) {
 
   const data = resolveMutation.data;
   const grantData = shareGrantMutation.data;
+  const grantIntroText =
+    grantData?.portfolio?.introduction ??
+    (grantData as { sanitizedSummary?: string | null } | undefined)?.sanitizedSummary ??
+    undefined;
+  const grantIntroSections = parsePortfolioIntroduction(grantIntroText);
   const resolvingAny = resolveMutation.isPending || shareGrantMutation.isPending;
   const unavailable =
     !data &&
@@ -206,7 +264,9 @@ function PublicOutputSession({ token }: { token: string }) {
           <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
               <div>
-                <p className="text-xs font-bold text-teal-700">مشاركة مقيدة لبنود منتقاة فقط</p>
+                <p className="text-xs font-bold text-teal-700">
+                  {grantData.portfolio.selective ? "مشاركة مقيدة لبنود منتقاة" : "عرض ملف الإنجاز الموثق"}
+                </p>
                 <h2 className="mt-1 text-xl font-black text-slate-950">{grantData.portfolio.title}</h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -224,6 +284,34 @@ function PublicOutputSession({ token }: { token: string }) {
                 </span>
               </div>
             </div>
+
+            {grantIntroSections.length > 0 && (
+              <section
+                aria-label="ملف التعريف والبيانات المهنية"
+                data-testid="public-output-portfolio-introduction"
+                className="rounded-2xl border border-teal-100 bg-teal-50/40 p-4 sm:p-5 space-y-3"
+              >
+                <h3 className="text-sm font-black text-teal-950">البيانات المهنية والملخص الموثق</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {grantIntroSections.map((section, idx) => (
+                    <div
+                      key={`${section.heading}-${idx}`}
+                      className={`rounded-xl border border-teal-100/80 bg-white p-3.5 ${
+                        grantIntroSections.length === 1 || section.lines.length > 3 ? "sm:col-span-2" : ""
+                      }`}
+                    >
+                      <p className="text-xs font-black text-teal-800">{section.heading}</p>
+                      <ul className="mt-2 space-y-1 text-xs leading-6 text-slate-700">
+                        {section.lines.map((line, lineIdx) => (
+                          <li key={lineIdx} className="whitespace-pre-wrap">{line}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <ul className="space-y-3">
               {grantData.portfolio.items.map(item => (
                 <li key={item.id} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
@@ -231,6 +319,14 @@ function PublicOutputSession({ token }: { token: string }) {
                   <p className="mt-1 text-xs text-slate-600">
                     {item.sectionTitle} · {item.kind === "work" ? "تقرير مرجعي" : "شاهد مرجعي"}
                   </p>
+                  {item.note && (
+                    <p
+                      data-testid="public-output-item-note"
+                      className="mt-2.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs leading-6 text-slate-700 whitespace-pre-wrap"
+                    >
+                      {item.note}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>
@@ -252,16 +348,29 @@ function PublicOutputSession({ token }: { token: string }) {
                   id="output-password"
                   type="password"
                   value={password}
-                  onChange={event => setPassword(event.target.value)}
+                  onChange={event => {
+                    setPassword(event.target.value);
+                    if (passwordError) setPasswordError(undefined);
+                  }}
                   minLength={1}
                   maxLength={128}
                   autoComplete="current-password"
+                  aria-invalid={passwordError ? "true" : "false"}
+                  aria-describedby={passwordError ? "output-password-error" : undefined}
                   autoFocus
-                  className="w-full rounded-xl border border-slate-200 py-3 pl-3 pr-10 text-sm outline-none transition focus:border-teal-400 focus:ring-4 focus:ring-teal-100"
+                  className={`w-full rounded-xl border py-3 pl-3 pr-10 text-sm outline-none transition focus:ring-4 ${
+                    passwordError
+                      ? "border-red-400 bg-red-50/40 focus:border-red-500 focus:ring-red-100"
+                      : "border-slate-200 focus:border-teal-400 focus:ring-teal-100"
+                  }`}
                   placeholder="أدخل كلمة المرور"
                 />
               </div>
-              {passwordError && <p className="mt-2 text-xs font-bold text-red-600">{passwordError}</p>}
+              {passwordError && (
+                <p id="output-password-error" role="alert" className="mt-2 text-xs font-bold text-red-600">
+                  {passwordError}
+                </p>
+              )}
               <button
                 type="submit"
                 disabled={!password || resolvingAny}

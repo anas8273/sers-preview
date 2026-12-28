@@ -23,10 +23,22 @@ import {
   submitWaitDutyExecutionForUser,
 } from "./school-modules-db";
 
+import {
+  assertMinorPrivacyScope,
+  assertSpecialistRecordPrivacyAccess,
+  buildNonDiagnosticPdplBadge,
+  evaluateSpecialistRecordPrivacyAccess,
+  SpecialistPrivacyForbiddenError,
+} from "./specialist-privacy";
+
 const idSchema = z.number().int().positive();
 
 function mapModuleError(error: unknown): never {
-  if (error instanceof SchoolModuleAccessError || error instanceof AccountAccessError) {
+  if (
+    error instanceof SpecialistPrivacyForbiddenError ||
+    error instanceof SchoolModuleAccessError ||
+    error instanceof AccountAccessError
+  ) {
     throw new TRPCError({ code: "FORBIDDEN", message: error.message });
   }
   if (error instanceof SchoolModuleConflictError) {
@@ -334,12 +346,116 @@ const waitDutyRouter = router({
     }),
 });
 
+const specialistModuleCodeSchema = z.enum([
+  "BEH-CASE",
+  "HEALTH-NOTICE",
+  "SCH-HEALTH",
+  "SCH-HEALTH-CASE",
+  "OBS-CHILD",
+  "SPED-IEP",
+]);
+
+const nonDiagnosticBadgeKindSchema = z.enum([
+  "health_safety_alert",
+  "pe_medical_exemption",
+  "pe_modified_activity",
+  "classroom_accommodation",
+  "counselor_followup_flag",
+]);
+
+const specialistPrivacyRouter = router({
+  verifyMinorScope: protectedProcedure
+    .input(
+      z.object({
+        organizationId: idSchema,
+        moduleCode: specialistModuleCodeSchema,
+        creatorUserId: idSchema.nullable().optional(),
+        assignedSpecialistUserId: idSchema.nullable().optional(),
+        accessUserIds: z.array(idSchema).max(50).optional(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      try {
+        const result = await assertMinorPrivacyScope(
+          { userId: ctx.user.id },
+          {
+            organizationId: input.organizationId,
+            moduleCode: input.moduleCode,
+            creatorUserId: input.creatorUserId ?? null,
+            assignedSpecialistUserId: input.assignedSpecialistUserId ?? null,
+            accessUserIds: input.accessUserIds,
+          },
+        );
+        return {
+          allowed: true as const,
+          organizationId: result.organizationId,
+          authorizedBy: result.authorizedBy,
+        };
+      } catch (error) {
+        mapModuleError(error);
+      }
+    }),
+
+  /**
+   * Pure PDPL policy simulator / preview helper ONLY (never a data-access authorization oracle).
+   * Real data-access paths MUST always enforce the DB-backed `verifyMinorScope` / `assertMinorPrivacyScope` gate above.
+   */
+  evaluateAccess: protectedProcedure
+    .input(
+      z.object({
+        orgRole: z.enum(["owner", "admin", "reviewer", "member"]),
+        membershipActive: z.boolean().default(true),
+        moduleCode: specialistModuleCodeSchema,
+        sensitivity: z.enum(["standard", "restricted", "high_confidential"]).default("high_confidential"),
+        requestedView: z.enum(["detail", "principal_audit", "teacher_badge"]),
+        activeRolePackIds: z.array(z.string().trim().min(1).max(64)).max(20),
+        revokedOrExpiredRolePackIds: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
+        isRecordCreator: z.boolean().optional(),
+        isAssignedSpecialist: z.boolean().optional(),
+        studentAliasCode: z.string().trim().min(1).max(64).optional(),
+        teacherBadgeKind: nonDiagnosticBadgeKindSchema.optional(),
+        enforceForbidden: z.boolean().default(true),
+      }),
+    )
+    .query(({ input }) => {
+      try {
+        const result = input.enforceForbidden
+          ? assertSpecialistRecordPrivacyAccess(input)
+          : evaluateSpecialistRecordPrivacyAccess(input);
+        return {
+          ...result,
+          advisoryPreviewOnly: true as const,
+          authoritativeDbGate: "assertMinorPrivacyScope" as const,
+        };
+      } catch (error) {
+        mapModuleError(error);
+      }
+    }),
+
+  getNonDiagnosticBadge: protectedProcedure
+    .input(
+      z.object({
+        kind: nonDiagnosticBadgeKindSchema,
+        studentAliasCode: z.string().trim().min(2).max(64),
+        customSafeGuidanceAr: z.string().trim().max(300).optional(),
+      }),
+    )
+    .query(({ input }) => {
+      try {
+        return buildNonDiagnosticPdplBadge(input);
+      } catch (error) {
+        mapModuleError(error);
+      }
+    }),
+});
+
 export const leadershipModulesSubRouters = {
   operationalPlan: operationalPlanRouter,
   meetingMinutes: meetingMinutesRouter,
   calendar: calendarRouter,
   curriculumPlan: curriculumPlanRouter,
   waitDuty: waitDutyRouter,
+  specialistPrivacy: specialistPrivacyRouter,
 };
 
 /**

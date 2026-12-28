@@ -33,7 +33,9 @@ describe("user profile private vault boundary", () => {
     const storeSource = readFileSync("client/src/stores/userStore.ts", "utf8");
     const accountSource = readFileSync("client/src/pages/AccountHub.tsx", "utf8");
     expect(storeSource).not.toContain("readLegacyPlaintextUserRecord");
-    expect(accountSource).toContain("window.confirm(");
+    expect(accountSource).not.toContain("window.confirm(");
+    expect(accountSource).toContain("<AlertDialog open={confirmLegacyImportOpen}");
+    expect(accountSource).toContain("executeLegacyProfileImport");
     expect(accountSource).toContain("setItemDurably(\"sers-user\", raw)");
     expect(accountSource).toContain("removeLegacyPlaintextUserRecord();");
   });

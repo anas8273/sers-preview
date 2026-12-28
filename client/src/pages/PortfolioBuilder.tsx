@@ -875,6 +875,61 @@ function PortfolioPreview({
   );
 }
 
+/**
+ * Builds the canonical cloud portfolio `introduction` string combining personal profile,
+ * certificates, achievements, activities, goals, and reflection so `/output/:token`
+ * renders every section cleanly even when `selectedItemIds` filters evidences (P1-03).
+ */
+export function buildPortfolioCloudIntroduction(
+  data: Pick<PortfolioData, "personalInfo" | "certificates" | "achievements" | "activities" | "goals" | "notes">,
+  includeContactPii: boolean,
+): string {
+  const p = data.personalInfo;
+  const certs = data.certificates
+    .map(c => {
+      const title = c.title.trim();
+      if (!title) return "";
+      const extras = [c.issuer.trim(), c.date.trim(), c.hours.trim() ? `${c.hours.trim()} ساعة` : ""].filter(Boolean);
+      return extras.length ? `${title} (${extras.join(" · ")})` : title;
+    })
+    .filter(Boolean);
+  const achievements = data.achievements
+    .map(a => {
+      const title = a.title.trim();
+      if (!title) return "";
+      const extras = [a.date.trim(), a.description.trim()].filter(Boolean);
+      return extras.length ? `${title} — ${extras.join(" · ")}` : title;
+    })
+    .filter(Boolean);
+  const activities = data.activities
+    .map(a => {
+      const title = a.title.trim();
+      if (!title) return "";
+      const extras = [a.date.trim(), a.description.trim()].filter(Boolean);
+      return extras.length ? `${title} — ${extras.join(" · ")}` : title;
+    })
+    .filter(Boolean);
+  const goals = data.goals.map(g => g.trim()).filter(Boolean);
+
+  const introParts = [
+    p.fullName.trim() ? `الاسم: ${p.fullName.trim()}` : "",
+    p.jobTitle.trim() ? `المسمى الوظيفي: ${p.jobTitle.trim()}` : "",
+    p.school.trim() ? `المدرسة/الجهة: ${p.school.trim()}` : "",
+    p.department.trim() ? `التخصص: ${p.department.trim()}` : "",
+    p.qualification.trim() ? `المؤهل: ${p.qualification.trim()}` : "",
+    p.experience.trim() ? `سنوات الخبرة: ${p.experience.trim()}` : "",
+    includeContactPii && p.email.trim() ? `البريد: ${p.email.trim()}` : "",
+    includeContactPii && p.phone.trim() ? `الهاتف: ${p.phone.trim()}` : "",
+    certs.length ? `الدورات والشهادات (${certs.length}):\n- ${certs.join("\n- ")}` : "",
+    achievements.length ? `الإنجازات (${achievements.length}):\n- ${achievements.join("\n- ")}` : "",
+    activities.length ? `الأنشطة والمبادرات (${activities.length}):\n- ${activities.join("\n- ")}` : "",
+    goals.length ? `الأهداف المهنية:\n- ${goals.join("\n- ")}` : "",
+    data.notes.trim() ? `الانعكاس المهني:\n${data.notes.trim()}` : "",
+  ].filter(Boolean);
+
+  return introParts.join("\n").slice(0, 5000);
+}
+
 // ═══════════════════════════════════════════════════════════════
 // Main Component
 // ═══════════════════════════════════════════════════════════════
@@ -903,6 +958,7 @@ export default function PortfolioBuilder() {
   const [supervisorReadOnly, setSupervisorReadOnly] = useState(false);
   const [generatedShareUrl, setGeneratedShareUrl] = useState("");
   const [generatedShareMode, setGeneratedShareMode] = useState<PortfolioAccessMode | null>(null);
+  const [generatedShareSupervisorMode, setGeneratedShareSupervisorMode] = useState(false);
   const [shareUrlCopied, setShareUrlCopied] = useState(false);
   const [criterionShareGrants, setCriterionShareGrants] = useState<Record<string, IndependentCriterionShareGrant>>({});
   const [issuingCriterionId, setIssuingCriterionId] = useState<string | null>(null);
@@ -1075,23 +1131,7 @@ export default function PortfolioBuilder() {
         await utils.domain.work.list.invalidate();
       }
 
-      const p = data.personalInfo;
-      const introParts = [
-        p.fullName ? `الاسم: ${p.fullName}` : "",
-        p.jobTitle ? `المسمى الوظيفي: ${p.jobTitle}` : "",
-        p.school ? `المدرسة/الجهة: ${p.school}` : "",
-        p.department ? `التخصص: ${p.department}` : "",
-        p.qualification ? `المؤهل: ${p.qualification}` : "",
-        p.experience ? `سنوات الخبرة: ${p.experience}` : "",
-        includeContactPii && p.email ? `البريد: ${p.email}` : "",
-        includeContactPii && p.phone ? `الهاتف: ${p.phone}` : "",
-        data.certificates.length ? `الدورات والشهادات (${data.certificates.length}): ${data.certificates.map(c => c.title).filter(Boolean).join("، ")}` : "",
-        data.achievements.length ? `الإنجازات (${data.achievements.length}): ${data.achievements.map(a => a.title).filter(Boolean).join("، ")}` : "",
-        data.activities.length ? `الأنشطة والمبادرات (${data.activities.length}): ${data.activities.map(a => a.title).filter(Boolean).join("، ")}` : "",
-        data.goals.filter(g => g.trim()).length ? `الأهداف المهنية:\n- ${data.goals.filter(g => g.trim()).join("\n- ")}` : "",
-        data.notes.trim() ? `الانعكاس المهني:\n${data.notes.trim()}` : "",
-      ].filter(Boolean);
-      const introduction = introParts.join("\n").slice(0, 5000);
+      const introduction = buildPortfolioCloudIntroduction(data, includeContactPii);
 
       const existingDraft = await utils.domain.portfolioDraft.get
         .fetch({ workItemId: targetWorkId })
@@ -1198,6 +1238,7 @@ export default function PortfolioBuilder() {
       setSyncedEvidenceAssetIds(nextSyncedAssets);
       saveSyncedEvidenceAssets(nextSyncedAssets);
 
+      const omittedOverLimitCount = Math.max(0, mergedEntries.length - 100);
       await savePortfolioDraftMutation.mutateAsync({
         workItemId: targetWorkId,
         expectedRevision: existingDraft?.draft.revision ?? 0,
@@ -1205,11 +1246,17 @@ export default function PortfolioBuilder() {
         entries: mergedEntries.slice(0, 100),
       });
       await utils.domain.portfolioDraft.get.invalidate({ workItemId: targetWorkId });
-      toast.success(
-        importedAssetsCount > 0
-          ? `تمت مزامنة المسودة وربط ${importedAssetsCount} شاهد في الملف السحابي (#${targetWorkId})`
-          : `تمت مزامنة المقدمة والبيانات مع الملف السحابي (#${targetWorkId})`,
-      );
+      if (omittedOverLimitCount > 0) {
+        toast.warning(
+          `تمت مزامنة أول 100 بند مع السحابة (#${targetWorkId})؛ تجاوز العدد الحد الأقصى بمقدار ${omittedOverLimitCount} بندًا يرجى تقسيمها على ملف إنجاز آخر.`,
+        );
+      } else {
+        toast.success(
+          importedAssetsCount > 0
+            ? `تمت مزامنة المسودة وربط ${importedAssetsCount} شاهد في الملف السحابي (#${targetWorkId})`
+            : `تمت مزامنة المقدمة والبيانات مع الملف السحابي (#${targetWorkId})`,
+        );
+      }
     } catch {
       toast.error("تعذر استيراد المسودة إلى الملف السحابي");
     } finally {
@@ -1268,17 +1315,23 @@ export default function PortfolioBuilder() {
     [generatedShareUrl],
   );
 
-  const cloudEntries = useMemo<PortfolioSharePreflightEntry[]>(
-    () =>
-      (activeDraftQuery.data?.draft.entries ?? []).map(entry => ({
+  const cloudEntries = useMemo<PortfolioSharePreflightEntry[]>(() => {
+    const resolvedById = new Map(
+      (activeDraftQuery.data?.resolvedEntries ?? []).map(resolved => [resolved.id, resolved]),
+    );
+    return (activeDraftQuery.data?.draft.entries ?? []).map(entry => {
+      const resolved = resolvedById.get(entry.id);
+      const unavailable = Boolean(resolved?.unavailable);
+      return {
         id: entry.id,
         sectionTitle: entry.sectionTitle,
         kind: entry.kind,
         refId: entry.refId,
         note: entry.note,
-      })),
-    [activeDraftQuery.data?.draft.entries],
-  );
+        missingSource: unavailable,
+      };
+    });
+  }, [activeDraftQuery.data?.draft.entries, activeDraftQuery.data?.resolvedEntries]);
 
   const sharePreflight = useMemo(
     () =>
@@ -1327,12 +1380,14 @@ export default function PortfolioBuilder() {
     }
     // Strictly use explicit user-selected items — NEVER slice(0, 3) silently (A21).
     const selectedItemIds = [...selectedShareEntryIds];
+    const sanitizedSummary = buildPortfolioCloudIntroduction(data, false).slice(0, 4000) || undefined;
     try {
       const result = await createDualShareMutation.mutateAsync({
         workItemId: activeCloudWork.id,
         purpose: "portfolio_item_read",
         selectedItemIds,
         password: shareAccessMode === "pin_protected" ? sharePin.trim() : undefined,
+        ...(sanitizedSummary ? { sanitizedSummary } : {}),
       });
       if (!result?.token) {
         toast.error("تعذر إنشاء رابط المشاركة");
@@ -1345,6 +1400,7 @@ export default function PortfolioBuilder() {
       const modeQuery = supervisorReadOnly ? "?mode=supervisor" : "";
       setGeneratedShareUrl(`${origin}/output/${result.token}${modeQuery}`);
       setGeneratedShareMode(shareAccessMode);
+      setGeneratedShareSupervisorMode(supervisorReadOnly);
       setSharePin("");
       setShareUrlCopied(false);
       toast.success(
@@ -1358,6 +1414,7 @@ export default function PortfolioBuilder() {
   }, [
     activeCloudWork,
     createDualShareMutation,
+    data,
     selectedShareEntryIds,
     shareAccessMode,
     sharePin,
@@ -1673,7 +1730,7 @@ export default function PortfolioBuilder() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {([
                         { key: "fullName" as const, label: "الاسم الكامل", placeholder: "أدخل الاسم الرباعي" },
-                        { key: "jobTitle" as const, label: "المسمى الوظيفي", placeholder: "معلم / مشرف / قائد مدرسة" },
+                        { key: "jobTitle" as const, label: "المسمى الوظيفي", placeholder: "معلم / مشرف / مدير المدرسة" },
                         { key: "school" as const, label: "المدرسة / الجهة", placeholder: "اسم المدرسة أو الجهة" },
                         { key: "department" as const, label: "القسم / التخصص", placeholder: "القسم أو التخصص" },
                         { key: "qualification" as const, label: "المؤهل العلمي", placeholder: "بكالوريوس / ماجستير / دكتوراه" },
@@ -2299,7 +2356,7 @@ export default function PortfolioBuilder() {
                                   ? "رابط القسم المحمي برمز PIN:"
                                   : "رابط القسم العام:"}
                               </span>
-                              {supervisorReadOnly && (
+                              {generatedShareSupervisorMode && (
                                 <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-emerald-800 border border-emerald-200">
                                   وضع مشرف دعم التميز (للقراءة فقط)
                                 </span>

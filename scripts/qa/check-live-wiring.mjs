@@ -42,12 +42,6 @@ export const DEFAULT_ENTRYPOINTS = [
  * entry here (the guard explicitly reports stale entries!).
  */
 export const SCHEDULED_FOR_FUTURE_SPRINT = {
-  "server/certificate-lifecycle.ts": {
-    sprintTarget: "v8.0-S2",
-    action: "wire",
-    reason:
-      "Known R7.5 certificate verification/revocation lifecycle engine; must be wired into certificate issuance/verification routes in S2/S3 and removed from this allowlist.",
-  },
   "server/resilience-checkpoint.ts": {
     sprintTarget: "v8.0-S2",
     action: "wire",

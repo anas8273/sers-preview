@@ -87,7 +87,7 @@ describe("M5b contracts", () => {
     expect(dirty.sanitized).not.toContain("stu@school.sa");
   });
 
-  it("projects selective portfolio ShareGrant snapshots strictly to selectedItemIds without leaking introduction", () => {
+  it("projects selective portfolio ShareGrant snapshots strictly to selectedItemIds while preserving introduction (P1-03)", () => {
     const snapshot = {
       schemaVersion: 1,
       kind: "portfolio",
@@ -95,7 +95,7 @@ describe("M5b contracts", () => {
       portfolioDraft: {
         schemaVersion: 1,
         revision: 3,
-        introduction: "مقدمة تحتوي على بريد المعلم أو بيانات مدرسية خاصة",
+        introduction: "الاسم: أ. خالد السبيعي — الشهادات والإنجازات والأهداف المهنية",
         entries: [
           { id: "e1", kind: "asset", refId: 101, sectionTitle: "الشواهد", sortOrder: 0 },
           { id: "e2", kind: "work", refId: 202, sectionTitle: "التقارير", sortOrder: 1 },
@@ -110,11 +110,10 @@ describe("M5b contracts", () => {
     const selective = projectPortfolioSnapshot(snapshot, ["e1"]);
     expect(selective).toBeTruthy();
     expect(selective?.selective).toBe(true);
-    expect(selective?.introduction).toBeUndefined();
+    expect(selective?.introduction).toBe("الاسم: أ. خالد السبيعي — الشهادات والإنجازات والأهداف المهنية");
     expect(selective?.items).toHaveLength(1);
     expect(selective?.items.map(i => i.id)).toEqual(["e1"]);
     expect(JSON.stringify(selective)).not.toContain("تقرير سري غير مشارك");
-    expect(JSON.stringify(selective)).not.toContain("مقدمة تحتوي");
 
     expect(projectPortfolioSnapshot(snapshot, ["nonexistent"])).toBeUndefined();
   });

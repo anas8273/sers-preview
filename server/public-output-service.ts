@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { and, eq, isNull } from "drizzle-orm";
-import { outputs, reviews, workItems, workVersions } from "../drizzle/domain-core";
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { memberships, organizations, outputs, reviews, workItems, workVersions } from "../drizzle/domain-core";
+import { surveyPolls, surveyResponses } from "../drizzle/school-modules";
 import { getDb } from "./db";
 import { verifyProtectedOutputPassword } from "./output-password";
 import { projectReportDocument, type ReportProjectionAsset } from "../shared/report-projection";
@@ -465,13 +466,18 @@ export function projectPortfolioSnapshot(
           : "بند ملف إنجاز",
       note:
         typeof item.note === "string" && item.note.trim()
-          ? item.note.trim()
+          ? stripPromotionalLinksAndSalesQr(item.note).trim() || undefined
           : undefined,
     }));
 
   if (filterSet && items.length === 0) {
     return undefined;
   }
+
+  const rawIntroduction =
+    typeof snapshot.portfolioDraft.introduction === "string"
+      ? stripPromotionalLinksAndSalesQr(snapshot.portfolioDraft.introduction).trim()
+      : "";
 
   return {
     kind: "portfolio" as const,
@@ -480,13 +486,9 @@ export function projectPortfolioSnapshot(
         ? snapshot.work.title.trim()
         : "ملف إنجاز",
     selective: Boolean(filterSet),
-    // Never expose full portfolio introduction when sharing only selected items,
-    // because introduction may reference private school context or contact info.
-    introduction: filterSet
-      ? undefined
-      : typeof snapshot.portfolioDraft.introduction === "string" && snapshot.portfolioDraft.introduction.trim()
-        ? snapshot.portfolioDraft.introduction.trim()
-        : undefined,
+    // P1-03 FIX: Always preserve the portfolio introduction (personal profile, certificates,
+    // achievements, goals, reflection) even when selectedItemIds filters specific evidence items.
+    introduction: rawIntroduction || undefined,
     items,
     capturedAt:
       typeof snapshot.capturedAt === "string"
@@ -838,3 +840,864 @@ export class PersistentCriterionShareGrantStore {
     return resolveCriterionShareGrant(all[token], nowMs);
   }
 }
+
+// ============================================================================
+// KS-15 — No-Account Student Exam Access Token (Short Code + Expiry + Attempt Cap + Zero PII)
+// ============================================================================
+
+const STUDENT_EXAM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 unambiguous chars (no 0/O/1/I/L)
+const STUDENT_EXAM_CODE_RAW_LENGTH = 8;
+const MIN_EXAM_TOKEN_TTL_MINUTES = 5;
+const MAX_EXAM_TOKEN_TTL_MINUTES = 7 * 24 * 60; // 7 days
+const MAX_ATTEMPTS_PER_STUDENT_CAP = 5;
+const MAX_TOTAL_ATTEMPTS_CAP = 2000;
+
+const ARABIC_INDIC_DIGITS_MAP: Readonly<Record<string, string>> = {
+  "٠": "0",
+  "١": "1",
+  "٢": "2",
+  "٣": "3",
+  "٤": "4",
+  "٥": "5",
+  "٦": "6",
+  "٧": "7",
+  "٨": "8",
+  "٩": "9",
+  "۰": "0",
+  "۱": "1",
+  "۲": "2",
+  "۳": "3",
+  "۴": "4",
+  "۵": "5",
+  "۶": "6",
+  "۷": "7",
+  "۸": "8",
+  "۹": "9",
+};
+
+export class StudentExamTokenValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StudentExamTokenValidationError";
+  }
+}
+
+export function normalizeStudentExamCode(rawCode: string): string {
+  const converted = String(rawCode ?? "")
+    .normalize("NFKC")
+    .replace(/[٠-٩۰-۹]/g, ch => ARABIC_INDIC_DIGITS_MAP[ch] ?? ch)
+    .toUpperCase()
+    .replace(/[\s\-_]+/g, "");
+  return converted;
+}
+
+export function formatStudentExamCodeFriendly(normalizedCode: string): string {
+  const clean = normalizeStudentExamCode(normalizedCode);
+  if (clean.length !== STUDENT_EXAM_CODE_RAW_LENGTH) return clean;
+  return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+}
+
+function hashOpaqueKey(prefix: string, raw: string): string {
+  return createHash("sha256").update(`${prefix}:${raw}`, "utf8").digest("hex");
+}
+
+function generateShortFriendlyCode(): string {
+  const bytes = randomBytes(STUDENT_EXAM_CODE_RAW_LENGTH);
+  let raw = "";
+  for (let i = 0; i < STUDENT_EXAM_CODE_RAW_LENGTH; i += 1) {
+    raw += STUDENT_EXAM_CODE_ALPHABET[bytes[i]! % STUDENT_EXAM_CODE_ALPHABET.length]!;
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+}
+
+export interface StudentExamAccessRecord {
+  codeHash: string;
+  codeMasked: string;
+  examToken: string;
+  examId?: number;
+  issuerUserId: number;
+  title: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  maxAttemptsPerStudent: number;
+  maxTotalAttempts: number;
+  totalAttemptsUsed: number;
+  attemptsByStudentHash: Map<string, number>;
+  revokedAtMs: number | null;
+}
+
+export interface IssuedStudentExamAccessCode {
+  code: string;
+  codeMasked: string;
+  codeHash: string;
+  examToken: string;
+  title: string;
+  expiresAt: string;
+  maxAttemptsPerStudent: number;
+  maxTotalAttempts: number;
+  noAccountRequired: true;
+  studentPiiExposed: false;
+}
+
+export interface StudentExamAccessValidationResult {
+  valid: boolean;
+  reason?:
+    | "invalid_format"
+    | "not_found"
+    | "revoked"
+    | "expired"
+    | "attempt_cap_reached"
+    | "total_cap_reached";
+  messageAr: string;
+  examToken?: string;
+  title?: string;
+  codeMasked?: string;
+  expiresAt?: string;
+  attemptsUsedForStudent?: number;
+  remainingAttemptsForStudent?: number;
+  maxAttemptsPerStudent?: number;
+  noAccountRequired: true;
+  studentPiiExposed: false;
+}
+
+export class StudentExamTokenAccessError extends Error {
+  readonly statusCode = 403 as const;
+  readonly code = "FORBIDDEN" as const;
+
+  constructor(message = "لا تملك صلاحية إصدار رمز دخول لاختبار مملوك لمعلم آخر") {
+    super(message);
+    this.name = "StudentExamTokenAccessError";
+  }
+}
+
+export class StudentExamAccessTokenStore {
+  private readonly recordsByCodeHash = new Map<string, StudentExamAccessRecord>();
+  private readonly ownerByExamToken = new Map<string, number>();
+
+  issue(input: {
+    examToken: string;
+    examId?: number;
+    issuerUserId: number;
+    isAdmin?: boolean;
+    title: string;
+    expiresInMinutes?: number;
+    maxAttemptsPerStudent?: number;
+    maxTotalAttempts?: number;
+    nowMs?: number;
+  }): IssuedStudentExamAccessCode {
+    const examToken = input.examToken.trim();
+    if (examToken.length < 12 || examToken.length > 128) {
+      throw new StudentExamTokenValidationError("رمز الاختبار المرتبط غير صالح");
+    }
+    const existingOwner = this.ownerByExamToken.get(examToken);
+    if (existingOwner !== undefined && existingOwner !== input.issuerUserId && !input.isAdmin) {
+      throw new StudentExamTokenAccessError();
+    }
+    const title = input.title.trim().slice(0, 200);
+    if (!title) {
+      throw new StudentExamTokenValidationError("عنوان الاختبار مطلوب لإصدار رمز دخول الطلاب");
+    }
+
+    const ttlMinutes = Math.min(
+      MAX_EXAM_TOKEN_TTL_MINUTES,
+      Math.max(MIN_EXAM_TOKEN_TTL_MINUTES, Math.round(input.expiresInMinutes ?? 120)),
+    );
+    const maxAttemptsPerStudent = Math.min(
+      MAX_ATTEMPTS_PER_STUDENT_CAP,
+      Math.max(1, Math.round(input.maxAttemptsPerStudent ?? 1)),
+    );
+    const maxTotalAttempts = Math.min(
+      MAX_TOTAL_ATTEMPTS_CAP,
+      Math.max(1, Math.round(input.maxTotalAttempts ?? 200)),
+    );
+
+    const nowMs = input.nowMs ?? Date.now();
+    const expiresAtMs = nowMs + ttlMinutes * 60_000;
+
+    let code = generateShortFriendlyCode();
+    let normalized = normalizeStudentExamCode(code);
+    let codeHash = hashOpaqueKey("sers-ks15-code", normalized);
+    let guard = 0;
+    while (this.recordsByCodeHash.has(codeHash) && guard < 10) {
+      code = generateShortFriendlyCode();
+      normalized = normalizeStudentExamCode(code);
+      codeHash = hashOpaqueKey("sers-ks15-code", normalized);
+      guard += 1;
+    }
+
+    const codeMasked = `${normalized.slice(0, 4)}-****`;
+    const record: StudentExamAccessRecord = {
+      codeHash,
+      codeMasked,
+      examToken,
+      examId: input.examId,
+      issuerUserId: input.issuerUserId,
+      title,
+      createdAtMs: nowMs,
+      expiresAtMs,
+      maxAttemptsPerStudent,
+      maxTotalAttempts,
+      totalAttemptsUsed: 0,
+      attemptsByStudentHash: new Map(),
+      revokedAtMs: null,
+    };
+
+    this.recordsByCodeHash.set(codeHash, record);
+    if (existingOwner === undefined) {
+      this.ownerByExamToken.set(examToken, input.issuerUserId);
+    }
+    return {
+      code,
+      codeMasked,
+      codeHash,
+      examToken,
+      title,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      maxAttemptsPerStudent,
+      maxTotalAttempts,
+      noAccountRequired: true,
+      studentPiiExposed: false,
+    };
+  }
+
+  validate(input: {
+    code: string;
+    studentSessionKey?: string;
+    nowMs?: number;
+  }): StudentExamAccessValidationResult {
+    const normalized = normalizeStudentExamCode(input.code);
+    if (
+      normalized.length !== STUDENT_EXAM_CODE_RAW_LENGTH ||
+      !/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(normalized)
+    ) {
+      return {
+        valid: false,
+        reason: "invalid_format",
+        messageAr: "صيغة رمز دخول الاختبار غير صحيحة (مثال: ABCD-2345).",
+        noAccountRequired: true,
+        studentPiiExposed: false,
+      };
+    }
+
+    const codeHash = hashOpaqueKey("sers-ks15-code", normalized);
+    const record = this.recordsByCodeHash.get(codeHash);
+    if (!record) {
+      return {
+        valid: false,
+        reason: "not_found",
+        messageAr: "رمز دخول الاختبار غير صالح أو غير موجود.",
+        noAccountRequired: true,
+        studentPiiExposed: false,
+      };
+    }
+    if (record.revokedAtMs !== null) {
+      return {
+        valid: false,
+        reason: "revoked",
+        messageAr: "تم إيقاف رمز دخول الاختبار من قبل المعلم.",
+        codeMasked: record.codeMasked,
+        noAccountRequired: true,
+        studentPiiExposed: false,
+      };
+    }
+
+    const nowMs = input.nowMs ?? Date.now();
+    if (nowMs >= record.expiresAtMs) {
+      return {
+        valid: false,
+        reason: "expired",
+        messageAr: "انتهت صلاحية رمز دخول الاختبار.",
+        codeMasked: record.codeMasked,
+        expiresAt: new Date(record.expiresAtMs).toISOString(),
+        noAccountRequired: true,
+        studentPiiExposed: false,
+      };
+    }
+
+    if (record.totalAttemptsUsed >= record.maxTotalAttempts) {
+      return {
+        valid: false,
+        reason: "total_cap_reached",
+        messageAr: "بلغ رمز الاختبار الحد الأقصى المسموح به للمحاولات.",
+        codeMasked: record.codeMasked,
+        expiresAt: new Date(record.expiresAtMs).toISOString(),
+        noAccountRequired: true,
+        studentPiiExposed: false,
+      };
+    }
+
+    const studentHash = input.studentSessionKey?.trim()
+      ? hashOpaqueKey(`sers-ks15-student:${codeHash}`, input.studentSessionKey.trim())
+      : null;
+    const attemptsUsedForStudent = studentHash
+      ? (record.attemptsByStudentHash.get(studentHash) ?? 0)
+      : 0;
+
+    if (studentHash && attemptsUsedForStudent >= record.maxAttemptsPerStudent) {
+      return {
+        valid: false,
+        reason: "attempt_cap_reached",
+        messageAr: "تم استنفاد الحد الأقصى لمحاولات الدخول لهذا الاختبار.",
+        codeMasked: record.codeMasked,
+        expiresAt: new Date(record.expiresAtMs).toISOString(),
+        attemptsUsedForStudent,
+        remainingAttemptsForStudent: 0,
+        maxAttemptsPerStudent: record.maxAttemptsPerStudent,
+        noAccountRequired: true,
+        studentPiiExposed: false,
+      };
+    }
+
+    return {
+      valid: true,
+      messageAr: "رمز الدخول صالح — يمكنك بدء الاختبار بدون إنشاء حساب.",
+      examToken: record.examToken,
+      title: record.title,
+      codeMasked: record.codeMasked,
+      expiresAt: new Date(record.expiresAtMs).toISOString(),
+      attemptsUsedForStudent,
+      remainingAttemptsForStudent: Math.max(0, record.maxAttemptsPerStudent - attemptsUsedForStudent),
+      maxAttemptsPerStudent: record.maxAttemptsPerStudent,
+      noAccountRequired: true,
+      studentPiiExposed: false,
+    };
+  }
+
+  consumeAttempt(input: {
+    code: string;
+    studentSessionKey: string;
+    nowMs?: number;
+  }): StudentExamAccessValidationResult {
+    const cleanKey = input.studentSessionKey.trim();
+    if (cleanKey.length < 4) {
+      throw new StudentExamTokenValidationError("يلزم رمز جلسة/جهاز مؤقت للطالب بدون بيانات شخصية");
+    }
+    const validation = this.validate({
+      code: input.code,
+      studentSessionKey: cleanKey,
+      nowMs: input.nowMs,
+    });
+    if (!validation.valid) return validation;
+
+    const normalized = normalizeStudentExamCode(input.code);
+    const codeHash = hashOpaqueKey("sers-ks15-code", normalized);
+    const record = this.recordsByCodeHash.get(codeHash)!;
+    const studentHash = hashOpaqueKey(`sers-ks15-student:${codeHash}`, cleanKey);
+    const nextStudentAttempts = (record.attemptsByStudentHash.get(studentHash) ?? 0) + 1;
+
+    record.attemptsByStudentHash.set(studentHash, nextStudentAttempts);
+    record.totalAttemptsUsed += 1;
+
+    return {
+      valid: true,
+      messageAr: "تم تسجيل محاولة الدخول بنجاح بدون حساب طالب.",
+      examToken: record.examToken,
+      title: record.title,
+      codeMasked: record.codeMasked,
+      expiresAt: new Date(record.expiresAtMs).toISOString(),
+      attemptsUsedForStudent: nextStudentAttempts,
+      remainingAttemptsForStudent: Math.max(0, record.maxAttemptsPerStudent - nextStudentAttempts),
+      maxAttemptsPerStudent: record.maxAttemptsPerStudent,
+      noAccountRequired: true,
+      studentPiiExposed: false,
+    };
+  }
+
+  revoke(input: { code?: string; codeHash?: string; issuerUserId?: number }): boolean {
+    const targetHash = input.codeHash
+      ? input.codeHash.trim()
+      : input.code
+        ? hashOpaqueKey("sers-ks15-code", normalizeStudentExamCode(input.code))
+        : "";
+    if (!targetHash) return false;
+    const record = this.recordsByCodeHash.get(targetHash);
+    if (!record) return false;
+    if (input.issuerUserId !== undefined && record.issuerUserId !== input.issuerUserId) {
+      return false;
+    }
+    record.revokedAtMs = Date.now();
+    return true;
+  }
+}
+
+export const liveStudentExamTokenStore = new StudentExamAccessTokenStore();
+
+export function generateStudentExamAccessCode(
+  input: Parameters<StudentExamAccessTokenStore["issue"]>[0],
+  store: StudentExamAccessTokenStore = liveStudentExamTokenStore,
+): IssuedStudentExamAccessCode {
+  return store.issue(input);
+}
+
+export function validateStudentExamAccessCode(
+  input: Parameters<StudentExamAccessTokenStore["validate"]>[0],
+  store: StudentExamAccessTokenStore = liveStudentExamTokenStore,
+): StudentExamAccessValidationResult {
+  return store.validate(input);
+}
+
+export function consumeStudentExamAttempt(
+  input: Parameters<StudentExamAccessTokenStore["consumeAttempt"]>[0],
+  store: StudentExamAccessTokenStore = liveStudentExamTokenStore,
+): StudentExamAccessValidationResult {
+  return store.consumeAttempt(input);
+}
+
+// ============================================================================
+// LOG-24 / Wave 2 N1 — Public Anonymous Survey Submission Guard (Parents / Students)
+// ============================================================================
+
+export class PublicSurveyNotFoundError extends Error {
+  constructor(message = "رابط الاستبانة العامة غير صالح أو منتهي الصلاحية") {
+    super(message);
+    this.name = "PublicSurveyNotFoundError";
+  }
+}
+
+export class PublicSurveyConflictError extends Error {
+  constructor(message = "تم تسجيل استجابتك لهذه الاستبانة مسبقًا") {
+    super(message);
+    this.name = "PublicSurveyConflictError";
+  }
+}
+
+export class PublicSurveyValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PublicSurveyValidationError";
+  }
+}
+
+export class PublicSurveyAccessError extends Error {
+  readonly statusCode = 403 as const;
+  readonly code = "FORBIDDEN" as const;
+
+  constructor(message = "لا تملك صلاحية إدارة رابط هذه الاستبانة") {
+    super(message);
+    this.name = "PublicSurveyAccessError";
+  }
+}
+
+const SURVEY_PII_KEY_RE =
+  /(?:email|phone|mobile|nationalId|identity|studentName|parentName|guardianPhone|guardianName|address|ipAddress)/i;
+
+export function sanitizeAnonymousSurveyAnswers(
+  answers: Record<string, unknown>,
+  isAnonymous: boolean,
+): { sanitized: Record<string, unknown>; strippedPiiKeys: string[] } {
+  const sanitized: Record<string, unknown> = {};
+  const strippedPiiKeys: string[] = [];
+  for (const [key, val] of Object.entries(answers ?? {})) {
+    if (isAnonymous && SURVEY_PII_KEY_RE.test(key)) {
+      strippedPiiKeys.push(key);
+      continue;
+    }
+    if (typeof val === "string") {
+      sanitized[key] = stripPromotionalLinksAndSalesQr(val).trim().slice(0, 1000);
+    } else if (typeof val === "number" && Number.isFinite(val)) {
+      sanitized[key] = val;
+    } else if (typeof val === "boolean") {
+      sanitized[key] = val;
+    } else if (Array.isArray(val)) {
+      sanitized[key] = val.slice(0, 20).map(item =>
+        typeof item === "string" ? item.trim().slice(0, 200) : item,
+      );
+    }
+  }
+  return { sanitized, strippedPiiKeys };
+}
+
+export interface PublicSurveyGrantRecord {
+  tokenHash: string;
+  pollId: number;
+  organizationId: number;
+  title: string;
+  purpose: string | null;
+  targetAudience: string | null;
+  isAnonymous: boolean;
+  status: "draft" | "published_open" | "closed_analyzed" | "archived";
+  questions: Array<Record<string, unknown>>;
+  createdByUserId: number;
+  expiresAtMs: number;
+  revokedAtMs: number | null;
+  submittedRespondentHashes: Set<string>;
+  responseCount: number;
+  /** True ONLY when organization membership & survey_polls ownership were verified against MySQL. */
+  verifiedInDb: boolean;
+}
+
+async function hasActiveSurveyOrgRole(
+  userId: number,
+  organizationId: number,
+  roles: readonly ("owner" | "admin" | "reviewer" | "member")[],
+): Promise<{ role: "owner" | "admin" | "reviewer" | "member" } | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const [row] = await db
+    .select({ role: memberships.role })
+    .from(memberships)
+    .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
+    .where(
+      and(
+        eq(memberships.organizationId, organizationId),
+        eq(memberships.userId, userId),
+        eq(memberships.status, "active"),
+        inArray(memberships.role, roles as ("owner" | "admin" | "reviewer" | "member")[]),
+        eq(organizations.status, "active"),
+      ),
+    )
+    .limit(1);
+  return row ? { role: row.role } : null;
+}
+
+export class PublicSurveyTokenStore {
+  private readonly grantsByTokenHash = new Map<string, PublicSurveyGrantRecord>();
+  private readonly ownerByPollKey = new Map<string, number>();
+
+  issue(input: {
+    pollId: number;
+    organizationId: number;
+    title: string;
+    purpose?: string | null;
+    targetAudience?: string | null;
+    isAnonymous?: boolean;
+    status?: PublicSurveyGrantRecord["status"];
+    questions?: Array<Record<string, unknown>>;
+    createdByUserId: number;
+    isAdmin?: boolean;
+    verifiedInDb?: boolean;
+    expiresInDays?: number;
+    token?: string;
+    nowMs?: number;
+  }): { token: string; tokenHash: string; expiresAt: string; pollId: number } {
+    const status = input.status ?? "published_open";
+    if (status !== "published_open") {
+      throw new PublicSurveyValidationError("يجب نشر الاستبانة بحالة مفتوحة قبل إصدار رابط استجابة عام");
+    }
+    const pollKey = `${input.organizationId}:${input.pollId}`;
+    const priorOwner = this.ownerByPollKey.get(pollKey);
+    if (priorOwner !== undefined && priorOwner !== input.createdByUserId && !input.isAdmin && !input.verifiedInDb) {
+      throw new PublicSurveyAccessError(
+        "لا تملك صلاحية إصدار رابط عام لاستبانة مملوكة لمستخدم أو مدرسة أخرى",
+      );
+    }
+
+    const token = input.token?.trim() || `surv_${randomBytes(18).toString("base64url")}`;
+    const tokenHash = hashOpaqueKey("sers-public-survey", token);
+    const days = Math.min(90, Math.max(1, Math.round(input.expiresInDays ?? 14)));
+    const nowMs = input.nowMs ?? Date.now();
+    const expiresAtMs = nowMs + days * 24 * 60 * 60 * 1000;
+
+    this.grantsByTokenHash.set(tokenHash, {
+      tokenHash,
+      pollId: input.pollId,
+      organizationId: input.organizationId,
+      title: input.title.trim().slice(0, 255),
+      purpose: input.purpose?.trim().slice(0, 500) ?? null,
+      targetAudience: input.targetAudience?.trim().slice(0, 255) ?? null,
+      isAnonymous: input.isAnonymous ?? true,
+      status,
+      questions: Array.isArray(input.questions) ? input.questions.slice(0, 100) : [],
+      createdByUserId: input.createdByUserId,
+      expiresAtMs,
+      revokedAtMs: null,
+      submittedRespondentHashes: new Set(),
+      responseCount: 0,
+      verifiedInDb: Boolean(input.verifiedInDb),
+    });
+    if (priorOwner === undefined) {
+      this.ownerByPollKey.set(pollKey, input.createdByUserId);
+    }
+
+    return {
+      token,
+      tokenHash,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      pollId: input.pollId,
+    };
+  }
+
+  getRecordRaw(token: string): PublicSurveyGrantRecord | undefined {
+    const clean = token.trim();
+    if (!clean) return undefined;
+    return this.grantsByTokenHash.get(hashOpaqueKey("sers-public-survey", clean));
+  }
+
+  getActive(token: string, nowMs = Date.now()): PublicSurveyGrantRecord | undefined {
+    const record = this.getRecordRaw(token);
+    if (!record) return undefined;
+    if (record.revokedAtMs !== null) return undefined;
+    if (record.status !== "published_open") return undefined;
+    if (nowMs >= record.expiresAtMs) return undefined;
+    return record;
+  }
+
+  revoke(
+    token: string,
+    actor?: { userId: number; isAdmin?: boolean; allowOrgAdmin?: boolean },
+  ): boolean {
+    const record = this.getRecordRaw(token);
+    if (!record) return false;
+    if (actor) {
+      const isCreator = record.createdByUserId === actor.userId;
+      if (!isCreator && !actor.isAdmin && !actor.allowOrgAdmin) {
+        throw new PublicSurveyAccessError(
+          "لا تملك صلاحية إيقاف رابط استبانة صادر من مستخدم أو مدرسة أخرى",
+        );
+      }
+    }
+    record.revokedAtMs = Date.now();
+    return true;
+  }
+}
+
+export const livePublicSurveyTokenStore = new PublicSurveyTokenStore();
+
+/**
+ * Authorized public survey token issuance (Blocker 4):
+ * - When DB is connected (and ALWAYS in production): verifies active school membership
+ *   in `organizationId` + verifies `survey_polls.id === pollId` belongs to `organizationId`,
+ *   is `published_open`, and actor is org owner/admin or poll creator.
+ * - Uses authoritative DB poll metadata and sets `verifiedInDb = true` before enabling DB response writes.
+ */
+export async function issuePublicSurveyTokenAuthorized(
+  actorUserId: number,
+  actorRole: string | undefined,
+  input: {
+    pollId: number;
+    organizationId: number;
+    title: string;
+    purpose?: string | null;
+    targetAudience?: string | null;
+    isAnonymous?: boolean;
+    questions?: Array<Record<string, unknown>>;
+    expiresInDays?: number;
+  },
+  store: PublicSurveyTokenStore = livePublicSurveyTokenStore,
+) {
+  const isAdmin = actorRole === "admin";
+  const db = await getDb();
+
+  if (db) {
+    const membership = isAdmin
+      ? { role: "owner" as const }
+      : await hasActiveSurveyOrgRole(actorUserId, input.organizationId, ["owner", "admin", "member"]);
+    if (!membership) {
+      throw new PublicSurveyAccessError(
+        "لا تملك عضوية نشطة مخوّلة في هذه المدرسة لإصدار رابط استبانة عام",
+      );
+    }
+
+    const [pollRow] = await db
+      .select()
+      .from(surveyPolls)
+      .where(
+        and(
+          eq(surveyPolls.id, input.pollId),
+          eq(surveyPolls.organizationId, input.organizationId),
+        ),
+      )
+      .limit(1);
+    if (!pollRow) {
+      throw new PublicSurveyNotFoundError("الاستبانة غير موجودة ضمن هذه المدرسة");
+    }
+    if (
+      !isAdmin &&
+      membership.role !== "owner" &&
+      membership.role !== "admin" &&
+      pollRow.creatorUserId !== actorUserId
+    ) {
+      throw new PublicSurveyAccessError("لا تملك صلاحية إصدار رابط عام لاستبانة أنشأها مستخدم آخر");
+    }
+    if (pollRow.status !== "published_open") {
+      throw new PublicSurveyValidationError("يجب نشر الاستبانة بحالة مفتوحة قبل إصدار رابط استجابة عام");
+    }
+
+    return store.issue({
+      pollId: pollRow.id,
+      organizationId: pollRow.organizationId,
+      title: pollRow.title,
+      purpose: pollRow.purpose,
+      targetAudience: pollRow.targetAudience,
+      isAnonymous: pollRow.isAnonymous,
+      status: pollRow.status,
+      questions: Array.isArray(pollRow.questionsJson) ? pollRow.questionsJson : [],
+      createdByUserId: actorUserId,
+      isAdmin,
+      verifiedInDb: true,
+      expiresInDays: input.expiresInDays,
+    });
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Database not available");
+  }
+
+  // Non-production unit-test fallback (strictly in-memory: verifiedInDb = false so it never mutates MySQL).
+  return store.issue({
+    pollId: input.pollId,
+    organizationId: input.organizationId,
+    title: input.title,
+    purpose: input.purpose ?? null,
+    targetAudience: input.targetAudience ?? null,
+    isAnonymous: input.isAnonymous ?? true,
+    status: "published_open",
+    questions: input.questions ?? [],
+    createdByUserId: actorUserId,
+    isAdmin,
+    verifiedInDb: false,
+    expiresInDays: input.expiresInDays,
+  });
+}
+
+/**
+ * Authorized public survey token revocation (Blocker 4):
+ * Only the token issuer, an active owner/admin of the survey's school, or a platform admin may revoke.
+ */
+export async function revokePublicSurveyTokenAuthorized(
+  actorUserId: number,
+  actorRole: string | undefined,
+  token: string,
+  store: PublicSurveyTokenStore = livePublicSurveyTokenStore,
+): Promise<{ revoked: true }> {
+  const record = store.getRecordRaw(token);
+  if (!record) {
+    throw new PublicSurveyNotFoundError("رابط الاستبانة غير موجود");
+  }
+  const isAdmin = actorRole === "admin";
+  const isCreator = record.createdByUserId === actorUserId;
+  const allowOrgAdmin =
+    !isCreator && !isAdmin
+      ? Boolean(await hasActiveSurveyOrgRole(actorUserId, record.organizationId, ["owner", "admin"]))
+      : false;
+
+  const revoked = store.revoke(token, {
+    userId: actorUserId,
+    isAdmin,
+    allowOrgAdmin,
+  });
+  if (!revoked) {
+    throw new PublicSurveyNotFoundError("رابط الاستبانة غير موجود");
+  }
+  return { revoked: true };
+}
+
+export function getPublicSurveyView(
+  token: string,
+  store: PublicSurveyTokenStore = livePublicSurveyTokenStore,
+  nowMs = Date.now(),
+) {
+  const grant = store.getActive(token, nowMs);
+  if (!grant) {
+    throw new PublicSurveyNotFoundError();
+  }
+  return {
+    pollId: grant.pollId,
+    title: grant.title,
+    purpose: grant.purpose,
+    targetAudience: grant.targetAudience,
+    isAnonymous: grant.isAnonymous,
+    questions: grant.questions,
+    expiresAt: new Date(grant.expiresAtMs).toISOString(),
+    loginRequired: false as const,
+  };
+}
+
+export async function validateAndRecordPublicSurveySubmission(
+  input: {
+    token: string;
+    respondentNonce: string;
+    score?: number;
+    answers: Record<string, unknown>;
+    nowMs?: number;
+  },
+  store: PublicSurveyTokenStore = livePublicSurveyTokenStore,
+): Promise<{
+  accepted: true;
+  pollId: number;
+  anonymous: boolean;
+  loginRequired: false;
+  strippedPiiKeys: string[];
+  responseCount: number;
+}> {
+  const grant = store.getActive(input.token, input.nowMs ?? Date.now());
+  if (!grant) {
+    throw new PublicSurveyNotFoundError();
+  }
+  const cleanNonce = input.respondentNonce.trim();
+  if (cleanNonce.length < 8 || cleanNonce.length > 128) {
+    throw new PublicSurveyValidationError("رمز جلسة الاستجابة غير صالح");
+  }
+  if (
+    input.score !== undefined &&
+    (!Number.isFinite(input.score) || input.score < 0 || input.score > 100)
+  ) {
+    throw new PublicSurveyValidationError("درجة التقييم يجب أن تكون بين 0 و100");
+  }
+
+  const respondentHash = hashOpaqueKey(`sers-survey-resp:${grant.pollId}`, cleanNonce);
+  if (grant.submittedRespondentHashes.has(respondentHash)) {
+    throw new PublicSurveyConflictError();
+  }
+
+  const { sanitized, strippedPiiKeys } = sanitizeAnonymousSurveyAnswers(
+    input.answers,
+    grant.isAnonymous,
+  );
+
+  // Persist into MySQL `survey_responses` ONLY for DB-verified grants so unverified unit grants never write to MySQL.
+  if (grant.verifiedInDb) {
+    const db = await getDb();
+    if (db) {
+      const [pollRow] = await db
+        .select({ id: surveyPolls.id, organizationId: surveyPolls.organizationId, status: surveyPolls.status })
+        .from(surveyPolls)
+        .where(
+          and(
+            eq(surveyPolls.id, grant.pollId),
+            eq(surveyPolls.organizationId, grant.organizationId),
+          ),
+        )
+        .limit(1);
+      if (!pollRow || pollRow.status !== "published_open") {
+        throw new PublicSurveyNotFoundError("تم إغلاق هذه الاستبانة ولا تقبل استجابات جديدة");
+      }
+      const [existingResp] = await db
+        .select({ id: surveyResponses.id })
+        .from(surveyResponses)
+        .where(
+          and(
+            eq(surveyResponses.pollId, pollRow.id),
+            eq(surveyResponses.respondentHash, respondentHash),
+          ),
+        )
+        .limit(1);
+      if (existingResp) {
+        throw new PublicSurveyConflictError();
+      }
+      await db.insert(surveyResponses).values({
+        pollId: pollRow.id,
+        organizationId: pollRow.organizationId,
+        respondentHash,
+        idempotencyKey: `pub:${respondentHash.slice(0, 32)}`,
+        score: input.score !== undefined ? Math.round(input.score) : null,
+        isComplete: true,
+        isDuplicate: false,
+        answersJson: sanitized,
+      });
+    }
+  }
+
+  grant.submittedRespondentHashes.add(respondentHash);
+  grant.responseCount += 1;
+
+  return {
+    accepted: true,
+    pollId: grant.pollId,
+    anonymous: grant.isAnonymous,
+    loginRequired: false,
+    strippedPiiKeys,
+    responseCount: grant.responseCount,
+  };
+}
+

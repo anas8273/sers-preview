@@ -13,9 +13,19 @@ import {
   ArrowLeft, ClipboardCheck, Plus, Trash2, Save, Edit3,
   Search, ChevronDown, ChevronUp, Sparkles,
   CheckCircle2, XCircle, HelpCircle, Eye, Printer,
-  FileDown, FileText, Maximize2, Minimize2, Loader2, ChevronLeft, ZoomIn, ZoomOut, RotateCcw, RefreshCw, Share2, Copy, Upload
+  FileDown, FileText, Maximize2, Minimize2, Loader2, ChevronLeft, ZoomIn, ZoomOut, RotateCcw, RefreshCw, Share2, Copy, Upload, AlertTriangle, ShieldCheck
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { aiFailureMessage } from "@/lib/ai-feedback";
@@ -31,13 +41,92 @@ import {
 
 const A4_WIDTH_PX = 793.7;
 
+export const ARABIC_MCQ_LABELS = ["أ", "ب", "ج", "د", "هـ", "و"] as const;
+export const EXAM_NAT_CAPACITY_PER_MINUTE = 100;
+export const EXAM_NAT_INDICATOR_LABEL = "جاهزية معامل المدرسة (NAT): حتى 100/د تسليم متزامن";
+
+export function getArabicMcqLabel(index: number): string {
+  return ARABIC_MCQ_LABELS[index] ?? String(index + 1);
+}
+
+const ARABIC_NUMERAL_MAP: Record<string, string> = {
+  "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4",
+  "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9",
+  "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4",
+  "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9",
+  "٫": ".",
+};
+
+export function parseExamPoints(raw: string, fallback = 1): number {
+  const normalized = raw
+    .trim()
+    .replace(/[٠-٩۰-۹٫]/g, ch => ARABIC_NUMERAL_MAP[ch] ?? ch)
+    .replace(/,/g, ".");
+  if (!normalized || !/^\d*\.?\d+$/.test(normalized)) return fallback;
+  const parsed = Number.parseFloat(normalized);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.round(parsed * 100) / 100;
+}
+
+export function formatExamPointsAr(points: number): string {
+  const clean = Math.round(points * 100) / 100;
+  if (clean === 1) return "درجة واحدة";
+  if (clean === 2) return "درجتان";
+  if (Number.isInteger(clean) && clean >= 3 && clean <= 10) return `${clean} درجات`;
+  return `${clean} درجة`;
+}
+
+function DecimalPointsInput({
+  value,
+  ariaLabel,
+  onCommit,
+}: {
+  value: number;
+  ariaLabel: string;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(prev => {
+      const parsed = parseExamPoints(prev, -1);
+      return parsed === value ? prev : String(value);
+    });
+  }, [value]);
+
+  return (
+    <input
+      type="number"
+      step="0.25"
+      min={0.25}
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      value={draft}
+      onChange={e => {
+        const nextRaw = e.target.value;
+        setDraft(nextRaw);
+        if (nextRaw && !nextRaw.endsWith(".") && !nextRaw.endsWith("٫")) {
+          const parsed = parseExamPoints(nextRaw, -1);
+          if (parsed > 0 && parsed !== value) onCommit(parsed);
+        }
+      }}
+      onBlur={() => {
+        const nextPts = parseExamPoints(draft, value);
+        setDraft(String(nextPts));
+        if (nextPts !== value) onCommit(nextPts);
+      }}
+      className="w-16 px-1.5 py-0.5 rounded border border-gray-200 text-xs text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+    />
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════
 // Types & Data
 // ═══════════════════════════════════════════════════════════════
 
-type QuestionType = "multiple-choice" | "true-false" | "essay" | "fill-blank";
+export type QuestionType = "multiple-choice" | "true-false" | "essay" | "fill-blank";
 
-interface Question {
+export interface Question {
   id: string;
   type: QuestionType;
   text: string;
@@ -45,6 +134,137 @@ interface Question {
   options?: string[];
   correctAnswer?: string;
   correctIndex?: number;
+}
+
+export interface ExamPointsSummary {
+  totalPoints: number;
+  objectivePoints: number;
+  essayPoints: number;
+  objectiveCount: number;
+  essayCount: number;
+}
+
+export function calculateExamPointsSummary(
+  questions: ReadonlyArray<Pick<Question, "type" | "points">>,
+): ExamPointsSummary {
+  let objectiveRaw = 0;
+  let essayRaw = 0;
+  let objectiveCount = 0;
+  let essayCount = 0;
+  for (const q of questions) {
+    const pts = Number.isFinite(q.points) && q.points > 0 ? q.points : 0;
+    if (q.type === "essay") {
+      essayRaw += pts;
+      essayCount++;
+    } else {
+      objectiveRaw += pts;
+      objectiveCount++;
+    }
+  }
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const objectivePoints = round2(objectiveRaw);
+  const essayPoints = round2(essayRaw);
+  return {
+    totalPoints: round2(objectivePoints + essayPoints),
+    objectivePoints,
+    essayPoints,
+    objectiveCount,
+    essayCount,
+  };
+}
+
+export interface IncompleteExamQuestionItem {
+  index: number;
+  questionNumber: number;
+  id: string;
+  type: QuestionType;
+  reasons: string[];
+  isObjectiveMissingKey: boolean;
+}
+
+export interface ExamReviewSummary {
+  totalQuestions: number;
+  unansweredCount: number;
+  objectiveUnansweredCount: number;
+  essayWithoutModelCount: number;
+  incompleteItems: IncompleteExamQuestionItem[];
+  hasWarnings: boolean;
+}
+
+/**
+ * Audits all exam questions before export/print/online publish to flag empty questions,
+ * missing objective answer keys, or essay questions without grading guidance.
+ */
+export function findIncompleteExamQuestions(
+  questions: ReadonlyArray<Question>,
+): ExamReviewSummary {
+  const incompleteItems: IncompleteExamQuestionItem[] = [];
+  let objectiveUnansweredCount = 0;
+  let essayWithoutModelCount = 0;
+
+  questions.forEach((q, index) => {
+    const reasons: string[] = [];
+    let isObjectiveMissingKey = false;
+
+    if (!q.text || !q.text.trim()) {
+      reasons.push("نص السؤال فارغ");
+    }
+    if (!Number.isFinite(q.points) || q.points <= 0) {
+      reasons.push("درجة السؤال غير صالحة");
+    }
+
+    if (q.type === "multiple-choice") {
+      const opts = Array.isArray(q.options) ? q.options : [];
+      const filledCount = opts.filter(o => o && o.trim().length > 0).length;
+      if (filledCount < 2) {
+        reasons.push("يجب تعبئة خيارين على الأقل");
+      }
+      const idx = q.correctIndex;
+      if (typeof idx !== "number" || idx < 0 || idx >= opts.length || !opts[idx]?.trim()) {
+        reasons.push("الإجابة الصحيحة غير محددة أو فارغة");
+        isObjectiveMissingKey = true;
+      }
+    } else if (q.type === "true-false") {
+      if (q.correctAnswer !== "صح" && q.correctAnswer !== "خطأ") {
+        reasons.push("لم تُحدد إجابة صح أو خطأ");
+        isObjectiveMissingKey = true;
+      }
+    } else if (q.type === "fill-blank") {
+      if (!q.correctAnswer || !q.correctAnswer.trim()) {
+        reasons.push("الإجابة الصحيحة للفراغ غير محددة");
+        isObjectiveMissingKey = true;
+      }
+    } else if (q.type === "essay") {
+      if (!q.correctAnswer || !q.correctAnswer.trim()) {
+        reasons.push("سؤال مقالي بدون نموذج إجابة إرشادي للتصحيح اليدوي");
+        essayWithoutModelCount++;
+      }
+    }
+
+    if (isObjectiveMissingKey) {
+      objectiveUnansweredCount++;
+    }
+
+    if (reasons.length > 0) {
+      incompleteItems.push({
+        index,
+        questionNumber: index + 1,
+        id: q.id,
+        type: q.type,
+        reasons,
+        isObjectiveMissingKey,
+      });
+    }
+  });
+
+  return {
+    totalQuestions: questions.length,
+    unansweredCount: incompleteItems.length,
+    objectiveUnansweredCount,
+    essayWithoutModelCount,
+    incompleteItems,
+    hasWarnings: incompleteItems.length > 0,
+  };
 }
 
 interface SavedExam {
@@ -82,7 +302,7 @@ function ExamPreview({
   title: string; subject: string; grade: string; semester: string; duration: string;
   questions: Question[]; theme: ThemeConfig; fontFamily: string; showAnswers: boolean;
 }) {
-  const totalPoints = questions.reduce((s, q) => s + q.points, 0);
+  const pointsSummary = calculateExamPointsSummary(questions);
   const today = new Date().toLocaleDateString("ar-SA", { year: "numeric", month: "long", day: "numeric" });
 
   return (
@@ -116,9 +336,12 @@ function ExamPreview({
             <span style={{ opacity: 0.7 }}>الفصل: </span><strong>{semester}</strong>
           </div>
         </div>
-        <div style={{ display: "flex", justifyContent: "space-between", marginTop: "8px", fontSize: "11px", opacity: 0.8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginTop: "8px", fontSize: "11px", opacity: 0.85 }}>
           <span>المدة: {duration || "---"}</span>
-          <span>الدرجة الكلية: {totalPoints}</span>
+          <span>
+            الدرجة الكلية: {pointsSummary.totalPoints}
+            {pointsSummary.essayCount > 0 ? ` (موضوعي: ${pointsSummary.objectivePoints} · مقالي: ${pointsSummary.essayPoints})` : ""}
+          </span>
           <span>عدد الأسئلة: {questions.length}</span>
         </div>
       </div>
@@ -133,7 +356,6 @@ function ExamPreview({
       {/* Questions */}
       <div style={{ padding: "20px 32px" }}>
         {questions.map((q, idx) => {
-          const qType = QUESTION_TYPES.find((t) => t.id === q.type);
           return (
             <div key={q.id} style={{ marginBottom: "20px", pageBreakInside: "avoid" }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: "8px", marginBottom: "8px" }}>
@@ -148,7 +370,7 @@ function ExamPreview({
                 <p style={{ fontSize: "13px", fontWeight: "600", color: "#1f2937", margin: 0, flex: 1, lineHeight: "1.8" }}>
                   {q.text || "..."}
                 </p>
-                <span style={{ fontSize: "10px", color: "#9ca3af", whiteSpace: "nowrap" }}>({q.points} {q.points === 1 ? "درجة" : "درجات"})</span>
+                <span style={{ fontSize: "10px", color: "#9ca3af", whiteSpace: "nowrap" }}>({formatExamPointsAr(q.points)})</span>
               </div>
 
               {q.type === "multiple-choice" && q.options && (
@@ -160,8 +382,8 @@ function ExamPreview({
                       backgroundColor: showAnswers && q.correctIndex === i ? "#dcfce7" : "#f9fafb",
                       border: showAnswers && q.correctIndex === i ? "1px solid #86efac" : "1px solid #e5e7eb",
                     }}>
-                      <span style={{ width: "18px", height: "18px", borderRadius: "50%", border: "1.5px solid #d1d5db", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", fontWeight: "600", color: "#6b7280", flexShrink: 0 }}>
-                        {String.fromCharCode(1571 + i)}
+                      <span style={{ width: "20px", height: "20px", borderRadius: "50%", border: "1.5px solid #d1d5db", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", fontWeight: "700", color: "#4b5563", flexShrink: 0 }}>
+                        {getArabicMcqLabel(i)}
                       </span>
                       <span>{opt || "..."}</span>
                     </div>
@@ -189,7 +411,7 @@ function ExamPreview({
                 <div style={{ paddingRight: "34px" }}>
                   {showAnswers && q.correctAnswer ? (
                     <div style={{ padding: "8px 12px", borderRadius: "6px", backgroundColor: "#f0fdf4", border: "1px solid #bbf7d0", fontSize: "12px", color: "#166534", lineHeight: "1.8" }}>
-                      <strong>نموذج الإجابة:</strong> {q.correctAnswer}
+                      <strong>نموذج الإجابة (تصحيح يدوي):</strong> {q.correctAnswer}
                     </div>
                   ) : (
                     <div style={{ borderBottom: "1px dashed #d1d5db", height: "60px" }} />
@@ -338,7 +560,10 @@ export default function ExamBuilder() {
   );
   const responsePage = onlineResponses.data as { items: Array<{ id: number; studentName: string; studentId: string | null; autoScore: number; autoMaxScore: number; submittedAt: string | Date }>; nextCursor: string | null } | undefined;
   const responseRows = responsePage?.items ?? [];
-  const totalPoints = useMemo(() => questions.reduce((s, q) => s + q.points, 0), [questions]);
+  const pointsSummary = useMemo(() => calculateExamPointsSummary(questions), [questions]);
+  const totalPoints = pointsSummary.totalPoints;
+  const examReview = useMemo(() => findIncompleteExamQuestions(questions), [questions]);
+  const [pendingReviewAction, setPendingReviewAction] = useState<"export" | "print" | "share" | null>(null);
 
   const handleGenerateFourVersions = useCallback(() => {
     if (questions.length < 2) {
@@ -490,16 +715,16 @@ export default function ExamBuilder() {
     }
   }, []);
 
-  const handleExportPDF = useCallback(async () => {
+  const executeExportPDF = useCallback(async () => {
     setExporting(true);
     try { await exportToPDF("exam-preview-content", `${title || "اختبار"}.pdf`); toast.success("تم تصدير PDF بنجاح"); }
     catch { toast.error("حدث خطأ أثناء التصدير"); }
     finally { setExporting(false); }
   }, [title]);
 
-  const handlePrint = useCallback(() => { try { printElement("exam-preview-content"); } catch { toast.error("حدث خطأ"); } }, []);
+  const executePrint = useCallback(() => { try { printElement("exam-preview-content"); } catch { toast.error("حدث خطأ"); } }, []);
 
-  const handleShareOnlineExam = useCallback(async () => {
+  const executeShareOnlineExam = useCallback(async () => {
     if (!isAuthenticated) {
       toast.error("سجّل الدخول أولاً لإنشاء رابط اختبار إلكتروني");
       return;
@@ -528,6 +753,38 @@ export default function ExamBuilder() {
       toast.error(error?.message || "تعذر إنشاء رابط الاختبار");
     }
   }, [isAuthenticated, subject, grade, questions, createOnlineExam, title, semester, duration, selectedTheme.id, selectedFont]);
+
+  const handleExportPDF = useCallback(() => {
+    if (examReview.hasWarnings) {
+      setPendingReviewAction("export");
+      return;
+    }
+    void executeExportPDF();
+  }, [examReview.hasWarnings, executeExportPDF]);
+
+  const handlePrint = useCallback(() => {
+    if (examReview.hasWarnings) {
+      setPendingReviewAction("print");
+      return;
+    }
+    executePrint();
+  }, [examReview.hasWarnings, executePrint]);
+
+  const handleShareOnlineExam = useCallback(() => {
+    if (examReview.hasWarnings) {
+      setPendingReviewAction("share");
+      return;
+    }
+    void executeShareOnlineExam();
+  }, [examReview.hasWarnings, executeShareOnlineExam]);
+
+  const confirmPendingReviewAction = useCallback(() => {
+    const action = pendingReviewAction;
+    setPendingReviewAction(null);
+    if (action === "export") void executeExportPDF();
+    else if (action === "print") executePrint();
+    else if (action === "share") void executeShareOnlineExam();
+  }, [pendingReviewAction, executeExportPDF, executePrint, executeShareOnlineExam]);
 
   const filteredExams = useMemo(() => {
     if (!searchQuery.trim()) return exams;
@@ -686,11 +943,22 @@ export default function ExamBuilder() {
           {view === "editor" && (
             <div key="editor">
               <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-                <button onClick={() => setView("list")} className="flex items-center gap-2 text-gray-500 hover:text-gray-700">
+                <button type="button" onClick={() => setView("list")} className="flex items-center gap-2 text-gray-500 hover:text-gray-700">
                   <ArrowLeft className="w-4 h-4" /><span className="text-sm">العودة للقائمة</span>
                 </button>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded-full">{questions.length} سؤال · {totalPoints} درجة</span>
+                  <span className="text-xs text-gray-700 bg-gray-100 px-2.5 py-1 rounded-full font-semibold">
+                    {questions.length} سؤال · {formatExamPointsAr(totalPoints)}
+                    {pointsSummary.essayCount > 0 && ` (موضوعي: ${pointsSummary.objectivePoints} · مقالي: ${pointsSummary.essayPoints})`}
+                  </span>
+                  <span
+                    data-testid="exam-nat-indicator"
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800"
+                    title="يدعم خادم الاختبار الإلكتروني استقبال ما يصل إلى 100 تسليم متزامن في الدقيقة من نفس عنوان معمل المدرسة خلف NAT دون حظر"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    {EXAM_NAT_INDICATOR_LABEL}
+                  </span>
                   <Button onClick={handleAIGenerate} variant="outline" size="sm" disabled={aiLoading}
                     className="gap-1.5 border-purple-200 text-purple-600 hover:bg-purple-50">
                     {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
@@ -702,6 +970,33 @@ export default function ExamBuilder() {
                   </Button>
                 </div>
               </div>
+
+              {examReview.hasWarnings && questions.length > 0 && (
+                <div
+                  role="alert"
+                  data-testid="exam-unanswered-warning"
+                  className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold">
+                        تنبيه مراجعة قبل التصدير أو النشر: يوجد {examReview.unansweredCount} سؤال يحتاج استكمالًا ({examReview.incompleteItems.map(item => `س${item.questionNumber}`).join("، ")}).
+                      </p>
+                      <ul className="mt-1.5 list-disc pr-4 space-y-0.5 text-[11px] text-amber-900">
+                        {examReview.incompleteItems.slice(0, 5).map(item => (
+                          <li key={item.id}>
+                            <strong>س{item.questionNumber}:</strong> {item.reasons.join(" · ")}
+                          </li>
+                        ))}
+                        {examReview.incompleteItems.length > 5 && (
+                          <li>و{examReview.incompleteItems.length - 5} أسئلة أخرى بحاجة للمراجعة.</li>
+                        )}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Theme Selector */}
               <div className="mb-4">
@@ -764,9 +1059,10 @@ export default function ExamBuilder() {
                   const qType = QUESTION_TYPES.find((t) => t.id === q.type);
                   const Icon = qType?.icon || HelpCircle;
                   const color = qType?.color || "#64748b";
+                  const questionWarning = examReview.incompleteItems.find(item => item.id === q.id);
                   return (
-                    <div key={q.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-                      <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100" style={{ backgroundColor: color + "06" }}>
+                    <div key={q.id} className={`bg-white rounded-xl border overflow-hidden ${questionWarning ? "border-amber-300" : "border-gray-200"}`}>
+                      <div className="flex flex-wrap items-center gap-2.5 px-4 py-3 border-b border-gray-100" style={{ backgroundColor: color + "06" }}>
                         <div className="flex flex-col gap-0.5">
                           <button type="button" aria-label="تحريك السؤال للأعلى" onClick={() => moveQuestion(index, "up")} disabled={index === 0} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronUp className="w-3 h-3" /></button>
                           <button type="button" aria-label="تحريك السؤال للأسفل" onClick={() => moveQuestion(index, "down")} disabled={index === questions.length - 1} className="text-gray-400 hover:text-gray-600 disabled:opacity-30"><ChevronDown className="w-3 h-3" /></button>
@@ -774,13 +1070,21 @@ export default function ExamBuilder() {
                         <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ backgroundColor: color + "15" }}>
                           <Icon className="w-4 h-4" style={{ color }} />
                         </div>
-                        <span className="text-xs font-bold text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">س{index + 1}</span>
+                        <span className="text-xs font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">س{index + 1}</span>
                         <span className="text-xs font-medium" style={{ color }}>{qType?.label}</span>
+                        {q.type === "essay" && (
+                          <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                            تصحيح يدوي
+                          </span>
+                        )}
                         <div className="flex-1" />
                         <div className="flex items-center gap-1">
-                          <input type="number" value={q.points} onChange={(e) => updateQuestion(q.id, "points", parseInt(e.target.value) || 1)} min={1}
-                            className="w-12 px-1 py-0.5 rounded border border-gray-200 text-xs text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
-                          <span className="text-[10px] text-gray-400">درجة</span>
+                          <DecimalPointsInput
+                            value={q.points}
+                            ariaLabel={`درجة السؤال ${index + 1}`}
+                            onCommit={(nextPts) => updateQuestion(q.id, "points", nextPts)}
+                          />
+                          <span className="text-[10px] text-gray-500">درجة</span>
                         </div>
                         <button type="button" aria-label="حذف السؤال" onClick={() => removeQuestion(q.id)} className="text-gray-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
                       </div>
@@ -793,12 +1097,16 @@ export default function ExamBuilder() {
                           <div className="space-y-2">
                             {q.options.map((opt, i) => (
                               <div key={i} className="flex items-center gap-2">
-                                <button onClick={() => updateQuestion(q.id, "correctIndex", i)}
-                                  className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${q.correctIndex === i ? "border-green-500 bg-green-500 text-white" : "border-gray-300 text-transparent"}`}>
+                                <button
+                                  type="button"
+                                  aria-label={`تحديد الخيار ${getArabicMcqLabel(i)} كإجابة صحيحة`}
+                                  onClick={() => updateQuestion(q.id, "correctIndex", i)}
+                                  className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${q.correctIndex === i ? "border-green-500 bg-green-500 text-white" : "border-gray-300 text-transparent"}`}
+                                >
                                   <CheckCircle2 className="w-3 h-3" />
                                 </button>
-                                <span className="text-xs text-gray-400 w-4">{String.fromCharCode(1571 + i)}</span>
-                                <input type="text" value={opt} onChange={(e) => updateOption(q.id, i, e.target.value)} placeholder={`الخيار ${i + 1}`}
+                                <span className="text-xs font-bold text-slate-600 w-5 text-center">{getArabicMcqLabel(i)}</span>
+                                <input type="text" value={opt} onChange={(e) => updateOption(q.id, i, e.target.value)} placeholder={`الخيار (${getArabicMcqLabel(i)})`}
                                   className="flex-1 px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
                               </div>
                             ))}
@@ -808,7 +1116,7 @@ export default function ExamBuilder() {
                         {q.type === "true-false" && (
                           <div className="flex gap-3">
                             {["صح", "خطأ"].map((opt) => (
-                              <button key={opt} onClick={() => updateQuestion(q.id, "correctAnswer", opt)}
+                              <button key={opt} type="button" onClick={() => updateQuestion(q.id, "correctAnswer", opt)}
                                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
                                   q.correctAnswer === opt
                                     ? opt === "صح" ? "bg-green-100 text-green-700 border border-green-300" : "bg-red-100 text-red-700 border border-red-300"
@@ -822,7 +1130,7 @@ export default function ExamBuilder() {
 
                         {q.type === "fill-blank" && (
                           <div>
-                            <label className="block text-[10px] text-gray-400 mb-1">الإجابة الصحيحة:</label>
+                            <label className="block text-[10px] text-gray-500 mb-1">الإجابة الصحيحة:</label>
                             <input type="text" value={q.correctAnswer || ""} onChange={(e) => updateQuestion(q.id, "correctAnswer", e.target.value)} placeholder="الإجابة..."
                               className="w-full px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" />
                           </div>
@@ -830,10 +1138,17 @@ export default function ExamBuilder() {
 
                         {q.type === "essay" && (
                           <div>
-                            <label className="block text-[10px] text-gray-400 mb-1">نموذج الإجابة (اختياري):</label>
-                            <textarea value={q.correctAnswer || ""} onChange={(e) => updateQuestion(q.id, "correctAnswer", e.target.value)} placeholder="نموذج الإجابة..."
+                            <label className="block text-[10px] text-gray-500 mb-1">نموذج الإجابة ومعيار التصحيح اليدوي (مُوصى به قبل التصدير):</label>
+                            <textarea value={q.correctAnswer || ""} onChange={(e) => updateQuestion(q.id, "correctAnswer", e.target.value)} placeholder="اكتب عناصر الإجابة النموذجية وتوزيع الدرجة الجزئية (مثل: 0.5 للفكرة، 1 للتعليل)..."
                               rows={2} className="w-full px-2 py-1.5 rounded-md border border-gray-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 resize-y" />
                           </div>
+                        )}
+
+                        {questionWarning && (
+                          <p className="mt-2.5 flex items-center gap-1.5 text-[11px] font-bold text-amber-800">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            <span>{questionWarning.reasons.join(" · ")}</span>
+                          </p>
                         )}
                       </div>
                     </div>
@@ -848,7 +1163,7 @@ export default function ExamBuilder() {
                   {QUESTION_TYPES.map((qt) => {
                     const Icon = qt.icon;
                     return (
-                      <button key={qt.id} onClick={() => addQuestion(qt.id)}
+                      <button key={qt.id} type="button" onClick={() => addQuestion(qt.id)}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 hover:border-gray-300 transition-colors"
                         style={{ color: qt.color }}>
                         <Icon className="w-3.5 h-3.5" /> {qt.label}
@@ -865,11 +1180,14 @@ export default function ExamBuilder() {
             <div key="preview"
               className={fullscreen ? "fixed inset-0 z-50 bg-gray-100 overflow-auto" : ""}>
               <div className={`bg-white border-b border-gray-200 ${fullscreen ? "sticky top-0 z-10 shadow-sm" : "rounded-t-xl border border-gray-200"}`}>
-                <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 gap-2">
+                <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 gap-2 flex-wrap">
                   <div className="flex items-center gap-2 sm:gap-3">
                     <button type="button" aria-label="العودة للمحرر" onClick={() => { setView("editor"); setFullscreen(false); }} className="text-gray-400 hover:text-gray-600"><ArrowLeft className="w-5 h-5" /></button>
                     <Eye className="w-4 h-4 text-teal-500 hidden sm:block" />
                     <span className="text-xs sm:text-sm font-semibold text-gray-800" style={{ fontFamily: "'Tajawal', sans-serif" }}>معاينة الاختبار</span>
+                    <span className="hidden lg:inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                      <ShieldCheck className="h-3 w-3" /> {EXAM_NAT_INDICATOR_LABEL}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1.5 sm:gap-2">
                     <Button size="sm" variant="outline" onClick={handleGenerateFourVersions} className="gap-1 text-xs h-8 sm:h-9 border-emerald-200 text-emerald-800 hover:bg-emerald-50">
@@ -891,6 +1209,21 @@ export default function ExamBuilder() {
                     </Button>
                   </div>
                 </div>
+                {examReview.hasWarnings && questions.length > 0 && (
+                  <div role="alert" className="mx-3 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 sm:mx-4">
+                    <span className="inline-flex items-center gap-1.5 font-bold">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                      يوجد {examReview.unansweredCount} سؤال يحتاج مراجعة قبل التصدير أو النشر ({examReview.incompleteItems.map(i => `س${i.questionNumber}`).join("، ")}).
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => { setView("editor"); setFullscreen(false); }}
+                      className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      العودة لمراجعة الأسئلة
+                    </button>
+                  </div>
+                )}
                 {antiCheatVersions && (
                   <div className="mx-3 mb-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 sm:mx-4">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -951,7 +1284,7 @@ export default function ExamBuilder() {
                 {shareUrl && (
                   <div className="mx-3 mb-3 flex flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2.5 sm:mx-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-blue-800">رابط الاختبار الإلكتروني</p>
+                      <p className="text-[11px] font-semibold text-blue-800">رابط الاختبار الإلكتروني ({EXAM_NAT_INDICATOR_LABEL})</p>
                       <p className="truncate text-[10px] text-blue-700" dir="ltr">{shareUrl}</p>
                     </div>
                     <Button size="sm" variant="outline" className="h-7 shrink-0 gap-1 text-xs border-blue-300 text-blue-700" onClick={() => { navigator.clipboard.writeText(shareUrl); toast.success("تم نسخ الرابط"); }}>
@@ -1031,6 +1364,46 @@ export default function ExamBuilder() {
           )}
         </>
       </main>
+
+      <AlertDialog open={pendingReviewAction !== null} onOpenChange={(open) => { if (!open) setPendingReviewAction(null); }}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader className="text-right sm:text-right">
+            <AlertDialogTitle>تنبيه: توجد أسئلة غير مكتملة أو بلا إجابة نموذجية</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-xs leading-6 text-slate-600">
+                <p>
+                  تم رصد <strong>{examReview.unansweredCount}</strong> سؤال بحاجة إلى مراجعة قبل{" "}
+                  {pendingReviewAction === "share" ? "نشر الاختبار الإلكتروني" : pendingReviewAction === "print" ? "الطباعة" : "تصدير PDF"}:
+                </p>
+                <ul className="max-h-40 overflow-auto list-disc pr-4 space-y-1 text-slate-700">
+                  {examReview.incompleteItems.map(item => (
+                    <li key={item.id}>
+                      <strong>س{item.questionNumber}:</strong> {item.reasons.join(" · ")}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="sm:justify-start gap-2">
+            <AlertDialogCancel
+              onClick={() => {
+                setPendingReviewAction(null);
+                setView("editor");
+                setFullscreen(false);
+              }}
+            >
+              العودة لمراجعة الأسئلة
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmPendingReviewAction}
+              className="bg-amber-700 text-white hover:bg-amber-800"
+            >
+              المتابعة رغم التنبيهات
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

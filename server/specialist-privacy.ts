@@ -9,12 +9,16 @@ import { SchoolModuleAccessError } from "./school-modules-db";
 export type SpecialistMinorModuleCode =
   | "BEH-CASE"
   | "HEALTH-NOTICE"
+  | "SCH-HEALTH"
+  | "SCH-HEALTH-CASE"
   | "OBS-CHILD"
   | "SPED-IEP";
 
 export const SPECIALIST_MINOR_MODULE_CODES = new Set<string>([
   "BEH-CASE",
   "HEALTH-NOTICE",
+  "SCH-HEALTH",
+  "SCH-HEALTH-CASE",
   "OBS-CHILD",
   "SPED-IEP",
 ]);
@@ -24,6 +28,8 @@ export const SPECIALIST_MODULE_ROLE_PACKS: Readonly<
 > = {
   "BEH-CASE": ["counselor-student", "counselor-health", "deputy-student"],
   "HEALTH-NOTICE": ["counselor-health", "counselor-student", "deputy-student"],
+  "SCH-HEALTH": ["counselor-health", "counselor-student", "deputy-student"],
+  "SCH-HEALTH-CASE": ["counselor-health", "counselor-student", "deputy-student"],
   "OBS-CHILD": ["kindergarten-teacher", "special-ed-teacher"],
   "SPED-IEP": ["special-ed-teacher"],
 };
@@ -37,6 +43,311 @@ export const SYNTHETIC_SPECIALIST_OPEN_ID_PACKS: Readonly<
   "sahl-open-u-kg": ["kindergarten-teacher"],
   "sahl-open-u-sped": ["special-ed-teacher"],
 };
+
+export class SpecialistPrivacyForbiddenError extends SchoolModuleAccessError {
+  readonly statusCode = 403 as const;
+  readonly code = "FORBIDDEN" as const;
+  readonly moduleCode: string | null;
+
+  constructor(message: string, moduleCode: string | null = null) {
+    super(message);
+    this.name = "SpecialistPrivacyForbiddenError";
+    this.moduleCode = moduleCode;
+  }
+}
+
+export type SpecialistRecordSensitivity = "standard" | "restricted" | "high_confidential";
+export type SpecialistAccessRequestView = "detail" | "principal_audit" | "teacher_badge";
+export type SpecialistAccessViewMode =
+  | "full_specialist_detail"
+  | "principal_deidentified_audit"
+  | "teacher_non_diagnostic_badge"
+  | "denied";
+
+export type NonDiagnosticPdplBadgeKind =
+  | "health_safety_alert"
+  | "pe_medical_exemption"
+  | "pe_modified_activity"
+  | "classroom_accommodation"
+  | "counselor_followup_flag";
+
+export type NonDiagnosticPdplBadge = {
+  kind: NonDiagnosticPdplBadgeKind;
+  studentAliasCode: string;
+  badgeTextAr: string;
+  safeActionGuidanceAr: string;
+  containsDiagnosis: false;
+  pdplCompliant: true;
+};
+
+export const NON_DIAGNOSTIC_PDPL_BADGE_ALLOWLIST: Readonly<
+  Record<NonDiagnosticPdplBadgeKind, { badgeTextAr: string; defaultGuidanceAr: string }>
+> = {
+  health_safety_alert: {
+    badgeTextAr: "تنبيه سلامة صحي — راجع بطاقة الطوارئ لدى الموجه الصحي",
+    defaultGuidanceAr:
+      "يُراعى متابعة الطالب بصريًا أثناء الأنشطة وإرساله فورًا للعيادة المدرسية مع مرافق عند ظهور أي إرهاق.",
+  },
+  pe_medical_exemption: {
+    badgeTextAr: "إعفاء طبي ساري من المجهود البدني",
+    defaultGuidanceAr:
+      "يُستثنى الطالب من التمارين والمنافسات البدنية المجهدة ويُشرك في دور تنظيمي أو تحكيمي آمن حتى صدور إخلاء من الموجه الصحي.",
+  },
+  pe_modified_activity: {
+    badgeTextAr: "تعديل نشاط بدني مأذون — راجع الموجه الصحي",
+    defaultGuidanceAr:
+      "يُسمح بالمشاركة في الأنشطة البدنية الخفيفة فقط مع فترات راحة وتجنب الإجهاد العالي.",
+  },
+  classroom_accommodation: {
+    badgeTextAr: "تكييف صفي معتمد — راجع خطة الدعم لدى المختص",
+    defaultGuidanceAr:
+      "تطبيق التكييفات الصفية المعتمدة (المقعد الأمامي / وقت إضافي / تعليمات مبسطة) دون الإفصاح عن أي تفاصيل تشخيصية.",
+  },
+  counselor_followup_flag: {
+    badgeTextAr: "متابعة تربوية مأذونة — تواصل مع الموجه الطلابي عند الحاجة",
+    defaultGuidanceAr:
+      "مراعاة الدعم الإيجابي والهدوء الصفي والتنسيق المباشر مع الموجه الطلابي عند ملاحظة أي طارئ.",
+  },
+};
+
+const FORBIDDEN_DIAGNOSIS_TERMS_RE =
+  /(?:ربو|سكري|سكر\s*الدم|صرع|تشنج|فول\s*سوداني|أنيميا\s*الفول|انيميا\s*الفول|سيلياك|هيموفيليا|ثقب\s*(?:في|ب)?القلب|توحد|طيف\s*التوحد|فرط\s*حركة|اكتئاب|اضطراب\s*نفسي|سرطان|asthma|diabetes|epilepsy|seizure|peanut|anaphylaxis|celiac|hemophilia|autism|adhd|depression|bipolar|schizophrenia)/i;
+
+export function assertNoMedicalDiagnosisLeak(text: string): void {
+  if (FORBIDDEN_DIAGNOSIS_TERMS_RE.test(text)) {
+    throw new SpecialistPrivacyForbiddenError(
+      "PDPL: يُحظر تضمين أي لفظ طبي أو تشخيصي في شارة السلامة الموجهة للمعلمين",
+    );
+  }
+}
+
+export function buildNonDiagnosticPdplBadge(input: {
+  kind: NonDiagnosticPdplBadgeKind;
+  studentAliasCode: string;
+  customSafeGuidanceAr?: string | null;
+}): NonDiagnosticPdplBadge {
+  const allowlisted = NON_DIAGNOSTIC_PDPL_BADGE_ALLOWLIST[input.kind];
+  const alias = input.studentAliasCode.trim();
+  const safeGuidance = input.customSafeGuidanceAr?.trim() || allowlisted.defaultGuidanceAr;
+  assertNoMedicalDiagnosisLeak(allowlisted.badgeTextAr);
+  assertNoMedicalDiagnosisLeak(safeGuidance);
+  assertNoMedicalDiagnosisLeak(alias);
+  return {
+    kind: input.kind,
+    studentAliasCode: alias,
+    badgeTextAr: allowlisted.badgeTextAr,
+    safeActionGuidanceAr: safeGuidance,
+    containsDiagnosis: false,
+    pdplCompliant: true,
+  };
+}
+
+export type SpecialistPrivacyEvaluationInput = {
+  orgRole: string | null | undefined;
+  membershipActive: boolean;
+  moduleCode: SpecialistMinorModuleCode;
+  sensitivity?: SpecialistRecordSensitivity;
+  requestedView: SpecialistAccessRequestView;
+  activeRolePackIds: readonly string[];
+  revokedOrExpiredRolePackIds?: readonly string[];
+  isRecordCreator?: boolean;
+  isAssignedSpecialist?: boolean;
+  studentAliasCode?: string;
+  teacherBadgeKind?: NonDiagnosticPdplBadgeKind;
+};
+
+export type SpecialistPrivacyEvaluationResult = {
+  allowed: boolean;
+  httpStatus: 200 | 403;
+  code: "OK" | "FORBIDDEN";
+  viewMode: SpecialistAccessViewMode;
+  moduleCode: SpecialistMinorModuleCode;
+  sensitivity: SpecialistRecordSensitivity;
+  reason:
+    | "authorized_active_specialist"
+    | "authorized_principal_deidentified_audit"
+    | "authorized_teacher_non_diagnostic_badge"
+    | "inactive_membership"
+    | "revoked_specialist_assignment"
+    | "unauthorized_general_role"
+    | "principal_cannot_read_clinical_detail";
+  messageAr: string;
+  redactedFields?: readonly string[];
+  nonDiagnosticBadge?: NonDiagnosticPdplBadge;
+};
+
+const PRINCIPAL_AUDIT_PACKS = new Set([
+  "principal",
+  "vice-principal",
+  "deputy-student",
+  "deputy-educational",
+  "deputy-school-affairs",
+]);
+
+/**
+ * Pure strict PDPL / role-based & record-sensitivity guard (`LOG-08`):
+ * - Confidential details (`BEH-CASE`, `SCH-HEALTH`, `HEALTH-NOTICE`, `SPED-IEP`, `OBS-CHILD`)
+ *   require an ACTIVE matching specialist role pack.
+ * - Revoked/expired specialists are DENIED (`403 FORBIDDEN`) EVEN IF `isRecordCreator === true`!
+ * - General teachers/staff NEVER receive confidential details (`403 FORBIDDEN`), and receive
+ *   ONLY allowlisted non-diagnostic PDPL badges via `requestedView: "teacher_badge"`.
+ * - Principals (`owner`/`admin`) receive de-identified audit summaries via `principal_audit`
+ *   without raw clinical notes/diagnoses.
+ */
+export function evaluateSpecialistRecordPrivacyAccess(
+  input: SpecialistPrivacyEvaluationInput,
+): SpecialistPrivacyEvaluationResult {
+  const sensitivity: SpecialistRecordSensitivity = input.sensitivity ?? "high_confidential";
+  if (!input.membershipActive) {
+    return {
+      allowed: false,
+      httpStatus: 403,
+      code: "FORBIDDEN",
+      viewMode: "denied",
+      moduleCode: input.moduleCode,
+      sensitivity,
+      reason: "inactive_membership",
+      messageAr: "PDPL: لا تملك عضوية نشطة في هذه المدرسة للوصول إلى السجل",
+    };
+  }
+
+  const allowedPacks = SPECIALIST_MODULE_ROLE_PACKS[input.moduleCode] ?? [];
+  const hasActiveSpecialistPack = input.activeRolePackIds.some(pack =>
+    allowedPacks.includes(pack),
+  );
+  const hadRevokedSpecialistPack = (input.revokedOrExpiredRolePackIds ?? []).some(pack =>
+    allowedPacks.includes(pack),
+  );
+
+  if (input.requestedView === "detail") {
+    if (hasActiveSpecialistPack) {
+      return {
+        allowed: true,
+        httpStatus: 200,
+        code: "OK",
+        viewMode: "full_specialist_detail",
+        moduleCode: input.moduleCode,
+        sensitivity,
+        reason: "authorized_active_specialist",
+        messageAr: "وصول مصرح به للمختص المكلف ساري الصلاحية",
+      };
+    }
+
+    if (hadRevokedSpecialistPack || input.isRecordCreator || input.isAssignedSpecialist) {
+      return {
+        allowed: false,
+        httpStatus: 403,
+        code: "FORBIDDEN",
+        viewMode: "denied",
+        moduleCode: input.moduleCode,
+        sensitivity,
+        reason: "revoked_specialist_assignment",
+        messageAr:
+          "PDPL: انتهى أو أُلغي تكليفك التخصصي؛ يُحظر الاطلاع على تفاصيل سجل القاصر حتى لو كنت منشئ السجل سابقًا",
+      };
+    }
+
+    if (input.orgRole === "owner" || input.orgRole === "admin") {
+      return {
+        allowed: false,
+        httpStatus: 403,
+        code: "FORBIDDEN",
+        viewMode: "denied",
+        moduleCode: input.moduleCode,
+        sensitivity,
+        reason: "principal_cannot_read_clinical_detail",
+        messageAr:
+          "PDPL: يقتصر وصول القيادة المدرسية على الملخص الإحصائي والتدقيقي المنزوع الهوية؛ التفاصيل السرية محصورة بالمختص المكلف",
+      };
+    }
+
+    return {
+      allowed: false,
+      httpStatus: 403,
+      code: "FORBIDDEN",
+      viewMode: "denied",
+      moduleCode: input.moduleCode,
+      sensitivity,
+      reason: "unauthorized_general_role",
+      messageAr:
+        "PDPL: الاطلاع على السجلات السرية للقاصرين محصور بالمختصين المكلفين فقط (403)",
+    };
+  }
+
+  if (input.requestedView === "principal_audit") {
+    const isPrincipalOrDeputy =
+      input.orgRole === "owner" ||
+      input.orgRole === "admin" ||
+      input.activeRolePackIds.some(pack => PRINCIPAL_AUDIT_PACKS.has(pack));
+    if (!isPrincipalOrDeputy) {
+      return {
+        allowed: false,
+        httpStatus: 403,
+        code: "FORBIDDEN",
+        viewMode: "denied",
+        moduleCode: input.moduleCode,
+        sensitivity,
+        reason: "unauthorized_general_role",
+        messageAr: "PDPL: عرض الملخص التدقيقي المنزوع الهوية متاح لقيادة المدرسة فقط",
+      };
+    }
+    return {
+      allowed: true,
+      httpStatus: 200,
+      code: "OK",
+      viewMode: "principal_deidentified_audit",
+      moduleCode: input.moduleCode,
+      sensitivity,
+      reason: "authorized_principal_deidentified_audit",
+      messageAr: "عرض تدقيقي إحصائي منزوع الهوية والتشخيص لقيادة المدرسة",
+      redactedFields: [
+        "studentLegalName",
+        "nationalId",
+        "diagnosis",
+        "clinicalNotes",
+        "sessionNotes",
+        "medicationName",
+        "guardianPhone",
+        "iepMedicalDetails",
+      ],
+    };
+  }
+
+  // requestedView === "teacher_badge" — strictly non-diagnostic PDPL safety/accommodation badge
+  const defaultKindByModule: Record<SpecialistMinorModuleCode, NonDiagnosticPdplBadgeKind> = {
+    "SCH-HEALTH": "health_safety_alert",
+    "SCH-HEALTH-CASE": "health_safety_alert",
+    "HEALTH-NOTICE": "health_safety_alert",
+    "SPED-IEP": "classroom_accommodation",
+    "OBS-CHILD": "classroom_accommodation",
+    "BEH-CASE": "counselor_followup_flag",
+  };
+  const badge = buildNonDiagnosticPdplBadge({
+    kind: input.teacherBadgeKind ?? defaultKindByModule[input.moduleCode],
+    studentAliasCode: input.studentAliasCode ?? "STU-ANON",
+  });
+  return {
+    allowed: true,
+    httpStatus: 200,
+    code: "OK",
+    viewMode: "teacher_non_diagnostic_badge",
+    moduleCode: input.moduleCode,
+    sensitivity,
+    reason: "authorized_teacher_non_diagnostic_badge",
+    messageAr: "شارة سلامة/تكييف غير تشخيصية مطابقة لنظام حماية البيانات الشخصية (PDPL)",
+    nonDiagnosticBadge: badge,
+  };
+}
+
+export function assertSpecialistRecordPrivacyAccess(
+  input: SpecialistPrivacyEvaluationInput,
+): SpecialistPrivacyEvaluationResult {
+  const result = evaluateSpecialistRecordPrivacyAccess(input);
+  if (!result.allowed) {
+    throw new SpecialistPrivacyForbiddenError(result.messageAr, input.moduleCode);
+  }
+  return result;
+}
 
 type DbInstance = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type DbTransaction = Parameters<Parameters<DbInstance["transaction"]>[0]>[0];
@@ -82,8 +393,9 @@ export async function assertMinorPrivacyScope(
 ) {
   const actorUserId = ctx.userId ?? ctx.user?.id;
   if (!actorUserId || !Number.isInteger(actorUserId) || actorUserId <= 0) {
-    throw new SchoolModuleAccessError(
+    throw new SpecialistPrivacyForbiddenError(
       "PDPL: يتطلب الوصول إلى السجلات السرية للقاصرين هوية مستخدم موثقة",
+      recordOrTarget.moduleCode ?? null,
     );
   }
 
@@ -98,7 +410,10 @@ export async function assertMinorPrivacyScope(
     .where(eq(organizations.id, recordOrTarget.organizationId))
     .limit(1);
   if (!org || org.status !== "active") {
-    throw new SchoolModuleAccessError("PDPL: المدرسة غير موجودة أو غير نشطة");
+    throw new SpecialistPrivacyForbiddenError(
+      "PDPL: المدرسة غير موجودة أو غير نشطة",
+      recordOrTarget.moduleCode ?? null,
+    );
   }
 
   const [membership] = await db
@@ -113,8 +428,9 @@ export async function assertMinorPrivacyScope(
     )
     .limit(1);
   if (!membership) {
-    throw new SchoolModuleAccessError(
+    throw new SpecialistPrivacyForbiddenError(
       "PDPL: لا تملك عضوية نشطة في هذه المدرسة للوصول إلى سجل القاصر",
+      recordOrTarget.moduleCode ?? null,
     );
   }
 
@@ -122,18 +438,17 @@ export async function assertMinorPrivacyScope(
     ...(recordOrTarget.accessUserIds ?? []),
     ...(recordOrTarget.accessUserIdsJson ?? []),
   ]);
-
-  if (
+  const isExplicitRecordScope =
     recordOrTarget.creatorUserId === actorUserId ||
     recordOrTarget.assignedSpecialistUserId === actorUserId ||
-    explicitAccessIds.has(actorUserId)
-  ) {
-    return { organizationId: org.id, membership, authorizedBy: "explicit_record_scope" as const };
-  }
+    explicitAccessIds.has(actorUserId);
 
   const allowedPacks = resolveAllowedPacksForModule(recordOrTarget.moduleCode);
   const now = new Date();
 
+  // LOG-08 FIX: ALWAYS check active specialist work_assignments FIRST before honoring
+  // explicit_record_scope (`creatorUserId`/`assignedSpecialistUserId`/`accessUserIdsJson`).
+  // A former specialist whose specialist assignment was revoked/expired MUST receive 403!
   const allAssignmentsInOrg = await db
     .select()
     .from(workAssignments)
@@ -167,8 +482,11 @@ export async function assertMinorPrivacyScope(
     });
 
     if (!matchedAssignment) {
-      throw new SchoolModuleAccessError(
-        "PDPL: نطاق التكليف المدرسي لا يخولك الاطلاع على هذا السجل السري للقاصر",
+      throw new SpecialistPrivacyForbiddenError(
+        isExplicitRecordScope
+          ? "PDPL: انتهى أو أُلغي تكليفك التخصصي؛ لا يمكنك الاطلاع على السجل السري للقاصر حتى لو كنت منشئه"
+          : "PDPL: نطاق التكليف المدرسي لا يخولك الاطلاع على هذا السجل السري للقاصر",
+        recordOrTarget.moduleCode ?? null,
       );
     }
 
@@ -176,7 +494,9 @@ export async function assertMinorPrivacyScope(
       organizationId: org.id,
       membership,
       assignment: matchedAssignment,
-      authorizedBy: "work_assignment" as const,
+      authorizedBy: isExplicitRecordScope
+        ? ("explicit_record_scope" as const)
+        : ("work_assignment" as const),
     };
   }
 
@@ -202,8 +522,11 @@ export async function assertMinorPrivacyScope(
     }
   }
 
-  throw new SchoolModuleAccessError(
-    "PDPL: الاطلاع على السجلات السرية للقاصرين محصور بالمختصين المكلفين فقط",
+  throw new SpecialistPrivacyForbiddenError(
+    isExplicitRecordScope
+      ? "PDPL: انتهى أو أُلغي تكليفك التخصصي؛ يُحظر الوصول إلى السجلات السرية للقاصرين حتى لو كنت منشئ السجل"
+      : "PDPL: الاطلاع على السجلات السرية للقاصرين محصور بالمختصين المكلفين فقط",
+    recordOrTarget.moduleCode ?? null,
   );
 }
 

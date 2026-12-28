@@ -1,6 +1,6 @@
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
-import { AUTH_SESSION_TTL_MS, isOAuthConfigured } from "./_core/env";
+import { AUTH_SESSION_TTL_MS, ENV, isOAuthConfigured } from "./_core/env";
 import { sdk } from "./_core/sdk";
 import {
   authenticateStandaloneUser,
@@ -43,6 +43,7 @@ import {
   MAX_ONLINE_EXAM_QUESTIONS,
 } from "./online-exam-admission";
 import {
+  getDb,
   createPortfolio, updatePortfolio, getPortfoliosByUser, getPortfolioById, deletePortfolio,
   getAllPortfolios, reviewPortfolio,
   getFilesByPortfolio, deleteUploadedFile,
@@ -61,9 +62,97 @@ import {
   optionalSafeLegacyImageSchema,
   sanitizeCriteriaDataForShareView,
 } from "./legacy-input-validation";
+import {
+  CertificateAuthorizationError,
+  CertificateLifecycleError,
+  CertificateNotFoundError,
+  exportCertificateDocument,
+  issueSingleCertificate,
+  liveCertificateRegistry,
+  reissueIssuedCertificateAuthorized,
+  revokeIssuedCertificate,
+  runResumableCertificateBatch,
+  validateCertificateBatchRows,
+  verifyCertificateByToken,
+  type CertificateDraftState,
+} from "./certificate-lifecycle";
+import {
+  AccountAccessError,
+  AccountConflictError,
+  AccountValidationError,
+  revokeAllUserSessionsForSharedDevice,
+  transferOwnershipForUser,
+} from "./account-db";
+import {
+  consumeStudentExamAttempt,
+  generateStudentExamAccessCode,
+  getPublicSurveyView,
+  issuePublicSurveyTokenAuthorized,
+  liveStudentExamTokenStore,
+  PublicSurveyAccessError,
+  PublicSurveyConflictError,
+  PublicSurveyNotFoundError,
+  PublicSurveyValidationError,
+  revokePublicSurveyTokenAuthorized,
+  StudentExamTokenAccessError,
+  StudentExamTokenValidationError,
+  validateAndRecordPublicSurveySubmission,
+  validateStudentExamAccessCode,
+} from "./public-output-service";
+import {
+  computeAlternativeImprovementPlan,
+  computeEtecDelta,
+  computeEtecEstimatedScore100,
+  evaluateEtecCompliance8,
+  ETEC_2026_ED2_FRAMEWORK_ID,
+  ETEC_HISTORICAL_1447_V1_FRAMEWORK_ID,
+} from "../shared/self-evaluation";
+import {
+  computeCycleEtec2026EvaluationForUser,
+  getEtec2026TracksCatalog,
+  SelfEvaluationAccessError,
+  SelfEvaluationConflictError,
+} from "./self-evaluation-db";
+import {
+  assertSpecialistRecordPrivacyAccess,
+  buildNonDiagnosticPdplBadge,
+  SpecialistPrivacyForbiddenError,
+} from "./specialist-privacy";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
+const certificateVerifyLimiter = createPublicOutputRateLimiter();
+const studentExamCodeLimiter = createPublicOutputRateLimiter();
+const publicSurveyLimiter = createPublicOutputRateLimiter();
+
+/**
+ * Blocker 3 fix: NEVER trust client-supplied `baseOrigin` URLs for certificate QR/verification links.
+ * Always resolve strictly from server-configured deployment origin (`ENV.appPublicOrigin`).
+ */
+function resolveServerCertificateBaseOrigin(): string {
+  const candidates = [
+    process.env.SERS_PUBLIC_VERIFICATION_ORIGIN,
+    process.env.APP_PUBLIC_ORIGIN,
+    ENV.appPublicOrigin,
+  ];
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== "string" || !raw.trim()) continue;
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol === "https:") return parsed.origin;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        parsed.protocol === "http:" &&
+        (host === "127.0.0.1" || host === "localhost" || host === "::1")
+      ) {
+        return parsed.origin;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return "https://sers.edu.sa";
+}
 const LEGACY_SHARE_UNAVAILABLE_ERROR = "الرابط غير صالح أو منتهي الصلاحية";
 const hashShareAccessCode = hashProtectedOutputPassword;
 
@@ -281,6 +370,28 @@ export const appRouter = router({
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return { success: true } as const;
     }),
+    revokeAllSessions: protectedProcedure
+      .input(z.object({ reason: z.string().trim().max(250).optional() }).optional())
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const result = await revokeAllUserSessionsForSharedDevice(ctx.user.id, {
+            reason: input?.reason,
+          });
+          if (ctx.res && typeof ctx.res.clearCookie === "function") {
+            const cookieOptions = getSessionCookieOptions(ctx.req);
+            ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+          }
+          return result;
+        } catch (error) {
+          if (error instanceof AccountAccessError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية إنهاء جلسات هذا الحساب" });
+          }
+          if (error instanceof AccountValidationError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
   }),
 
   // ─── Audit Log ────────────────────────────────────────────
@@ -528,6 +639,151 @@ export const appRouter = router({
         const revoked = await deactivateOnlineExam(input.id, ctx.user.id);
         await recordAudit({ actorUserId: ctx.user.id, action: "online_exam.revoked", resourceType: "online_exam", resourceId: input.id });
         return revoked;
+      }),
+
+    // KS-15: No-Account Student Exam Access Token (short code + expiry + attempt cap + zero PII)
+    issueStudentAccessCode: protectedProcedure
+      .input(
+        z.object({
+          examId: z.number().int().positive().optional(),
+          examToken: z.string().trim().min(12).max(128).optional(),
+          title: z.string().trim().min(2).max(200).optional(),
+          expiresInMinutes: z.number().int().min(5).max(10080).default(120),
+          maxAttemptsPerStudent: z.number().int().min(1).max(5).default(1),
+          maxTotalAttempts: z.number().int().min(1).max(2000).default(200),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        const isAdmin = ctx.user.role === "admin";
+        let resolvedExamId = input.examId;
+        let resolvedToken = input.examToken;
+        let resolvedTitle = input.title;
+
+        if (!input.examId && !input.examToken) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "حدد معرف الاختبار أو رمزه لإصدار رمز الدخول" });
+        }
+
+        const db = await getDb();
+        if (input.examId) {
+          const exam = await getOnlineExamById(input.examId);
+          if (!exam || (exam.userId !== ctx.user.id && !isAdmin)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية إصدار رمز دخول لهذا الاختبار" });
+          }
+          resolvedExamId = exam.id;
+          resolvedToken = exam.token;
+          resolvedTitle = resolvedTitle || exam.title;
+        } else if (input.examToken) {
+          // Blocker 5 fix: ALWAYS resolve ownership via examToken so callers cannot mint KS-15 codes for another teacher's exam.
+          const exam = await getOnlineExamByToken(input.examToken);
+          if (exam) {
+            if (exam.userId !== ctx.user.id && !isAdmin) {
+              throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية إصدار رمز دخول لاختبار مملوك لمعلم آخر" });
+            }
+            resolvedExamId = exam.id;
+            resolvedToken = exam.token;
+            resolvedTitle = resolvedTitle || exam.title;
+          } else if (db || ENV.isProduction) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "الاختبار غير موجود أو لا تملك صلاحية إصدار رمز دخول له" });
+          }
+        }
+
+        if (!resolvedToken || !resolvedTitle) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "حدد معرف الاختبار أو رمزه وعنوانه لإصدار رمز الدخول" });
+        }
+        try {
+          const issued = generateStudentExamAccessCode({
+            examId: resolvedExamId,
+            examToken: resolvedToken,
+            issuerUserId: ctx.user.id,
+            isAdmin,
+            title: resolvedTitle,
+            expiresInMinutes: input.expiresInMinutes,
+            maxAttemptsPerStudent: input.maxAttemptsPerStudent,
+            maxTotalAttempts: input.maxTotalAttempts,
+          });
+          await recordAudit({
+            actorUserId: ctx.user.id,
+            action: "online_exam.student_code_issued",
+            resourceType: "online_exam",
+            resourceId: resolvedExamId ?? issued.codeHash.slice(0, 16),
+            metadata: {
+              codeMasked: issued.codeMasked,
+              maxAttemptsPerStudent: issued.maxAttemptsPerStudent,
+              expiresAt: issued.expiresAt,
+            },
+          });
+          return issued;
+        } catch (error) {
+          if (error instanceof StudentExamTokenAccessError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          if (error instanceof StudentExamTokenValidationError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    validateStudentAccessCode: publicProcedure
+      .input(
+        z.object({
+          code: z.string().trim().min(4).max(32),
+          studentSessionKey: z.string().trim().min(4).max(128).optional(),
+        }),
+      )
+      .query(({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        if (!studentExamCodeLimiter.allow(clientIp, input.code)) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "محاولات كثيرة للتحقق من رمز الاختبار؛ حاول لاحقًا" });
+        }
+        return validateStudentExamAccessCode({
+          code: input.code,
+          studentSessionKey: input.studentSessionKey,
+        });
+      }),
+
+    consumeStudentAccessCode: publicProcedure
+      .input(
+        z.object({
+          code: z.string().trim().min(4).max(32),
+          studentSessionKey: z.string().trim().min(4).max(128),
+        }),
+      )
+      .mutation(({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        if (!studentExamCodeLimiter.allow(clientIp, input.code)) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "محاولات كثيرة لبدء الاختبار؛ حاول لاحقًا" });
+        }
+        try {
+          return consumeStudentExamAttempt({
+            code: input.code,
+            studentSessionKey: input.studentSessionKey,
+          });
+        } catch (error) {
+          if (error instanceof StudentExamTokenValidationError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    revokeStudentAccessCode: protectedProcedure
+      .input(
+        z.object({
+          code: z.string().trim().min(4).max(32).optional(),
+          codeHash: z.string().trim().min(16).max(128).optional(),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        const revoked = liveStudentExamTokenStore.revoke({
+          code: input.code,
+          codeHash: input.codeHash,
+          issuerUserId: ctx.user.role === "admin" ? undefined : ctx.user.id,
+        });
+        if (!revoked) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "رمز دخول الاختبار غير موجود أو لا تملك صلاحية إيقافه" });
+        }
+        return { revoked: true as const };
       }),
   }),
 
@@ -1019,6 +1275,731 @@ export const appRouter = router({
       const content = boundedAiText(aiResponseContent(response));
       return { content, success: content.length > 0 };
     }),
+  }),
+
+  // ─── ETEC 2026 Edition 2 (v2) — 49 / 50 / 52 + Learner Rights 1-5 + Compliance-8 ───
+  etec2026: router({
+    tracks: protectedProcedure.query(() => getEtec2026TracksCatalog()),
+
+    estimatedScore100: protectedProcedure
+      .input(
+        z.object({
+          trackKey: z.enum(["public_49", "early_childhood_50", "private_international_52"]),
+          assessments: z.record(
+            z.string(),
+            z.object({
+              level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).nullable(),
+              rationale: z.string().max(3000),
+              evidenceAssetIds: z.array(z.number().int().positive()).max(25).optional(),
+            }),
+          ),
+          compliance8: z
+            .record(
+              z.string(),
+              z.object({
+                status: z.enum(["met", "partial", "not_met"]),
+                evidenceAssetIds: z.array(z.number().int().positive()).max(25).optional(),
+                note: z.string().max(500).optional(),
+              }),
+            )
+            .optional(),
+        }),
+      )
+      .query(({ input }) => computeEtecEstimatedScore100(input)),
+
+    evaluateCompliance8: protectedProcedure
+      .input(
+        z.object({
+          entries: z.record(
+            z.string(),
+            z.object({
+              status: z.enum(["met", "partial", "not_met"]),
+              evidenceAssetIds: z.array(z.number().int().positive()).max(25).optional(),
+              note: z.string().max(500).optional(),
+            }),
+          ),
+        }),
+      )
+      .query(({ input }) => evaluateEtecCompliance8(input.entries)),
+
+    computeDelta: protectedProcedure
+      .input(
+        z.object({
+          previousCycle: z.object({
+            cycleLabel: z.string().trim().min(1).max(160),
+            frameworkVersionId: z.string().trim().min(1).max(64).default(ETEC_HISTORICAL_1447_V1_FRAMEWORK_ID),
+            trackKey: z.enum(["public_49", "early_childhood_50", "private_international_52"]).optional(),
+            schoolCategory: z.enum(["government", "private_international"]).optional(),
+            assessments: z.record(
+              z.string(),
+              z.object({
+                level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).nullable(),
+                rationale: z.string().max(3000).optional(),
+              }),
+            ),
+          }),
+          currentCycle: z.object({
+            cycleLabel: z.string().trim().min(1).max(160),
+            frameworkVersionId: z.string().trim().min(1).max(64).default(ETEC_2026_ED2_FRAMEWORK_ID),
+            trackKey: z.enum(["public_49", "early_childhood_50", "private_international_52"]).optional(),
+            schoolCategory: z.enum(["government", "private_international"]).optional(),
+            assessments: z.record(
+              z.string(),
+              z.object({
+                level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).nullable(),
+                rationale: z.string().max(3000).optional(),
+              }),
+            ),
+          }),
+        }),
+      )
+      .query(({ input }) => computeEtecDelta(input.previousCycle, input.currentCycle)),
+
+    alternativePlan: protectedProcedure
+      .input(
+        z.object({
+          trackKey: z.enum(["public_49", "early_childhood_50", "private_international_52"]),
+          assessments: z.record(
+            z.string(),
+            z.object({
+              level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).nullable(),
+              rationale: z.string().max(3000).optional(),
+            }),
+          ),
+          improvementActions: z
+            .array(
+              z.object({
+                id: z.string().trim().min(1).max(64),
+                indicatorKey: z.string().trim().min(1).max(64),
+                goal: z.string().max(300),
+                action: z.string().max(600),
+                status: z.enum(["planned", "in_progress", "executed_pending_measure", "closed", "extended"]),
+                baseline: z.number().finite().nullable().optional(),
+                target: z.number().finite().nullable().optional(),
+                postMeasure: z.number().finite().nullable().optional(),
+              }),
+            )
+            .max(100)
+            .optional(),
+          compliance8: z
+            .record(
+              z.string(),
+              z.object({
+                status: z.enum(["met", "partial", "not_met"]),
+                evidenceAssetIds: z.array(z.number().int().positive()).max(25).optional(),
+                note: z.string().max(500).optional(),
+              }),
+            )
+            .optional(),
+        }),
+      )
+      .query(({ input }) => computeAlternativeImprovementPlan(input)),
+
+    evaluateCycle: protectedProcedure
+      .input(
+        z.object({
+          workItemId: z.number().int().positive(),
+          trackKey: z.enum(["public_49", "early_childhood_50", "private_international_52"]),
+          previousWorkItemId: z.number().int().positive().optional(),
+          compliance8: z
+            .record(
+              z.string(),
+              z.object({
+                status: z.enum(["met", "partial", "not_met"]),
+                evidenceAssetIds: z.array(z.number().int().positive()).max(25).optional(),
+                note: z.string().max(500).optional(),
+              }),
+            )
+            .optional(),
+        }),
+      )
+      .query(async ({ ctx, input }) => {
+        try {
+          return await computeCycleEtec2026EvaluationForUser(ctx.user.id, input);
+        } catch (error) {
+          if (error instanceof SelfEvaluationAccessError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          if (error instanceof SelfEvaluationConflictError) {
+            throw new TRPCError({ code: "CONFLICT", message: error.message });
+          }
+          throw error;
+        }
+      }),
+  }),
+
+  // ─── Certificates Lifecycle (LOG-22 — Live-Wired server/certificate-lifecycle.ts) ───
+  certificates: router({
+    issueSingle: protectedProcedure
+      .input(
+        z.object({
+          organizationId: z.number().int().positive().optional(),
+          certificateId: z.string().trim().min(1).max(128).optional(),
+          certificateNumber: z.string().trim().min(1).max(128),
+          title: z.string().trim().min(2).max(200).default("شهادة شكر وتقدير"),
+          recipientName: z.string().trim().min(2).max(255),
+          recipientRole: z.string().trim().max(128).optional(),
+          reason: z.string().trim().min(3).max(1000),
+          issuedDate: z.string().trim().min(4).max(32),
+          authorityName: z.string().trim().min(2).max(200),
+          authorityTitle: z.string().trim().min(2).max(128).default("مدير المدرسة"),
+          schoolName: z.string().trim().min(2).max(255),
+          approverHasAuthority: z.boolean().default(true),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        const draft: CertificateDraftState = {
+          certificateId: input.certificateId || `cert-${nanoid(12)}`,
+          certificateNumber: input.certificateNumber,
+          title: input.title,
+          recipientName: input.recipientName,
+          recipientRole: input.recipientRole,
+          reason: input.reason,
+          issuedDate: input.issuedDate,
+          authorityName: input.authorityName,
+          authorityTitle: input.authorityTitle,
+          schoolName: input.schoolName,
+          status: "draft",
+          versionNumber: 1,
+          signatureApproved: false,
+          revokedTokens: [],
+        };
+        const origin = resolveServerCertificateBaseOrigin();
+        try {
+          const { issued, rawToken } = issueSingleCertificate(draft, {
+            approverName: ctx.user.name ?? input.authorityName,
+            approverHasAuthority: input.approverHasAuthority,
+            baseOrigin: origin,
+          });
+          const verificationRecord = liveCertificateRegistry.registerIssued(
+            issued,
+            rawToken,
+            ctx.user.id,
+            {
+              isAdmin: ctx.user.role === "admin",
+              organizationId: input.organizationId ?? null,
+            },
+          );
+          await recordAudit({
+            actorUserId: ctx.user.id,
+            action: "certificate.issued",
+            resourceType: "certificate",
+            resourceId: issued.certificateId,
+            metadata: {
+              certificateNumber: issued.certificateNumber,
+              versionNumber: issued.versionNumber,
+              verificationCode12: verificationRecord.verificationCode12,
+            },
+          });
+          return {
+            issued,
+            rawToken,
+            verificationCode12: verificationRecord.verificationCode12,
+          };
+        } catch (error) {
+          if (error instanceof CertificateAuthorizationError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          if (error instanceof CertificateLifecycleError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    verify: publicProcedure
+      .input(z.object({ tokenOrCode: z.string().trim().min(6).max(160) }))
+      .query(async ({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        if (!certificateVerifyLimiter.allow(clientIp, input.tokenOrCode)) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "محاولات كثيرة للتحقق من الشهادة؛ حاول لاحقًا" });
+        }
+        return verifyCertificateByToken(input.tokenOrCode);
+      }),
+
+    revoke: protectedProcedure
+      .input(
+        z.object({
+          token: z.string().trim().min(6).max(160).optional(),
+          certificateId: z.string().trim().min(2).max(128).optional(),
+          reasonAr: z.string().trim().max(500).optional(),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        if (!input.token && !input.certificateId) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "حدد رمز الشهادة أو معرفها للإبطال" });
+        }
+        try {
+          const result = await revokeIssuedCertificate({
+            token: input.token,
+            certificateId: input.certificateId,
+            reasonAr: input.reasonAr,
+            actorUserId: ctx.user.id,
+            actorRole: ctx.user.role,
+          });
+          if (!result.revoked) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "لم يتم العثور على الشهادة المطلوبة للإبطال" });
+          }
+          await recordAudit({
+            actorUserId: ctx.user.id,
+            action: "certificate.revoked",
+            resourceType: "certificate",
+            resourceId: input.certificateId ?? "by_token",
+            metadata: { reasonAr: input.reasonAr ?? null },
+          });
+          return result;
+        } catch (error) {
+          if (error instanceof CertificateAuthorizationError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    reissue: protectedProcedure
+      .input(
+        z
+          .object({
+            certificateId: z.string().trim().min(1).max(128).optional(),
+            token: z.string().trim().min(6).max(160).optional(),
+            patch: z.object({
+              title: z.string().trim().min(1).max(200).optional(),
+              recipientName: z.string().trim().min(1).max(255).optional(),
+              recipientRole: z.string().trim().max(128).optional(),
+              reason: z.string().trim().min(1).max(1000).optional(),
+              issuedDate: z.string().trim().min(4).max(32).optional(),
+              certificateNumber: z.string().trim().min(1).max(128).optional(),
+              authorityName: z.string().trim().min(1).max(200).optional(),
+              authorityTitle: z.string().trim().min(1).max(128).optional(),
+              schoolName: z.string().trim().min(1).max(255).optional(),
+            }),
+            approverHasAuthority: z.boolean().default(true),
+          })
+          .refine(
+            v => Boolean(v.certificateId || v.token),
+            "حدد معرف الشهادة أو رمز التحقق المسجل لإعادة الإصدار",
+          ),
+      )
+      .mutation(async ({ ctx, input }) => {
+        const origin = resolveServerCertificateBaseOrigin();
+        try {
+          const outcome = await reissueIssuedCertificateAuthorized({
+            certificateId: input.certificateId,
+            token: input.token,
+            patch: input.patch,
+            approverName: ctx.user.name ?? "إدارة المدرسة",
+            approverHasAuthority: input.approverHasAuthority,
+            baseOrigin: origin,
+            actorUserId: ctx.user.id,
+            actorRole: ctx.user.role,
+          });
+          await recordAudit({
+            actorUserId: ctx.user.id,
+            action: "certificate.reissued",
+            resourceType: "certificate",
+            resourceId: outcome.reissued.certificateId,
+            metadata: {
+              versionNumber: outcome.reissued.versionNumber,
+              previousTokenRevoked: outcome.previousTokenRevoked,
+            },
+          });
+          return outcome;
+        } catch (error) {
+          if (error instanceof CertificateAuthorizationError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          if (error instanceof CertificateNotFoundError) {
+            throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+          }
+          if (error instanceof CertificateLifecycleError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    validateBatch: protectedProcedure
+      .input(
+        z.object({
+          rows: z
+            .array(
+              z.object({
+                rowNumber: z.number().int().positive(),
+                recipientName: z.string().max(255),
+                recipientRole: z.string().max(128).optional(),
+                certificateNumber: z.string().max(128),
+                reason: z.string().max(1000),
+                issuedDate: z.string().max(32),
+                title: z.string().max(200).optional(),
+              }),
+            )
+            .min(1)
+            .max(500),
+        }),
+      )
+      .query(({ input }) => validateCertificateBatchRows(input.rows)),
+
+    runBatch: protectedProcedure
+      .input(
+        z.object({
+          batchId: z.string().trim().min(2).max(128),
+          schoolName: z.string().trim().min(2).max(255),
+          authorityName: z.string().trim().min(2).max(200),
+          authorityTitle: z.string().trim().min(2).max(128),
+          approverHasAuthority: z.boolean().default(true),
+          rows: z
+            .array(
+              z.object({
+                rowNumber: z.number().int().positive(),
+                recipientName: z.string().max(255),
+                recipientRole: z.string().max(128).optional(),
+                certificateNumber: z.string().max(128),
+                reason: z.string().max(1000),
+                issuedDate: z.string().max(32),
+                title: z.string().max(200).optional(),
+              }),
+            )
+            .min(1)
+            .max(200),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        const origin = resolveServerCertificateBaseOrigin();
+        try {
+          const result = await runResumableCertificateBatch({
+            batchId: input.batchId,
+            schoolName: input.schoolName,
+            authorityName: input.authorityName,
+            authorityTitle: input.authorityTitle,
+            approverHasAuthority: input.approverHasAuthority,
+            baseOrigin: origin,
+            rows: input.rows,
+          });
+          await recordAudit({
+            actorUserId: ctx.user.id,
+            action: "certificate.batch_issued",
+            resourceType: "certificate_batch",
+            resourceId: input.batchId,
+            metadata: {
+              totalIssuedInBatch: result.totalIssuedInBatch,
+              failedCount: result.failedRows.length,
+            },
+          });
+          return {
+            checkpoint: result.checkpoint,
+            newlyIssuedCount: result.newlyIssued.length,
+            skippedAlreadyIssuedCount: result.skippedAlreadyIssuedCount,
+            failedRows: result.failedRows,
+            totalIssuedInBatch: result.totalIssuedInBatch,
+          };
+        } catch (error) {
+          if (error instanceof CertificateLifecycleError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    exportDraftPreview: protectedProcedure
+      .input(
+        z.object({
+          certificateId: z.string().trim().min(1).max(128),
+          certificateNumber: z.string().trim().min(1).max(128),
+          title: z.string().trim().min(1).max(200),
+          recipientName: z.string().trim().min(1).max(255),
+          recipientRole: z.string().trim().max(128).optional(),
+          reason: z.string().trim().min(1).max(1000),
+          issuedDate: z.string().trim().min(4).max(32),
+          authorityName: z.string().trim().min(1).max(200),
+          authorityTitle: z.string().trim().min(1).max(128),
+          schoolName: z.string().trim().min(1).max(255),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const rendered = await exportCertificateDocument({
+          ...input,
+          status: "draft",
+          versionNumber: 1,
+          signatureApproved: false,
+          revokedTokens: [],
+        });
+        return {
+          certificateStatus: rendered.certificateStatus,
+          containsVerificationQr: rendered.containsVerificationQr,
+          htmlLength: rendered.html.length,
+          docxByteLength: rendered.docxBuffer.byteLength,
+        };
+      }),
+  }),
+
+  // ─── Governance (Ownership Transfer, Shared-Device Sign-Out, Specialist PDPL) ───
+  governance: router({
+    transferOwnership: protectedProcedure
+      .input(
+        z.object({
+          organizationId: z.number().int().positive(),
+          targetUserId: z.number().int().positive(),
+          demoteCurrentOwnerTo: z.enum(["admin", "member"]).default("admin"),
+          reason: z.string().trim().max(500).optional(),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await transferOwnershipForUser(ctx.user.id, input);
+        } catch (error) {
+          if (error instanceof AccountAccessError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "لا تملك صلاحية نقل ملكية هذه المدرسة" });
+          }
+          if (error instanceof AccountConflictError) {
+            throw new TRPCError({ code: "CONFLICT", message: error.message });
+          }
+          if (error instanceof AccountValidationError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    recoverOrphanOwnership: adminProcedure
+      .input(
+        z.object({
+          organizationId: z.number().int().positive(),
+          targetUserId: z.number().int().positive(),
+          reason: z.string().trim().min(10).max(500),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await transferOwnershipForUser(ctx.user.id, {
+            organizationId: input.organizationId,
+            targetUserId: input.targetUserId,
+            reason: input.reason,
+            isPlatformAdminRecovery: true,
+          });
+        } catch (error) {
+          if (error instanceof AccountAccessError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "المدرسة غير متاحة للاسترداد" });
+          }
+          if (error instanceof AccountConflictError) {
+            throw new TRPCError({ code: "CONFLICT", message: error.message });
+          }
+          if (error instanceof AccountValidationError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    revokeAllUserSessions: protectedProcedure
+      .input(z.object({ reason: z.string().trim().max(250).optional() }).optional())
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const res = await revokeAllUserSessionsForSharedDevice(ctx.user.id, {
+            reason: input?.reason,
+          });
+          if (ctx.res && typeof ctx.res.clearCookie === "function") {
+            const cookieOptions = getSessionCookieOptions(ctx.req);
+            ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+          }
+          return res;
+        } catch (error) {
+          if (error instanceof AccountAccessError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "تعذر إنهاء الجلسات لهذا الحساب" });
+          }
+          throw error;
+        }
+      }),
+
+    /**
+     * Pure PDPL policy simulator / preview helper ONLY (never a data-access authorization oracle).
+     * Real data-access paths MUST enforce DB-backed `assertMinorPrivacyScope` via `domain.schoolModules.specialistPrivacy.verifyMinorScope`.
+     */
+    checkSpecialistPrivacy: protectedProcedure
+      .input(
+        z.object({
+          orgRole: z.enum(["owner", "admin", "reviewer", "member"]),
+          membershipActive: z.boolean().default(true),
+          moduleCode: z.enum([
+            "BEH-CASE",
+            "HEALTH-NOTICE",
+            "SCH-HEALTH",
+            "SCH-HEALTH-CASE",
+            "OBS-CHILD",
+            "SPED-IEP",
+          ]),
+          sensitivity: z.enum(["standard", "restricted", "high_confidential"]).default("high_confidential"),
+          requestedView: z.enum(["detail", "principal_audit", "teacher_badge"]),
+          activeRolePackIds: z.array(z.string().trim().min(1).max(64)).max(20),
+          revokedOrExpiredRolePackIds: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
+          isRecordCreator: z.boolean().optional(),
+          isAssignedSpecialist: z.boolean().optional(),
+          studentAliasCode: z.string().trim().min(1).max(64).optional(),
+          teacherBadgeKind: z
+            .enum([
+              "health_safety_alert",
+              "pe_medical_exemption",
+              "pe_modified_activity",
+              "classroom_accommodation",
+              "counselor_followup_flag",
+            ])
+            .optional(),
+        }),
+      )
+      .query(({ input }) => {
+        try {
+          return {
+            ...assertSpecialistRecordPrivacyAccess(input),
+            advisoryPreviewOnly: true as const,
+            authoritativeDbGate: "assertMinorPrivacyScope" as const,
+          };
+        } catch (error) {
+          if (error instanceof SpecialistPrivacyForbiddenError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    buildPdplTeacherBadge: protectedProcedure
+      .input(
+        z.object({
+          kind: z.enum([
+            "health_safety_alert",
+            "pe_medical_exemption",
+            "pe_modified_activity",
+            "classroom_accommodation",
+            "counselor_followup_flag",
+          ]),
+          studentAliasCode: z.string().trim().min(2).max(64),
+          customSafeGuidanceAr: z.string().trim().max(300).optional(),
+        }),
+      )
+      .query(({ input }) => {
+        try {
+          return buildNonDiagnosticPdplBadge(input);
+        } catch (error) {
+          if (error instanceof SpecialistPrivacyForbiddenError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          throw error;
+        }
+      }),
+  }),
+
+  // ─── Public Anonymous Surveys (LOG-24 / Wave 2 N1 — Parent / Student No-Account Access) ───
+  publicSurvey: router({
+    issueToken: protectedProcedure
+      .input(
+        z.object({
+          pollId: z.number().int().positive(),
+          organizationId: z.number().int().positive(),
+          title: z.string().trim().min(2).max(255),
+          purpose: z.string().trim().max(500).optional(),
+          targetAudience: z.string().trim().max(255).optional(),
+          isAnonymous: z.boolean().default(true),
+          questions: z.array(z.record(z.string(), z.unknown())).max(100).default([]),
+          expiresInDays: z.number().int().min(1).max(90).default(14),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const issued = await issuePublicSurveyTokenAuthorized(
+            ctx.user.id,
+            ctx.user.role,
+            input,
+          );
+          await recordAudit({
+            actorUserId: ctx.user.id,
+            action: "public_survey.token_issued",
+            resourceType: "survey_poll",
+            resourceId: input.pollId,
+            metadata: {
+              organizationId: input.organizationId,
+              isAnonymous: input.isAnonymous,
+              expiresAt: issued.expiresAt,
+            },
+          });
+          return issued;
+        } catch (error) {
+          if (error instanceof PublicSurveyAccessError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          if (error instanceof PublicSurveyNotFoundError) {
+            throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+          }
+          if (error instanceof PublicSurveyValidationError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    view: publicProcedure
+      .input(z.object({ token: z.string().trim().min(8).max(160) }))
+      .query(({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        if (!publicSurveyLimiter.allow(clientIp, input.token)) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "محاولات كثيرة؛ حاول لاحقًا" });
+        }
+        try {
+          return getPublicSurveyView(input.token);
+        } catch (error) {
+          if (error instanceof PublicSurveyNotFoundError) {
+            throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    submit: publicProcedure
+      .input(
+        z.object({
+          token: z.string().trim().min(8).max(160),
+          respondentNonce: z.string().trim().min(8).max(128),
+          score: z.number().finite().min(0).max(100).optional(),
+          answers: z.record(z.string(), z.unknown()),
+        }),
+      )
+      .mutation(async ({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        if (!publicSurveyLimiter.allow(clientIp, input.token)) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "تجاوزت محاولات الإرسال المؤقتة؛ حاول لاحقًا" });
+        }
+        try {
+          return await validateAndRecordPublicSurveySubmission(input);
+        } catch (error) {
+          if (error instanceof PublicSurveyNotFoundError) {
+            throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+          }
+          if (error instanceof PublicSurveyConflictError) {
+            throw new TRPCError({ code: "CONFLICT", message: error.message });
+          }
+          if (error instanceof PublicSurveyValidationError) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+          }
+          throw error;
+        }
+      }),
+
+    revokeToken: protectedProcedure
+      .input(z.object({ token: z.string().trim().min(8).max(160) }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await revokePublicSurveyTokenAuthorized(
+            ctx.user.id,
+            ctx.user.role,
+            input.token,
+          );
+        } catch (error) {
+          if (error instanceof PublicSurveyAccessError) {
+            throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+          }
+          if (error instanceof PublicSurveyNotFoundError) {
+            throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+          }
+          throw error;
+        }
+      }),
   }),
 });
 

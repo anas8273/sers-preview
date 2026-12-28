@@ -17,6 +17,7 @@ import {
   workVersions,
   type AcademicContext,
 } from "../drizzle/domain-core";
+import { authSessions } from "../drizzle/auth";
 import { organizationInvitationTokens } from "../drizzle/school-modules";
 import { auditLogs, users } from "../drizzle/schema";
 import {
@@ -948,3 +949,352 @@ export async function exportAccountDataForUser(userId: number): Promise<AccountD
 
   return bundle;
 }
+
+// ============================================================================
+// LOG-23 / LOG-25 / LOG-27 — Atomic School Ownership Transfer & Shared-Device Revocation
+// ============================================================================
+
+export type OwnershipTransferInput = {
+  organizationId: number;
+  targetUserId: number;
+  demoteCurrentOwnerTo?: "admin" | "member";
+  reason?: string;
+  isPlatformAdminRecovery?: boolean;
+};
+
+export type OwnershipTransferPreconditionMember = {
+  userId: number;
+  role: SchoolRole;
+  status: string;
+  invitationAccepted: boolean;
+};
+
+export function validateOwnershipTransferPreconditions(input: {
+  actorUserId: number;
+  targetUserId: number;
+  demoteCurrentOwnerTo: "admin" | "member";
+  isPlatformAdminRecovery: boolean;
+  reason: string;
+  actorMembership: OwnershipTransferPreconditionMember | null;
+  targetMembership: OwnershipTransferPreconditionMember | null;
+  activeOwnerUserIds: readonly number[];
+}): {
+  projectedActiveOwnerCount: number;
+  willDemoteActor: boolean;
+} {
+  actor(input.actorUserId);
+  actor(input.targetUserId);
+
+  if (!["admin", "member"].includes(input.demoteCurrentOwnerTo)) {
+    throw new AccountValidationError("الدور البديل للمالك السابق يجب أن يكون وكيلًا (admin) أو عضوًا (member)");
+  }
+
+  if (input.isPlatformAdminRecovery) {
+    if (input.reason.trim().length < 10) {
+      throw new AccountValidationError(
+        "يتطلب استرداد ملكية المدرسة عبر مشرف المنصة تدوين سبب أو مرجع رسمي واضح (10 أحرف على الأقل)",
+      );
+    }
+  } else {
+    if (
+      !input.actorMembership ||
+      input.actorMembership.status !== "active" ||
+      input.actorMembership.role !== "owner"
+    ) {
+      throw new AccountAccessError();
+    }
+    if (input.actorUserId === input.targetUserId) {
+      throw new AccountValidationError("لا يمكن نقل ملكية المدرسة إلى نفس الحساب الحالي");
+    }
+  }
+
+  if (!input.targetMembership) {
+    throw new AccountValidationError("المستخدم المستهدف بنقل الملكية ليس عضوًا في هذه المدرسة");
+  }
+  if (input.targetMembership.status !== "active" || !input.targetMembership.invitationAccepted) {
+    throw new AccountConflictError(
+      "لا يمكن نقل الملكية إلا إلى عضو نشط قبل دعوته بالفعل؛ لا يجوز ترك المدرسة بدون مالك نشط",
+    );
+  }
+
+  const willDemoteActor =
+    !input.isPlatformAdminRecovery &&
+    Boolean(
+      input.actorMembership &&
+        input.actorMembership.role === "owner" &&
+        input.actorMembership.status === "active",
+    );
+
+  const nextOwnerSet = new Set<number>(input.activeOwnerUserIds);
+  nextOwnerSet.add(input.targetUserId);
+  if (willDemoteActor) {
+    nextOwnerSet.delete(input.actorUserId);
+  }
+
+  const projectedActiveOwnerCount = nextOwnerSet.size;
+  if (projectedActiveOwnerCount < 1) {
+    throw new AccountConflictError(
+      "عملية مرفوضة: لا يمكن ترك المدرسة يتيمة بدون أي مالك نشط (0 مالكين)",
+    );
+  }
+
+  return {
+    projectedActiveOwnerCount,
+    willDemoteActor,
+  };
+}
+
+function extractAffectedRows(result: unknown): number {
+  const candidate = Array.isArray(result) ? result[0] : result;
+  if (candidate && typeof candidate === "object" && "affectedRows" in candidate) {
+    return Number((candidate as { affectedRows?: number }).affectedRows ?? 0);
+  }
+  return 0;
+}
+
+/**
+ * Atomically transfers school `owner` role to an active school member (`Wave 2 D1` / `LOG-23` / `LOG-25`):
+ * 1. Serializes on the `organizations` row + all active `owner` rows via `FOR UPDATE`.
+ * 2. Promotes `targetUserId` to `owner` BEFORE demoting the previous owner (zero-owner invariant).
+ * 3. Re-verifies inside the transaction that active owners >= 1, rolling back on any anomaly.
+ * 4. Writes an immutable `organization.ownership_transferred` audit log + notifications.
+ */
+export async function transferOwnershipForUser(
+  actorUserId: number,
+  input: OwnershipTransferInput,
+) {
+  actor(actorUserId);
+  actor(input.organizationId);
+  actor(input.targetUserId);
+
+  const demoteTo = input.demoteCurrentOwnerTo ?? "admin";
+  const cleanReason =
+    typeof input.reason === "string"
+      ? input.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 500)
+      : "";
+  const isPlatformAdminRecovery = Boolean(input.isPlatformAdminRecovery);
+
+  const db = await database();
+  return db.transaction(async tx => {
+    const [school] = await tx
+      .select()
+      .from(organizations)
+      .where(eq(organizations.id, input.organizationId))
+      .limit(1)
+      .for("update");
+    if (!school || school.status !== "active") {
+      throw new AccountAccessError();
+    }
+
+    const lockedMembers = await tx
+      .select()
+      .from(memberships)
+      .where(eq(memberships.organizationId, input.organizationId))
+      .for("update");
+
+    const actorMembership =
+      lockedMembers.find(m => m.userId === actorUserId) ?? null;
+    const targetMembership =
+      lockedMembers.find(m => m.userId === input.targetUserId) ?? null;
+    const activeOwnerUserIds = lockedMembers
+      .filter(m => m.role === "owner" && m.status === "active")
+      .map(m => m.userId);
+
+    const check = validateOwnershipTransferPreconditions({
+      actorUserId,
+      targetUserId: input.targetUserId,
+      demoteCurrentOwnerTo: demoteTo,
+      isPlatformAdminRecovery,
+      reason: cleanReason,
+      actorMembership: actorMembership
+        ? {
+            userId: actorMembership.userId,
+            role: actorMembership.role as SchoolRole,
+            status: actorMembership.status,
+            invitationAccepted: Boolean(actorMembership.invitationAccepted),
+          }
+        : null,
+      targetMembership: targetMembership
+        ? {
+            userId: targetMembership.userId,
+            role: targetMembership.role as SchoolRole,
+            status: targetMembership.status,
+            invitationAccepted: Boolean(targetMembership.invitationAccepted),
+          }
+        : null,
+      activeOwnerUserIds,
+    });
+
+    // Step 1: Promote target to `owner` FIRST so active owners count never drops to 0.
+    await tx
+      .update(memberships)
+      .set({ role: "owner", status: "active", leftAt: null })
+      .where(
+        and(
+          eq(memberships.id, targetMembership!.id),
+          eq(memberships.organizationId, input.organizationId),
+        ),
+      );
+
+    // Step 2: Demote previous owner (when not a platform-admin orphan recovery).
+    if (check.willDemoteActor && actorMembership) {
+      await tx
+        .update(memberships)
+        .set({ role: demoteTo })
+        .where(
+          and(
+            eq(memberships.id, actorMembership.id),
+            eq(memberships.organizationId, input.organizationId),
+          ),
+        );
+    }
+
+    // Step 3: Post-swap safety invariant check inside the same transaction.
+    const postOwners = await tx
+      .select({ id: memberships.id, userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.organizationId, input.organizationId),
+          eq(memberships.role, "owner"),
+          eq(memberships.status, "active"),
+        ),
+      )
+      .for("update");
+    if (postOwners.length < 1 || !postOwners.some(o => o.userId === input.targetUserId)) {
+      throw new AccountConflictError(
+        "تعذر إتمام نقل الملكية: انتهاك شرط بقاء مالك نشط واحد على الأقل للمدرسة",
+      );
+    }
+
+    // Step 4: Immutable audit log entry.
+    await tx.insert(auditLogs).values({
+      actorUserId,
+      action: isPlatformAdminRecovery
+        ? "organization.ownership_recovered_by_admin"
+        : "organization.ownership_transferred",
+      resourceType: "organization",
+      resourceId: String(input.organizationId),
+      metadata: {
+        organizationId: input.organizationId,
+        previousOwnerUserId: check.willDemoteActor ? actorUserId : null,
+        newOwnerUserId: input.targetUserId,
+        previousOwnerNewRole: check.willDemoteActor ? demoteTo : null,
+        activeOwnersCountAfterSwap: postOwners.length,
+        isPlatformAdminRecovery,
+        reason: cleanReason || null,
+      },
+    });
+
+    // Step 5: Notify new owner (and previous owner when distinct).
+    const transferStamp = Date.now();
+    await tx.insert(notifications).values({
+      userId: input.targetUserId,
+      type: "organization_ownership_transferred",
+      dedupeKey: `org:${input.organizationId}:owner-to:${input.targetUserId}:${transferStamp}`,
+      title: "تم نقل ملكية المدرسة إلى حسابك",
+      body: `أصبحت الآن المالك النشط (مدير المدرسة) لـ ${school.name}.`,
+      targetType: "organization",
+      targetId: String(input.organizationId),
+    });
+
+    if (actorUserId !== input.targetUserId) {
+      await tx.insert(notifications).values({
+        userId: actorUserId,
+        type: "organization_ownership_transferred",
+        dedupeKey: `org:${input.organizationId}:owner-from:${actorUserId}:${transferStamp}`,
+        title: "تم تأكيد نقل ملكية المدرسة",
+        body: `نُقلت ملكية ${school.name} بنجاح وأصبح دورك الحالي: ${SCHOOL_ROLE_LABELS_AR[demoteTo]}.`,
+        targetType: "organization",
+        targetId: String(input.organizationId),
+      });
+    }
+
+    return {
+      organizationId: input.organizationId,
+      organizationName: school.name,
+      previousOwnerUserId: check.willDemoteActor ? actorUserId : null,
+      newOwnerUserId: input.targetUserId,
+      previousOwnerNewRole: check.willDemoteActor ? demoteTo : null,
+      activeOwnersCount: postOwners.length,
+      auditLogged: true as const,
+      transferredAt: new Date().toISOString(),
+    };
+  });
+}
+
+export const transferOwnership = transferOwnershipForUser;
+
+/**
+ * Shared-Device Sign-Out-Everywhere (`LOG-27` / Shared-PC Safety Mode):
+ * Revokes ALL active server-side `auth_sessions` rows for `userId` atomically,
+ * writes an audit log entry, and returns cleanup directives for the client shell.
+ */
+export async function revokeAllUserSessionsForSharedDevice(
+  userId: number,
+  options: {
+    reason?: string;
+    keepSessionIdHash?: string;
+  } = {},
+) {
+  actor(userId);
+  const cleanReason =
+    typeof options.reason === "string" && options.reason.trim()
+      ? options.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 250)
+      : "shared_device_sign_out_all";
+
+  const db = await database();
+  return db.transaction(async tx => {
+    const [lockedUser] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .for("update");
+    if (!lockedUser) {
+      throw new AccountAccessError();
+    }
+
+    const whereClause = options.keepSessionIdHash
+      ? and(
+          eq(authSessions.userId, userId),
+          isNull(authSessions.revokedAt),
+          ne(authSessions.idHash, options.keepSessionIdHash),
+        )
+      : and(eq(authSessions.userId, userId), isNull(authSessions.revokedAt));
+
+    const updateResult = await tx
+      .update(authSessions)
+      .set({ revokedAt: sql`CURRENT_TIMESTAMP` })
+      .where(whereClause);
+
+    const revokedSessionsCount = extractAffectedRows(updateResult);
+    const revokedAt = new Date().toISOString();
+
+    await tx.insert(auditLogs).values({
+      actorUserId: userId,
+      action: "auth.sessions_revoked_all",
+      resourceType: "user",
+      resourceId: String(userId),
+      metadata: {
+        revokedSessionsCount,
+        reason: cleanReason,
+        sharedDeviceMode: true,
+        keptCurrentSession: Boolean(options.keepSessionIdHash),
+      },
+    });
+
+    return {
+      userId,
+      revokedSessionsCount,
+      revokedAt,
+      auditLogged: true as const,
+      sharedDeviceCleanupDirective: {
+        clearSessionStorage: true as const,
+        clearLocalStorageKeys: true as const,
+        clearSessionCookie: !options.keepSessionIdHash,
+      },
+    };
+  });
+}
+

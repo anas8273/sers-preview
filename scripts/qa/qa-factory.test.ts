@@ -232,12 +232,19 @@ describe("SERS QA Factory: check-live-wiring.mjs", () => {
     expect(report.summary.reachableCount).toBeGreaterThan(80);
     expect(report.summary.orphanedCount).toBe(0);
 
+    const reachableFiles = report.reachable.map(
+      (item: { file: string }) => item.file,
+    );
     const scheduledFiles = report.scheduledForFutureSprint.map(
       (item: { file: string }) => item.file,
     );
-    expect(scheduledFiles).toContain("server/certificate-lifecycle.ts");
+    expect(reachableFiles).toContain("server/certificate-lifecycle.ts");
+    expect(scheduledFiles).not.toContain("server/certificate-lifecycle.ts");
+    expect(SCHEDULED_FOR_FUTURE_SPRINT["server/certificate-lifecycle.ts"]).toBeUndefined();
+    expect(report.summary.staleAllowlistCount).toBe(0);
+    expect(scheduledFiles).toContain("server/resilience-checkpoint.ts");
     expect(
-      SCHEDULED_FOR_FUTURE_SPRINT["server/certificate-lifecycle.ts"]
+      SCHEDULED_FOR_FUTURE_SPRINT["server/resilience-checkpoint.ts"]
         ?.sprintTarget,
     ).toBe("v8.0-S2");
   });
