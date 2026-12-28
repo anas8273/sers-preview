@@ -89,6 +89,13 @@ const PublicPortfolioSharePage = lazy(() => import("./pages/PublicPortfolioShare
 const SchoolTimingPage = lazy(() => import("./pages/SchoolTimingPage"));
 const KioskDisplayPage = lazy(() => import("./pages/KioskDisplayPage"));
 const PublicStaffVotePage = lazy(() => import("./pages/PublicStaffVotePage"));
+// v8.1-S10a — Paperless School (`KS-06`), Public Parent Action, Visit Readiness (`KS-08`/`C-13`), Reviewer Portals, Class Visit (`C-07`) & Legacy PDF Audit (`C-03`)
+const PaperlessSchoolPage = lazy(() => import("./pages/PaperlessSchoolPage"));
+const PublicParentActionPage = lazy(() => import("./pages/PublicParentActionPage"));
+const VisitReadinessPage = lazy(() => import("./pages/VisitReadinessPage"));
+const PublicReviewerPortalPage = lazy(() => import("./pages/PublicReviewerPortalPage"));
+const ClassVisitPage = lazy(() => import("./pages/ClassVisitPage"));
+const PdfAuditPage = lazy(() => import("./pages/PdfAuditPage"));
 
 function LoadingFallback() {
   return (
@@ -160,6 +167,13 @@ function Router() {
         <Route path={"/support/timing"} component={SchoolTimingPage} />
         <Route path={"/kiosk/:token"} component={KioskDisplayPage} />
         <Route path={"/p/staff-vote/:token"} component={PublicStaffVotePage} />
+        <Route path={"/support/paperless"} component={PaperlessSchoolPage} />
+        <Route path={"/p/action/:token"} component={PublicParentActionPage} />
+        <Route path={"/support/visit-readiness"} component={VisitReadinessPage} />
+        <Route path={"/p/evaluator/:token"} component={PublicReviewerPortalPage} />
+        <Route path={"/p/supervisor/:token"} component={PublicReviewerPortalPage} />
+        <Route path={"/teaching/class-visit"} component={ClassVisitPage} />
+        <Route path={"/tools/pdf-audit"} component={PdfAuditPage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />
@@ -228,13 +242,10 @@ function AppChrome() {
     location.startsWith("/share/") ||
     location.startsWith("/shared-exam/") ||
     location.startsWith("/exam/") ||
-    location.startsWith("/p/health-intake/") ||
-    location.startsWith("/p/vaccination/") ||
-    location.startsWith("/p/portfolio/") ||
+    location === "/p" ||
+    location.startsWith("/p/") ||
     location === "/kiosk" ||
-    location.startsWith("/kiosk/") ||
-    location === "/p/staff-vote" ||
-    location.startsWith("/p/staff-vote/")
+    location.startsWith("/kiosk/")
   ) {
     return null;
   }
@@ -254,8 +265,8 @@ function LegalChrome() {
   if (
     location === "/kiosk" ||
     location.startsWith("/kiosk/") ||
-    location === "/p/staff-vote" ||
-    location.startsWith("/p/staff-vote/")
+    location === "/p" ||
+    location.startsWith("/p/")
   ) {
     return null;
   }

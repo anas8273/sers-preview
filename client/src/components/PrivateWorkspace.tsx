@@ -46,12 +46,15 @@ export function isPrivateWorkspacePath(path: string) {
     path === "/teaching" ||
     (path.startsWith("/teaching/") &&
       path !== "/teaching/toolkit" &&
-      !path.startsWith("/teaching/toolkit/")) ||
+      !path.startsWith("/teaching/toolkit/") &&
+      path !== "/teaching/class-visit" &&
+      !path.startsWith("/teaching/class-visit/")) ||
     path === "/p/health-intake" ||
     path.startsWith("/p/health-intake/") ||
     path === "/p/vaccination" ||
     path.startsWith("/p/vaccination/") ||
     path === "/tools" ||
+    path === "/tools/pdf-audit" ||
     path.startsWith("/tools/") ||
     path === "/p/portfolio" ||
     path.startsWith("/p/portfolio/") ||
@@ -59,6 +62,12 @@ export function isPrivateWorkspacePath(path: string) {
     path.startsWith("/kiosk/") ||
     path === "/p/staff-vote" ||
     path.startsWith("/p/staff-vote/") ||
+    path === "/p/action" ||
+    path.startsWith("/p/action/") ||
+    path === "/p/evaluator" ||
+    path.startsWith("/p/evaluator/") ||
+    path === "/p/supervisor" ||
+    path.startsWith("/p/supervisor/") ||
     /^\/(output|share|exam|shared-template)\//.test(path)
   );
 }

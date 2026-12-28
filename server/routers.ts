@@ -142,6 +142,9 @@ import { schoolHealthRouter } from "./v8-school-health-router";
 import { peSportsRouter } from "./v8-pe-sports-router";
 import { teacherToolkitRouter } from "./v8-teacher-toolkit-router";
 import { schTimingRouter } from "./v8-sch-timing-router";
+import { paperlessRouter } from "./v8-parent-paperless-router";
+import { visitReadinessRouter } from "./v8-visit-simulation-router";
+import { voiceAuditRouter } from "./v8-voice-pdf-audit-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2072,6 +2075,11 @@ export const appRouter = router({
 
   // ─── v8.1-S9: School Timing & Daily Operations (SCH-TIMING Mode A — Importers, Fairness /100, 25-Period Waiting, Kiosk, SAFE-DRILL, Iqamas, Staff QR Polls) ───
   schTiming: schTimingRouter,
+
+  // ─── v8.1-S10a: Paperless School (KS-06), Parent Disclosure Privacy Wall, Visit Readiness & Voice/PDF Audit ───
+  paperless: paperlessRouter,
+  visitReadiness: visitReadinessRouter,
+  voiceAudit: voiceAuditRouter,
 });
 
 export type AppRouter = typeof appRouter;

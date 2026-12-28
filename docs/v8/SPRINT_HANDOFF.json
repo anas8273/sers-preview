@@ -1,75 +1,72 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T10:44:00Z",
+  "updatedAt": "2026-12-28T11:45:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
   "databaseEngine": "mysql:8.4",
   "mysqlContainerName": "sers-qa-mysql",
   "lastMergedTag": "v8.0.0",
-  "milestoneTag": "v8.1-s9",
-  "lastMergedPr": 64,
-  "lastMergedCommit": "fa5205a",
-  "activeSprint": "v8.1-S9",
-  "activeBranch": "feat/v8.1-s9",
+  "milestoneTag": "v8.1-s10a",
+  "lastMergedPr": 65,
+  "lastMergedCommit": "f5a589d",
+  "activeSprint": "v8.1-S10a",
+  "activeBranch": "feat/v8.1-s10a",
   "activeSprintStatus": "completed",
   "verificationCheckpoint": {
     "round": 2,
-    "verifierAgent": "s9-verifier",
-    "verdict": "PASS (0 blockers, 0 majors, 0 minors)",
-    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 121/124 live-wired / orphaned=0)",
-    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB; Vitest 210 passed files / 2,148 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S9 suites + shell 5/5 files / 65/65 tests PASS)",
-    "schTimingAndKioskGates": "PASS (pure-JS aSc XML / Al-Urf 7 .mdb / Excel / Huduri CSV importers with DoS bounds MAX_IMPORTED_SLOTS=20000 & clamped durationPeriods 1..4 / periodIndex 1..12; 0-100 Fairness Certificate; 25-period global waiting solver + 3-tier escalation + 9:00 AM early-exit auto-cascade; LOG-15 real Promise.all Two-VP race lock 409; 100% offline /kiosk/:token with IndexedDB sers-kiosk-offline-v1 + synthesized WebAudio bell + 15 Saudi cities Adhan KS-10 + 3-stage Complex Mode KS-09 + atomic SAFE-DRILL -> SAFE-LOG; admin-only masked non-Saudi Iqama KS-09; Staff QR Vote C-06 SHA-256 hash + 409 duplicate block; 114 total live smart docs [batch1Live: 114, batch2V81: 0, batch3V82: 22, totalTarget: 136])",
-    "databaseSchemaMigration": "PASS (migration 0040_v8_s9_sch_timing added 11 tables -> 117 Drizzle schema tables / 118 total MySQL tables incl. __drizzle_migrations, 19 remaining to 136-table ceiling, 0 Drizzle drift, clean 0000..0040 fresh MySQL 8.4 apply)",
-    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across all 4 areas: 0 unexpected console errors, 0 unload warnings, 0 horizontal overflow on 1440/768/390 across /, /support/timing, /kiosk/:token, /p/staff-vote/:token; consolidated term plan PDF 65,297 B downloaded; standalone TV kiosk & mobile QR duplicate-vote block verified; Home shows 114 live smart docs)",
+    "verifierAgent": "s10a-verifier",
+    "verdict": "PASS (0 blockers, 0 failed tests)",
+    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 124/127 live-wired / orphaned=0)",
+    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB; Vitest 214 passed files / 2,182 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S10a suites 4/4 files / 45/45 tests PASS)",
+    "launchOpsSecurityAndFeatureGates": "PASS (10 Paperless finger-signature tools KS-06 + zero-login /p/action/:token strict allowlist SVG tokenizer & canonical rebuilder 19/19 XSS/breakout/SMIL/entity/data:image payloads blocked + NFKC/Arabic-Indic/Persian/dashed/spaced PDPL National ID privacy wall 8/8 blocked + atomic status=pending & signedAt IS NULL revoke-vs-sign CONFLICT lock; AI ETEC Visit Day Simulation + 11 Readiness Booklets + zero-PII read-only /p/evaluator/:token & /p/supervisor/:token with anonymized paperlessSignedCount KS-08/C-13; 25-Criteria Classroom Visit + formal teacher appeal channel C-07 with finalized-visit CONFLICT & active-org teacher guard; 18-Role Voice-to-Form Auto-Fill C-12; Legacy PDF AI Audit /tools/pdf-audit C-03 storing strictly anonymized telemetry)",
+    "databaseSchemaMigration": "PASS (migration 0041_v8_s10a_launch_ops added 7 tables -> 124 Drizzle schema tables / 125 total MySQL tables incl. __drizzle_migrations, 12 remaining to 136-table ceiling, 0 Drizzle drift, clean 0000..0041 fresh MySQL 8.4 apply)",
+    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across all 6 routes and all 3 viewports 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, 0 visual issues)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 40,
-    "tag": "0040_v8_s9_sch_timing",
-    "sqlFile": "drizzle/0040_v8_s9_sch_timing.sql",
-    "snapshotFile": "drizzle/meta/0040_snapshot.json",
-    "tablesCount": 117,
-    "mysqlTablesInclMigrations": 118,
-    "tablesAdded": 11,
+    "idx": 41,
+    "tag": "0041_v8_s10a_launch_ops",
+    "sqlFile": "drizzle/0041_v8_s10a_launch_ops.sql",
+    "snapshotFile": "drizzle/meta/0041_snapshot.json",
+    "tablesCount": 124,
+    "mysqlTablesInclMigrations": 125,
+    "tablesAdded": 7,
     "columnsAdded": 0,
-    "remainingBudgetTo136": 19
+    "remainingBudgetTo136": 12
   },
   "tracks": {
     "trackA": {
-      "agent": "s9-timing-schema-import",
+      "agent": "s10a-paperless-api",
       "scope": [
-        "shared/sch-timing-contracts.ts + server/v8-timing-importers.ts: pure-JS aSc OmanXML (UTF-8/CP1256), Al-Urf 7 .mdb (15 MB cap, Jet3/Jet4 binary parser + MDB_FALLBACK_TO_EXCEL), Excel/CSV matrix & Huduri CSV importers with DoS bounds (MAX_IMPORTED_SLOTS=20000, MAX_EXCEL_ROWS=2000, MAX_EXCEL_COLS=100, MAX_MDB_TABLES=64, seenTdefPages dedup, MAX_CSV_ABSENCE_ROWS=5000, clamped durationPeriods 1..4 & periodIndex 1..12); 0-100 Fairness Certificate; 25-period Global Waiting Solver + 3-tier escalation + 0 SAR WhatsApp slip; 15 Saudi cities Adhan KS-10; Iqama classifier KS-09",
-        "drizzle/sch-timing.ts + migration 0040_v8_s9_sch_timing.sql (+11 tables -> 117 Drizzle schema / 118 MySQL tables, 0 drift, UNIQUE(organizationId, dateIso, periodIndex, classLabel) for LOG-15, UNIQUE(pollId, voterFingerprintHash) for C-06) & drizzle/schema.ts re-export",
-        "shared/smart-documents-catalog.ts: added 21 live smart docs (10 SERS-ADM-15..24 + 5 SERS-SAF-06..10 + 6 SERS-TIM-01..06) -> 114 total live smart docs (batch1Live: 114, batch2V81: 0, batch3V82: 22, totalTarget: 136); server/routers.ts registration",
-        "server/v8-s9-importers.test.ts (18/18 PASS incl. 3 DoS regression tests)"
+        "shared/launch-ops-contracts.ts + drizzle/launch-ops.ts + migration 0041_v8_s10a_launch_ops.sql (+7 tables: parent_disclosure_packets, parent_absence_excuses, visit_simulation_runs, reviewer_portal_tokens, classroom_visit_observations, classroom_visit_appeals, legacy_pdf_audit_logs -> 124 Drizzle schema / 125 MySQL tables, 0 drift) & drizzle/schema.ts + server/routers.ts registration",
+        "server/v8-parent-paperless-router.ts: 10 Paperless finger-signature tools KS-06 + zero-login /p/action/:token with strict allowlist SVG tokenizer & canonical rebuilder (19/19 adversarial XSS/breakout payloads blocked, 3/3 legitimate canvas/typed SVGs canonically rebuilt), NFKC/Arabic-Indic/Persian/dashed/spaced PDPL National ID privacy wall (8/8 probes blocked), atomic revoke-vs-sign lock (status='pending' AND signedAt IS NULL -> CONFLICT), commercial signed-packet PDF export",
+        "server/v8-s10a-parent-paperless.test.ts (11/11 live MySQL 8.4 PASS)"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s9-timing-ops-api",
+      "agent": "s10a-visit-api",
       "scope": [
-        "server/v8-sch-timing-router.ts (trpc.schTiming.*): active-org overview, timetable import & commercial Fairness Certificate PDF, bell profiles + Saudi city Adhan KS-10 + 3-stage Complex Mode KS-09, 25-period global waiting solver + 3-tier escalation + Huduri CSV (TimingImportError -> BAD_REQUEST), 9:00 AM early-exit auto-cascade (expanding durationPeriods 1..4 + duplicate/deadlock -> CONFLICT), LOG-15 atomic Two-VP race lock (409 WAITING_SLOT_ALREADY_ASSIGNED + org-scoped absenceId validation), offline kiosk rotation & rate-limited zero-PII public snapshot, atomic SAFE-DRILL completion -> real SAFE-LOG (CONFLICT on double-calls), MySQL duty rosters, admin-only masked non-Saudi Iqama tracker KS-09 (FORBIDDEN IQAMA_ADMIN_FORBIDDEN), Staff QR Vote C-06 (SHA-256 hash + 409 duplicate + closed guard), and commercial Consolidated Term Plan PDF (65,297 B)",
-        "server/v8-s9-sch-timing.test.ts (13/13 PASS on live MySQL 8.4 incl. real Promise.all LOG-15 & SAFE-DRILL race tests)"
+        "server/v8-visit-simulation-router.ts: AI ETEC Visit Day Simulation (KS-08/C-13) scoring live MySQL school evidence/compliance-8/health/PE/timing against ETEC 2026 Ed.2 49/50/52 with invokeAiRouter2026 & deterministic Arabic fallback + 11 Readiness Booklets + commercial PDF export; zero-PII read-only /p/evaluator/:token & /p/supervisor/:token (rate-limited, atomic accessCount + 1, revocation NOT_FOUND, anonymized healthAndSafetyOperationalSummary.paperlessSignedCount); 25-Criteria Classroom Visit + formal teacher appeal channel (C-07) with active-org teacher guard, finalized-visit CONFLICT pre-tx & inside FOR UPDATE tx, duplicate-appeal CONFLICT, admin-only resolution FORBIDDEN, and commercial PDF export",
+        "server/v8-s10a-visit-classvisit.test.ts (8/8 live MySQL 8.4 PASS)"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s9-timing-ui",
+      "agent": "s10a-voice-pdfaudit-api",
       "scope": [
-        "client/src/pages/SchoolTimingPage.tsx (/support/timing) & client/src/components/timing/* (7 RTL tabs: TimingFairnessTab, TimingWaitingTab, TimingBellKioskTab, TimingDutiesDrillTab, TimingIqamaTab, TimingTermPlanVoteTab, TimingSmartDocsTab) with NumeralModeToggle, mobile-safe layout, and zero horizontal overflow",
-        "Replaced fake local evacDrills state on SupportModulesPage.tsx with live trpc.schTiming SAFE-DRILL wiring; registered /support/timing (private), /kiosk/:token & /p/staff-vote/:token (public headless chrome) across App.tsx, PrivateWorkspace.tsx, WorkspaceShell.tsx (preserving 7+3 nav), manus-routes.json, and Home.tsx (114 live smart docs)",
-        "client/src/components/timing/v8-s9-timing-ui.test.ts (14/14 PASS)"
+        "server/v8-voice-pdf-audit-router.ts: 18-Role Voice-to-Form Auto-Fill (C-12 across all 18 CANONICAL_SAUDI_ROLES_18 roles) + Legacy PDF AI Audit (C-03, /tools/pdf-audit) flagging deprecated terminology, PDPL risks, and ETEC readiness gaps while persisting strictly anonymized telemetry in legacy_pdf_audit_logs (zero raw PDF text, zero PII)",
+        "server/v8-s10a-voice-pdfaudit.test.ts (14/14 live MySQL 8.4 PASS)"
       ],
       "status": "completed"
     },
     "trackD": {
-      "agent": "s9-kiosk-offline-vote-ui",
+      "agent": "s10a-launch-ops-ui",
       "scope": [
-        "client/src/components/timing/kiosk-offline-engine.ts: 100% offline bell & Saudi UTC+3 countdown engine, IndexedDB sers-kiosk-offline-v1 store (zero localStorage/sessionStorage), single-fire chime dedup, synthesized WebAudio API chimes (period/adhan/evacuation), SHA-256 voter hash helper",
-        "client/src/pages/KioskDisplayPage.tsx (/kiosk/:token): full-bleed Diriyah dark emerald & gold TV/Smartboard signage, KS-09 3-stage Complex Mode, KS-10 Saudi city Adhan, Fair Waiting Board, pauseable ticker, and full-screen SAFE-DRILL Evacuation Override",
-        "client/src/pages/PublicStaffVotePage.tsx (/p/staff-vote/:token): mobile-first zero-login RTL Staff QR Voting (C-06) with client-side SHA-256 voter hash (zero raw PII), 409 duplicate-vote & closed-poll handling, and live tally",
-        "client/src/components/timing/v8-s9-kiosk-vote.test.ts (12/12 PASS)"
+        "client/src/pages/{PaperlessSchoolPage,PublicParentActionPage,VisitReadinessPage,PublicReviewerPortalPage,ClassVisitPage,PdfAuditPage}.tsx & client/src/components/launch-ops/* (PaperlessStudioView, PublicParentActionView, SignaturePadCanvas, VisitReadinessStudioView, PublicReviewerPortalView wired to paperlessSignedCount, ClassVisitStudioView, VoiceFormFillDrawer, PdfAuditStudioView, launch-ops-formatters, launch-ops-ui-types)",
+        "Registered all 7 S10a routes across App.tsx, PrivateWorkspace.tsx, WorkspaceShell.tsx (preserving exact 7+3 nav), manus-routes.json, and Home.tsx; zero raw localStorage/sessionStorage",
+        "client/src/components/launch-ops/v8-s10a-ui.test.ts (12/12 PASS)"
       ],
       "status": "completed"
     }
@@ -83,14 +80,15 @@
     "v8.1-S6 merged via PR #62 at f06407a: SERS-OMR 100% local CV scanner (LOG-19 100.00% on 100 degraded sheets / 2,625 Qs / 11,875 bubbles / 0 WASM Mat leaks), KS-10 Item Analysis + DIAG-PAIR, C-12 Essay Assist with mandatory teacher confirmation, M-11 Qudrat/Tahsili + commercial PDF, M-14 offline Class Tools, migration 0037_v8_s6_omr_teaching (+5 tables -> 82 Drizzle / 83 MySQL tables, 2,024 Vitest passed, 48/48 live MySQL 8.4 S6 tests, 6/6 CI GREEN)",
     "v8.1-S7 merged via PR #63 at a2b251d: SCH-HEALTH complete module — migration 0038_v8_s7_school_health (+13 tables -> 95 Drizzle / 96 MySQL tables), 14 live SERS-HLT-01..14 smart docs (83 total live docs), AES-256-GCM identity vault, LOG-09/11 0 diagnosis leak, 409 HLT-INV expiry lock, canteen م ن 107 auto-escalation to SAFE-LOG, 25 Joint-Plan 1448H programs + vaccination QR + 5 committee minutes + KS-07 11s executive PDF (279,497 B in 0.41s), 2,059 Vitest passed, 49/49 live MySQL 8.4 S7 tests, 6/6 CI GREEN",
     "v8.1-S8 merged via PR #64 at fa5205a: PE-SPORTS + 10 live SERS-SUP-01..10 docs (93 total live docs across 10 domains) + Teacher Toolkit M-02/03/05/13 & C-01..08 + 7 free viral tools /tools KS-11 — migration 0039_v8_s8_pe_sports_tools (+11 tables -> 106 Drizzle / 107 MySQL tables), 409 medical exemption lock + safe roles, 403 Zero Body-Shaming BMI ban, atomic field injury -> health_clinic_visits + SAFE-LOG, 126 phrases + voice grade parser + 3-view dynamic QR portfolio, 2,102 Vitest passed, 53/53 live MySQL 8.4 S8 tests, 6/6 CI GREEN",
-    "v8.1-S9 completed on feat/v8.1-s9 (PR #65): SCH-TIMING Mode A + Offline Kiosk + SAFE-DRILL + Iqama KS-09 + City Adhan KS-10 + Staff QR Vote C-06 + 114 live smart docs [batch1Live: 114, batch2V81: 0, batch3V82: 22, totalTarget: 136] — migration 0040_v8_s9_sch_timing (+11 tables -> 117 Drizzle / 118 MySQL tables), pure-JS aSc XML / Al-Urf 7 .mdb / Excel importers with DoS bounds, 0-100 Fairness Certificate, 25-period global waiting solver + 3-tier escalation + 9:00 AM early-exit auto-cascade, LOG-15 Promise.all Two-VP race lock 409, 100% offline /kiosk/:token with IndexedDB + WebAudio bell + Saudi city Adhan + SAFE-DRILL -> SAFE-LOG, masked non-Saudi Iqama KS-09, Staff QR Vote C-06, 2,148 Vitest passed, 65/65 live MySQL 8.4 S9 suites, live /browser QA PASS across 1440/768/390",
-    "Atomic sub-PR pair active next for v8.1-S10 (s10a/s10b)"
+    "v8.1-S9 merged via PR #65 at f5a589d: SCH-TIMING Mode A + Offline Kiosk + SAFE-DRILL + Iqama KS-09 + City Adhan KS-10 + Staff QR Vote C-06 + 114 live smart docs [batch1Live: 114, batch2V81: 0, batch3V82: 22, totalTarget: 136] — migration 0040_v8_s9_sch_timing (+11 tables -> 117 Drizzle / 118 MySQL tables), pure-JS aSc XML / Al-Urf 7 .mdb / Excel importers with DoS bounds, 0-100 Fairness Certificate, 25-period global waiting solver + 3-tier escalation + 9:00 AM early-exit auto-cascade, LOG-15 Promise.all Two-VP race lock 409, 100% offline /kiosk/:token with IndexedDB + WebAudio bell + Saudi city Adhan + SAFE-DRILL -> SAFE-LOG, masked non-Saudi Iqama KS-09, Staff QR Vote C-06, 2,148 Vitest passed, 65/65 live MySQL 8.4 S9 suites, 6/6 CI GREEN",
+    "v8.1-S10a completed on feat/v8.1-s10a (PR #66): Paperless 10 finger-signature tools KS-06 + /p/action/:token strict allowlist SVG rebuilder (19/19 XSS blocked) + PDPL National ID privacy wall (8/8 blocked) + atomic revoke-vs-sign lock, AI Visit Day Simulation + 11 Booklets + zero-PII /p/evaluator/:token & /p/supervisor/:token (KS-08/C-13), 25-Criteria Classroom Visit + formal teacher appeal (C-07), 18-Role Voice-to-Form Auto-Fill (C-12), Legacy PDF AI Audit /tools/pdf-audit (C-03) — migration 0041_v8_s10a_launch_ops (+7 tables -> 124 Drizzle / 125 MySQL tables), 2,182 Vitest passed / 0 failed, 45/45 live MySQL 8.4 S10a tests, live /browser QA PASS across all 6 routes & 1440/768/390",
+    "Atomic sub-PR pair active next for v8.1-S10b (second half of s10a/s10b pair)"
   ],
   "openDeferredMinors": [
     "v8.1+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
   ],
   "nextStep0Contracts": [
-    "v8.1-S10a: Begin first half of atomic S10 sub-PR pair (s10a/s10b) off main on branch feat/v8.1-s10a building on v8.1-S9 SCH-TIMING Mode A and 114 live smart docs milestone",
+    "v8.1-S10b: Begin second half of atomic S10 sub-PR pair (s10a/s10b) off main on branch feat/v8.1-s10b building on v8.1-S10a Paperless/Visit Readiness/Class Visit/Voice Fill/PDF Audit (124 Drizzle tables, 12 remaining to 136-table ceiling)",
     "v8.1+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
     "v8.1+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB, and drizzle-kit 0 drift green across all PRs"
   ]
