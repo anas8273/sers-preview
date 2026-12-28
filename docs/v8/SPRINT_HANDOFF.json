@@ -1,97 +1,94 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T01:28:00Z",
+  "updatedAt": "2026-12-28T02:28:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
   "databaseEngine": "mysql:8.4",
   "mysqlContainerName": "sers-qa-mysql",
   "lastMergedTag": "v7.5.0-baseline",
-  "lastMergedPr": 57,
-  "lastMergedCommit": "82704d6e",
-  "activeSprint": "v8.0-S2",
-  "activeBranch": "feat/v8.0-s2",
+  "milestoneTag": "v8.0.0-alpha.1",
+  "lastMergedPr": 58,
+  "lastMergedCommit": "54ed78f9",
+  "activeSprint": "v8.0-S3",
+  "activeBranch": "feat/v8.0-s3",
   "activeSprintStatus": "completed",
   "verificationCheckpoint": {
     "round": 2,
-    "verifierAgent": "s2-verifier",
-    "verdict": "PASS (0 blockers, 0 majors, 2 S3 hygiene notes)",
-    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, moeEd2Audit.passed=true, 8 models / 123 criteria / all weights 100%, 1447 v1 48/51 intact; pnpm qa:factory PASS: lint:arabic-ux 0 new errors / baselineDebt tightened 55 -> 50 / paidDown=0, lint:wiring 103/106 live-wired / orphaned=0 / scheduledFuture=3 / staleAllowlist=0; drizzle-kit check+generate 0 drift)",
-    "buildAndTestGates": "PASS (pnpm build dist/index.js + dist/public 0 errors; Vitest 177/177 files / 1,792 passed / 0 failed / 34 skipped MySQL-integration suites; operations 10/10; release 32/32; browser/public-output 9/9; browser/platform-modules 8/8)",
-    "databaseSchemaMigration": "PASS (13 new MySQL 8.4 tables in drizzle/0034_v8_s2_core_schema.sql -> 75 cumulative tables within 136-table ceiling; 0 Drizzle drift on sers_qa MySQL 8.4; school-spine 4, tokens-channels 3, evidence-interlink 2, saas-ops 4)",
-    "standardsPackAudit": "PASS (ETEC 2026 Ed.2 public_49=49 / early_childhood_50=50 / private_international_52=52 + 1-5 Learner Rights + Compliance-8 + Delta + Alternative Improvement Plan; historical 1447 v1 preserved immutable)",
+    "verifierAgent": "s3-verifier",
+    "verdict": "PASS (0 blockers, 0 majors, 0 minors)",
+    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux files=356 / newErrors=0 / baselineDebt ratcheted 50 -> 48 / paidDown=0, lint:wiring 104/107 live-wired / orphaned=0 / scheduledFuture=3; drizzle-kit check+generate 0 drift)",
+    "buildAndTestGates": "PASS (pnpm build dist/index.js 4.2mb + dist/public 173 PWA precache entries 0 errors; Vitest 181 passed files / 1,844 passed / 0 failed / 34 skipped MySQL-integration suites; operations 10/10; release 32/32; browser/public-output 9/9; browser/platform-modules 8/8; verify-work-version-outputs embedOnlyFonts=true 0 errors)",
+    "databaseSchemaMigration": "PASS (pure additive migration drizzle/0035_v8_s3_branding_letterhead.sql adding 8 nullable branding/letterhead/stamp/signature columns on organizations & users -> 75 cumulative tables within 136-table ceiling, 36 migrations, 881 columns; 0 Drizzle drift on sers_qa MySQL 8.4)",
+    "visualExportAudit": "PASS (all 4 RTL exporters PDF/DOCX/XLSX/PPTX visually verified via Chromium + LibreOffice + Poppler + jsQR; zero double honorifics after R2 formatDocxSignerName fix; 8 canonical themes x 5 Layout Masters x 6 Certificate Structures S1..S6; M-12 red confidential «سري» watermark; [[SLOT]] HTTP 409 guard; 12-char PII-free /verify)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 34,
-    "tag": "0034_v8_s2_core_schema",
-    "sqlFile": "drizzle/0034_v8_s2_core_schema.sql",
-    "snapshotFile": "drizzle/meta/0034_snapshot.json",
+    "idx": 35,
+    "tag": "0035_v8_s3_branding_letterhead",
+    "sqlFile": "drizzle/0035_v8_s3_branding_letterhead.sql",
+    "snapshotFile": "drizzle/meta/0035_snapshot.json",
     "tablesCount": 75,
-    "tablesAdded": 13,
+    "tablesAdded": 0,
+    "columnsAdded": 8,
     "remainingBudgetTo136": 61
   },
   "tracks": {
     "trackA": {
-      "agent": "s2-core-schema",
+      "agent": "s3-themes-catalog-db",
       "scope": [
-        "4 modular MySQL 8.4 Drizzle schemas (13 new tables -> 75 cumulative): drizzle/school-spine.ts (4), drizzle/tokens-channels.ts (3), drizzle/evidence-interlink.ts (2), drizzle/saas-ops.ts (4)",
-        "Canonical migration drizzle/0034_v8_s2_core_schema.sql + drizzle/meta/0034_snapshot.json + drizzle/relations.ts (0 Drizzle drift)",
-        "Canonical Saudi 18-role unification (CANONICAL_SAUDI_ROLES_18 in shared/role-pack-registry.ts preserving all 24 legacy entries)",
-        "docs/v8/ADR-V8-SCOPE.md (locked scope firewall, MySQL 8.4 ceiling, phased 75->114->136 smart docs, ETEC Ed.2) + server/v8-s2-schema.test.ts"
+        "shared/visual-themes-registry.ts: 8 canonical Saudi MoE themes (WCAG AA min contrast 5.36:1, CSS var resolver) x 5 Layout Masters (L1..L5) x 6 distinct Certificate Structures (S1..S6)",
+        "shared/smart-documents-catalog.ts: exact 75 live Batch 1 parametric Smart Documents across 9 school domains & all 18 CANONICAL_SAUDI_ROLES_18 (136 total roadmap: 75->114->136), incl. SERS-CRT-01, SERS-CRT-10 Nafis Family Cert, SERS-LTR-02 4-clause Photo Consent, confidential «سري» defaults, zero deprecated 'قائد مدرسة'",
+        "Additive migration drizzle/0035_v8_s3_branding_letterhead.sql + 0035_snapshot.json (+8 nullable branding/letterhead/stamp/signature columns on organizations & users, 0 Drizzle drift)",
+        "server/v8-s3-themes-catalog.test.ts + future-proofed journal assertions in server/v8-s2-schema.test.ts"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s2-etec-governance",
+      "agent": "s3-grammar-slots-verify",
       "scope": [
-        "Non-destructive ETEC 2026 Ed.2 (public_49=49 / early_childhood_50=50 / private_international_52=52 + 1-5 Learner Rights + Compliance-8 + Delta + Alternative Improvement Plan + /100 readiness score) preserving 1447 v1",
-        "Review & deputy governance hardening in server/review-output-db.ts (Asia/Riyadh midnight delegation expiry LOG-13, reject superseded V1 approval LOG-14)",
-        "Role/sensitivity 403 specialist privacy guard (server/specialist-privacy.ts, LOG-08) wired live into routers",
-        "Live-wired server/certificate-lifecycle.ts (strict issuer/org-admin/admin ownership + server-locked QR origin) & removed from lint:wiring allowlist (103/106 live-wired)",
-        "Hardened transferOwnership + shared-device revokeAllSessions (server/account-db.ts), P1-03 portfolio introduction preservation with selectedItemIds, KS-15 no-account student exam tokens & public survey DB ownership gates + server/v8-s2-etec-governance.test.ts"
+        "shared/arabic-plural.ts: exact Saudi Arabic count inflector (0/1/2/3-10/11-99/100+), C-11 numeral toggle (١٢٣ ⇄ 123 preserving URLs/codes/emails), compound-aware 3/4-part Saudi name shortener",
+        "shared/arabic-grammar.ts: full 18 canonical Saudi roles x 3 gender modes (boys/girls/early_childhood), replaced deprecated 'قائد مدرسة' with official 'مدير المدرسة'/'مديرة المدرسة' (+ updated server/m4-improvements.test.ts)",
+        "shared/truth-slots.ts: deep [[SLOT]] placeholder scanner + TruthSlotConflictError (HTTP 409 / CONFLICT), M-12 confidential «سري» watermark policy (#B91C1C, opacity 0.14), PDPL 4-clause photo consent",
+        "server/verify-router.ts live-wired into server/routers.ts (104/107 live-wired): public rate-limited verify.byCode12 (12-char PII-free authentic/revoked/not_found), smartDocs.* catalog/themes/preflight, branding.{getSettings,saveLetterheadStamp}; closed S2 minor note with fail-closed org membership guard in certificates.issueSingle; server/v8-s3-grammar-verify.test.ts"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s2-teacher-diag-calendar",
+      "agent": "s3-four-exporters",
       "scope": [
-        "Fixed server/school-modules-db.ts (Asia/Riyadh TZ + dynamic assignee rolePackId LOG-04; shiftCalendarHoliday across active/draft/published plans LOG-18)",
-        "Fixed server/m7a-diagnostics-db.ts (DIAG-PAIR absent/withdrawn/exempt exclusion + program40 + <60% remedial flag + DIAG-PLAN full CRUD & personal-scope ownership guard LOG-20)",
-        "Added shared/saudi-calendar-2026.ts (M-10 2-track regional Saudi MoE calendar + 1441H M/27 retirement calculator)",
-        "Added shared/quran-guard.ts (M-09 zero Quranic hallucination verse verification guard) & shared/exam-logic.ts (Arabic MCQ أ ب ج د, NAT 100/د, decimal essay points, unanswered detector)",
-        "Added server/v8-s2-teacher-logic.test.ts"
+        "server/pdf-renderer.ts & server/portfolio-document-renderer.ts: embedOnlyFonts local default, stderr diagnostic logs, A4 275mm/184mm safe height with flex footer anchoring, 8x5 themes/masters + S1..S6 certs, M-12 «سري» watermark, [[SLOT]] 409 guard, raster-only data URI guard, UTF-8 TextEncoder QR bytes, smart ١٢٣ ⇄ 123 numerals",
+        "server/docx-renderer.ts & server/work-version-docx-renderer.ts: default useRichBidi=true (closes R7.5 L732), auto WebP->PNG conversion (zero .webp in word/media), Cairo .odttf font embedding, UTF-8 Arabic QR PNGs, formatDocxSignerName honorific dedup, M-12 confidential header, [[SLOT]] 409 guard",
+        "server/xlsx-exporter.ts: rightToLeft='1' enforced on every worksheet, Arabic visual column auto-fit (preventing ###), theme styling, frozen header + autoFilter, Arabic-Indic/Western numerals",
+        "server/pptx-exporter.ts: Portrait A4 + Landscape 16:9 orientations, 8 themes, RTL alignment & autofit, auto-split >6 bullets, all 8 official MoE Ed.2 portfolio models; scripts/verify-word-cover.ts + server/v8-s3-exporters.test.ts"
       ],
       "status": "completed"
     },
     "trackD": {
-      "agent": "s2-frontend-p1",
+      "agent": "s3-studio-verify-ui",
       "scope": [
-        "EtecReportImporterCard.tsx full rich v2 reportDraft saving for all 4 improvement plans; SmartCV.tsx & SchoolRadio.tsx v2 draft contract, in-place workId update & honest cloud error/retry recovery (P1-06)",
-        "SharedPortfolio.tsx in-place password retry, non-blocking clipboard toast, per-card break-inside-avoid print fix; PortfolioBuilder.tsx & PublicOutput.tsx introduction alignment (P1-01/P1-03/P2-01)",
-        "WorkDetail.tsx required execution_proof caption (P1-17); WorkReportEditor.tsx + shared/report-projection.ts bounded decimal preservation & archived read-only autosave lock (P1-18)",
-        "ExamBuilder.tsx Arabic MCQ أ ب ج د, NAT 100/د, decimal essay points & unanswered-question warning",
-        "Removed hardcoded SupportModulesPage.tsx secret default (SEC-SECRET-01), added SharedDeviceSessionBanner.tsx (15m idle / 2h hard cap / sign-out-everywhere) wired in AccountHub.tsx, paid down 5 Arabic UX lint debt entries (55 -> 50) + client/src/lib/v8-s2-frontend.test.ts"
+        "client/src/components/LetterheadStampPad.tsx (M-01): RTL A4 letterhead designer, transparent stamp background extractor, accessible Pointer Events + keyboard fallback signature canvas wired to trpc.branding.* with org-context awareness",
+        "client/src/pages/VerifyDocumentPage.tsx, client/src/App.tsx & client/public/manus-routes.json: public /verify & /verify/:code routes normalizing ١٢٣/hyphens/16-char SERS prefix with Arabic document type labels and zero PII",
+        "client/src/pages/CertificateBuilder.tsx & OfficialFormsStudioPage.tsx: wired 6 cert structures (S1..S6), SERS-CRT-01 & SERS-CRT-10, 75 live Batch 1 Smart Docs, 8 themes x 5 layout masters, 4-clause photo consent, auto TOC, [[SLOT]] blocker, M-12 «سري» indicator, LetterheadStampPad, and paid down 2 BIDI-03 lint debt entries (50 -> 48)",
+        "client/src/lib/qr-utils.ts (UTF-8 TextEncoder Byte-mode QR) & client/src/lib/pdf-export.ts (iOS/Safari Web Share Level 2 downloadOrShareExportBlob + numeral toggle) + client/src/lib/v8-s3-frontend.test.ts"
       ],
       "status": "completed"
     }
   },
   "playbookAlignmentTweaks": [
     "Option A: keep anas8273/sers-preview (repo ID 1182003064) and all 9 repo-bound release files untouched",
-    "v8.0-S2 delivered unified on feat/v8.0-s2: 13 new MySQL 8.4 tables in 0034 (-> 75 tables, <=136 ceiling), ETEC 2026 Ed.2 49/50/52 + 1-5 + Compliance-8 preserving 1447 v1, M-09 Quranic guard, M-10 2-track Saudi calendar, live-wired certificate-lifecycle (103/106), and frontend P1 fixes",
-    "v8.0-S3 visual engine: 8 unified Saudi themes (shared/visual-themes-registry.ts) x 5 Layout Masters x 6 Certificate Structures (S1..S6) + Parametric Blueprint Engine (75 -> 114 -> 136)",
+    "v8.0-S2 merged via PR #58 at 54ed78f9: 13 new MySQL 8.4 tables in 0034 (-> 75 tables), ETEC 2026 Ed.2 49/50/52 + 1-5 + Compliance-8 preserving 1447 v1, M-09/M-10, live-wired certificate-lifecycle, and frontend P1 fixes",
+    "v8.0-S3 (v8.0.0-alpha.1 milestone) completed on feat/v8.0-s3: 8 unified Saudi themes x 5 Layout Masters x 6 Certificate Structures (S1..S6) + 75 live Batch 1 Smart Docs (136 roadmap), migration 0035 (+8 branding columns), arabic-plural + 18x3 grammar + [[SLOT]] 409 + M-12 «سري» + /verify 12-char, M-01 LetterheadStampPad, and all 4 RTL exporters visually verified",
     "Atomic sub-PR pair reserved for v8.1-S10 (s10a/s10b)"
   ],
   "openDeferredMinors": [
-    "v8.0-S3 (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates in S3 service code",
-    "v8.0-S3 (hygiene): server/routers.ts:1436,1480 validate active org membership on optional organizationId when certificates.issueSingle persists to MySQL in S3",
+    "v8.0-S4 (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships",
     "v8.0-S4 (live /browser QA): vitePluginManusRuntime unload Permissions-Policy warning",
     "v8.0-S4 (live /browser QA): GitHub button icon contrast on /login"
   ],
   "nextStep0Contracts": [
-    "v8.0-S3: Implement 8 unified official Saudi visual themes (shared/visual-themes-registry.ts) x 5 Layout Masters x 6 Certificate Structures (S1..S6)",
-    "v8.0-S3: Ship Wave 1 Parametric Smart Document Blueprint Engine (75 live blueprints across 10 Saudi school domains & 18 canonical roles)",
-    "v8.0-S3: Address S2 non-blocking hygiene notes (system-default WhatsApp template nullable orgId uniqueness in service code; active org membership check on optional organizationId in certificates.issueSingle)",
-    "v8.0-S3: Verify RTL PDF/DOCX/XLSX/PPTX visual exports, check:standards-diff, qa:factory (further tightening baselineDebt <= 50), and live MySQL 8.4 + /browser QA"
+    "v8.0-S4: Execute full live MySQL 8.4 + /browser QA pass covering /verify, LetterheadStampPad, CertificateBuilder (S1..S6), OfficialFormsStudioPage (75 live Smart Docs + 8x5 themes/masters), and resolve remaining /browser polish notes",
+    "v8.0-S4: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
+    "v8.0-S4: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 48, orphaned=0), and drizzle-kit 0 drift green across all PRs"
   ]
 }

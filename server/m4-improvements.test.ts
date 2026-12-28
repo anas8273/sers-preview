@@ -17,7 +17,7 @@ describe("IMP-1: shared/arabic-grammar helpers", () => {
   it("formats all educator role labels accurately for male and female", () => {
     const expected: Record<EducatorRoleKey, { male: string; female: string }> = {
       teacher: { male: "معلم", female: "معلمة" },
-      principal: { male: "قائد مدرسة", female: "قائدة مدرسة" },
+      principal: { male: "مدير المدرسة", female: "مديرة المدرسة" },
       vice_principal: { male: "وكيل مدرسة", female: "وكيلة مدرسة" },
       counselor: { male: "موجه طلابي", female: "موجهة طلابية" },
     };

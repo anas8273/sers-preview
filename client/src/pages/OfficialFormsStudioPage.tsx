@@ -3,6 +3,9 @@ import { useLocation, useRoute } from "wouter";
 import {
   AlertTriangle,
   ArrowRight,
+  BookmarkPlus,
+  BookOpen,
+  Camera,
   Check,
   ChevronDown,
   Clock,
@@ -11,14 +14,18 @@ import {
   FileText,
   ImagePlus,
   Layers,
+  LayoutGrid,
   Link2,
+  ListOrdered,
   Loader2,
+  Lock,
   MoreHorizontal,
   Palette,
   Printer,
   QrCode,
   RotateCcw,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -33,12 +40,17 @@ import {
 import { toast } from "sonner";
 import AppSidebar from "@/components/AppSidebar";
 import { aiFailureMessage } from "@/lib/ai-feedback";
+import { downloadOrShareExportBlob } from "@/lib/pdf-export";
 import { usePreviewScale } from "@/hooks/usePreviewScale";
 import OfficialA4Document, {
   printOfficialA4Document,
   type OfficialA4DocumentData,
   type OfficialA4PhotoItem,
 } from "@/components/OfficialA4Document";
+import {
+  LetterheadStampPad,
+  type LetterheadStampValue,
+} from "@/components/LetterheadStampPad";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { resolveAutoFillIdentity } from "@/lib/report-identity-autofill";
 import { trpc } from "@/lib/trpc";
@@ -76,10 +88,363 @@ import {
   type OfficialFormRole,
   type OfficialFormSigner,
 } from "@shared/official-forms-catalog";
+import {
+  SMART_DOCUMENT_DOMAINS,
+  SMART_DOCUMENTS_CATALOG_BATCH1,
+  SMART_DOCUMENTS_ROADMAP_COUNTS,
+  getSmartDocumentByCode,
+  searchSmartDocumentsArabic,
+  type SmartDocumentBlueprint,
+  type SmartDocumentDomain,
+} from "@shared/smart-documents-catalog";
+import {
+  CANONICAL_VISUAL_THEMES_8,
+  DEFAULT_VISUAL_THEME_ID,
+  LAYOUT_MASTERS_5,
+  evaluateThemeCompatibility,
+  getLayoutMasterById,
+  getVisualThemeById,
+  resolveVisualThemeCssVars,
+  type LayoutMasterId,
+  type VisualThemeId,
+} from "@shared/visual-themes-registry";
+import {
+  PHOTO_CONSENT_4_CLAUSES_STRUCTURED,
+  resolveConfidentialWatermarkPolicy,
+  scanUnresolvedTruthSlots,
+} from "@shared/truth-slots";
+import {
+  CANONICAL_SAUDI_ROLES_18,
+  type CanonicalSaudiRoleId,
+} from "@shared/role-pack-registry";
 
 const RECENT_FORMS_STORAGE_KEY = "sers:official-forms:recent:v1";
 const FAVORITE_FORMS_STORAGE_KEY = "sers:official-forms:favorites:v1";
 const FORM_LOCAL_DRAFT_PREFIX = "sers:official-form-draft:v2:";
+const NAMED_DRAFTS_SESSION_KEY = "sers:official-forms:named-drafts:v1";
+
+export interface AutoTocEntry {
+  index: number;
+  id: string;
+  titleAr: string;
+  kind: "header" | "metadata" | "section" | "photos" | "photo_consent" | "signers";
+  wordCount: number;
+  filled: boolean;
+}
+
+export interface NamedStudioDraftSnapshot {
+  themeId: OfficialA4ThemeId;
+  visualThemeId: VisualThemeId;
+  layoutId: LayoutMasterId;
+  educationDepartment: string;
+  schoolName: string;
+  hijriDate: string;
+  academicTerm: string;
+  showMinistryLogo: boolean;
+  customTitle: string;
+  metaValues: Record<string, string>;
+  contentValues: Record<string, string>;
+  qrUrl: string;
+  qrLabel: string;
+  signers: OfficialFormSigner[];
+  isConfidential: boolean;
+  includePhotoConsent4Clauses: boolean;
+}
+
+export interface NamedStudioDraft {
+  id: string;
+  name: string;
+  formSlug: string;
+  formCode: string;
+  formTitle: string;
+  updatedAt: string;
+  snapshot: NamedStudioDraftSnapshot;
+}
+
+/**
+ * Maps any of the 8 canonical SERS v8 visual themes to its closest compatible OfficialA4ThemeId
+ * for backwards-compatible cloud draft storage & Word/PDF export.
+ */
+export function mapVisualThemeToOfficialA4Theme(themeId: VisualThemeId): OfficialA4ThemeId {
+  switch (themeId) {
+    case "diriyah-emerald":
+    case "sports-energy-emerald":
+    case "guidance-calm-sage":
+      return "vision-emerald";
+    case "royal-heritage-gold":
+    case "early-childhood-warmth":
+      return "national-gold";
+    case "modern-academic-slate":
+      return "classic-charcoal";
+    case "stem-innovation-blue":
+      return "royal-navy";
+    case "moe-formal-teal":
+    default:
+      return "moe-teal";
+  }
+}
+
+function mapSmartDomainToOfficialCategory(domain: SmartDocumentDomain): OfficialFormCategory {
+  switch (domain) {
+    case "covers_letters":
+    case "certificates":
+      return "covers-letters";
+    case "teacher_classroom":
+      return "teaching";
+    case "admin_leadership":
+    case "etec_quality":
+      return "leadership-admin";
+    case "diagnostics_nafs":
+      return "reports";
+    case "safety_emergency":
+    case "health_core":
+    case "counseling_guidance":
+    default:
+      return "counseling-safety";
+  }
+}
+
+function mapCanonicalRolesToOfficialRoles(
+  roleIds: readonly CanonicalSaudiRoleId[],
+): OfficialFormRole[] {
+  const mapped = new Set<OfficialFormRole>();
+  for (const r of roleIds) {
+    if (r === "principal" || r === "admin-assistant") mapped.add("principal");
+    else if (r.startsWith("deputy-")) mapped.add("vice-principal");
+    else if (r === "counselor-student" || r === "career-guidance") mapped.add("counselor");
+    else if (r === "counselor-health") mapped.add("health");
+    else if (r === "activity-leader" || r === "gifted-coordinator") mapped.add("activity");
+    else if (r === "kindergarten-teacher") mapped.add("kg");
+    else if (r === "special-ed-teacher") mapped.add("special-ed");
+    else if (r === "lab-technician" || r === "lrc-librarian") mapped.add("lab-lrc");
+    else mapped.add("teacher");
+  }
+  return mapped.size > 0 ? Array.from(mapped) : ["teacher"];
+}
+
+/**
+ * Adapts any of the 75 live Batch 1 parametric Smart Documents (`@shared/smart-documents-catalog`)
+ * into a full editable `OfficialFormDefinition` for split-screen editing, A4 preview, and export.
+ */
+export function adaptSmartDocumentToOfficialForm(
+  doc: SmartDocumentBlueprint,
+): OfficialFormDefinition {
+  const nonCommonFields = doc.fields.filter(
+    f =>
+      f.key !== "schoolName" &&
+      f.key !== "academicYear" &&
+      f.key !== "hijriDate" &&
+      f.key !== "principalName",
+  );
+  const metaFieldCandidates = nonCommonFields.filter(
+    f =>
+      f.type === "text" ||
+      f.type === "date_hijri" ||
+      f.type === "number" ||
+      f.type === "select" ||
+      f.type === "boolean",
+  );
+  const contentFieldCandidates = nonCommonFields.filter(
+    f =>
+      f.type === "textarea" ||
+      f.type === "list" ||
+      f.type === "table" ||
+      f.type === "consent_clauses",
+  );
+
+  const metaFields =
+    metaFieldCandidates.length > 0
+      ? metaFieldCandidates.map(f => ({
+          key: f.key,
+          label: f.labelAr,
+          placeholder: f.placeholderAr || (f.optionsAr ? f.optionsAr.join(" / ") : f.labelAr),
+        }))
+      : [
+          { key: "targetGroup", label: "الفئة المستهدفة", placeholder: "الفئة المستهدفة أو الجهة" },
+          { key: "referenceCode", label: "المرجع التنظيمي", placeholder: doc.code },
+        ];
+
+  const contentFields =
+    contentFieldCandidates.length > 0
+      ? contentFieldCandidates.map(f => ({
+          key: f.key,
+          label: f.labelAr,
+          placeholder: f.placeholderAr || `أدخل تفاصيل ${f.labelAr}`,
+          rows: f.type === "table" ? 4 : 3,
+        }))
+      : [
+          {
+            key: "executiveSummary",
+            label: "تفاصيل التنفيذ والتوثيق",
+            placeholder: doc.summaryAr,
+            rows: 4,
+          },
+        ];
+
+  const hasPhotoGallery = doc.fields.some(f => f.type === "photo_gallery");
+  const photoSlots: 0 | 2 | 4 | 6 = hasPhotoGallery
+    ? 4
+    : doc.requiresPhotoConsent4Clauses
+      ? 2
+      : 0;
+
+  return {
+    slug: doc.code.toLowerCase(),
+    code: doc.code,
+    title: doc.titleAr,
+    description: doc.summaryAr,
+    category: mapSmartDomainToOfficialCategory(doc.domain),
+    roles: mapCanonicalRolesToOfficialRoles(doc.roleIds),
+    defaultLayout:
+      doc.domain === "covers_letters" && doc.code === "SERS-COV-01"
+        ? "cover"
+        : photoSlots === 4
+          ? "photo-grid-4"
+          : photoSlots === 2
+            ? "photo-grid-2"
+            : "compact-1page",
+    photoSlots,
+    supportsQr: true,
+    metaFields,
+    contentFields,
+    defaultSigners: [
+      { roleTitle: "مُعدّ الوثيقة", name: "" },
+      { roleTitle: "مدير / مديرة المدرسة", name: "" },
+    ],
+  };
+}
+
+function countArabicWords(text: string): number {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).filter(Boolean).length;
+}
+
+/**
+ * Generates an automatic structured Table of Contents (`فهرس تلقائي`) from live document sections,
+ * metadata completion, evidence photo slots, 4-clause photo consent, and signatories.
+ */
+export function buildAutoTableOfContents(input: {
+  documentTitle: string;
+  metaValues: Record<string, string>;
+  contentFields: ReadonlyArray<{ key: string; label: string }>;
+  contentValues: Record<string, string>;
+  photosCount: number;
+  includePhotoConsent4Clauses: boolean;
+  signersCount: number;
+}): AutoTocEntry[] {
+  const entries: AutoTocEntry[] = [];
+  let idx = 1;
+
+  const metaFilledCount = Object.values(input.metaValues).filter(v => v.trim().length > 0).length;
+  entries.push({
+    index: idx++,
+    id: "toc-header",
+    titleAr: input.documentTitle.trim() || "الترويسة والبيانات الأساسية",
+    kind: "header",
+    wordCount: countArabicWords(input.documentTitle),
+    filled: Boolean(input.documentTitle.trim()),
+  });
+
+  entries.push({
+    index: idx++,
+    id: "toc-metadata",
+    titleAr: "جدول البيانات الأساسية للوثيقة",
+    kind: "metadata",
+    wordCount: Object.values(input.metaValues).reduce((sum, val) => sum + countArabicWords(val), 0),
+    filled: metaFilledCount > 0,
+  });
+
+  for (const field of input.contentFields) {
+    const val = input.contentValues[field.key] ?? "";
+    entries.push({
+      index: idx++,
+      id: `content-${field.key}`,
+      titleAr: field.label,
+      kind: "section",
+      wordCount: countArabicWords(val),
+      filled: val.trim().length > 0,
+    });
+  }
+
+  if (input.photosCount > 0) {
+    entries.push({
+      index: idx++,
+      id: "toc-photos",
+      titleAr: `الشواهد المصوّرة (${input.photosCount})`,
+      kind: "photos",
+      wordCount: input.photosCount,
+      filled: true,
+    });
+  }
+
+  if (input.includePhotoConsent4Clauses) {
+    entries.push({
+      index: idx++,
+      id: "toc-photo-consent",
+      titleAr: "إقرار موافقة ولي الأمر على التصوير والنشر (4 بنود PDPL)",
+      kind: "photo_consent",
+      wordCount: 4,
+      filled: true,
+    });
+  }
+
+  if (input.signersCount > 0) {
+    entries.push({
+      index: idx++,
+      id: "toc-signers",
+      titleAr: `الاعتماد والتواقيع الرسمية (${input.signersCount})`,
+      kind: "signers",
+      wordCount: input.signersCount,
+      filled: true,
+    });
+  }
+
+  return entries;
+}
+
+/**
+ * Pure helper to upsert a named draft cleanly (most-recently-updated first, bounded to `maxDrafts`).
+ */
+export function upsertNamedDraft(
+  list: readonly NamedStudioDraft[],
+  draft: NamedStudioDraft,
+  maxDrafts = 20,
+): NamedStudioDraft[] {
+  const next = [draft, ...list.filter(item => item.id !== draft.id)];
+  return next.slice(0, Math.max(1, maxDrafts));
+}
+
+/**
+ * Pure helper to delete a named draft by id.
+ */
+export function removeNamedDraft(
+  list: readonly NamedStudioDraft[],
+  draftId: string,
+): NamedStudioDraft[] {
+  return list.filter(item => item.id !== draftId);
+}
+
+function readNamedDraftsFromSession(): NamedStudioDraft[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.sessionStorage.getItem(NAMED_DRAFTS_SESSION_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as NamedStudioDraft[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeNamedDraftsToSession(drafts: readonly NamedStudioDraft[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(NAMED_DRAFTS_SESSION_KEY, JSON.stringify(drafts));
+  } catch {
+    // Ignore sessionStorage quota errors
+  }
+}
 
 type IntentFilterOption =
   | "all"
@@ -323,14 +688,16 @@ async function readOriginalImagePreserveBytes(file: File): Promise<{
 function downloadBase64File(base64: string, filename: string, mimeType: string) {
   const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
   const blob = new Blob([bytes], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void downloadOrShareExportBlob(blob, filename, { title: filename }).catch(() => {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  });
 }
 
 function matchesIntentFilter(intent: OfficialDocumentIntent, filter: IntentFilterOption): boolean {
@@ -357,14 +724,33 @@ export default function OfficialFormsStudioPage() {
   const [location, navigate] = useLocation();
   const [matchedSlug, slugParams] = useRoute("/forms/:slug");
 
-  const activeForm: OfficialFormDefinition | undefined =
-    matchedSlug && slugParams?.slug ? getOfficialFormBySlug(slugParams.slug) : undefined;
+  const activeSmartDoc: SmartDocumentBlueprint | undefined = useMemo(() => {
+    if (!matchedSlug || !slugParams?.slug) return undefined;
+    const exactLegacy = getOfficialFormBySlug(slugParams.slug);
+    if (exactLegacy) {
+      return getSmartDocumentByCode(exactLegacy.code);
+    }
+    return getSmartDocumentByCode(slugParams.slug);
+  }, [matchedSlug, slugParams?.slug]);
+
+  const activeForm: OfficialFormDefinition | undefined = useMemo(() => {
+    if (!matchedSlug || !slugParams?.slug) return undefined;
+    const legacy = getOfficialFormBySlug(slugParams.slug);
+    if (legacy) return legacy;
+    if (activeSmartDoc) return adaptSmartDocumentToOfficialForm(activeSmartDoc);
+    return undefined;
+  }, [matchedSlug, slugParams?.slug, activeSmartDoc]);
+
   const activeProfile = useMemo(
     () => (activeForm ? getOfficialFormProfile(activeForm) : undefined),
     [activeForm],
   );
 
-  // Library filter & discovery state (P07 Concept A / F10 compact mobile drawer)
+  // Library filter & discovery state (P07 Concept A / F10 compact mobile drawer + v8.0-S3 75 Smart Docs)
+  const [catalogMode, setCatalogMode] = useState<"smart75" | "official33">("smart75");
+  const [smartDomainFilter, setSmartDomainFilter] = useState<SmartDocumentDomain | "all">("all");
+  const [smartRoleFilter, setSmartRoleFilter] = useState<CanonicalSaudiRoleId | "all">("all");
+  const [smartConfidentialOnly, setSmartConfidentialOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRole, setSelectedRole] = useState<OfficialFormRole | "all">("all");
   const [selectedCategory, setSelectedCategory] = useState<OfficialFormCategory | "all">("all");
@@ -384,6 +770,16 @@ export default function OfficialFormsStudioPage() {
 
   // A12: Empty clean initial state — ZERO hardcoded dummy school, date, or term!
   const [themeId, setThemeId] = useState<OfficialA4ThemeId>("moe-teal");
+  const [visualThemeId, setVisualThemeId] = useState<VisualThemeId>(DEFAULT_VISUAL_THEME_ID);
+  const [layoutId, setLayoutId] = useState<LayoutMasterId>("L1_OFFICIAL_LETTERHEAD");
+  const [isConfidential, setIsConfidential] = useState(false);
+  const [includePhotoConsent4Clauses, setIncludePhotoConsent4Clauses] = useState(false);
+  const [showAutoTocInPreview, setShowAutoTocInPreview] = useState(false);
+  const [namedDrafts, setNamedDrafts] = useState<NamedStudioDraft[]>(() =>
+    readNamedDraftsFromSession(),
+  );
+  const [namedDraftInput, setNamedDraftInput] = useState("");
+  const [brandingAssets, setBrandingAssets] = useState<LetterheadStampValue | null>(null);
   const [grayscalePrint, setGrayscalePrint] = useState(false);
   const [educationDepartment, setEducationDepartment] = useState("");
   const [schoolName, setSchoolName] = useState("");
@@ -447,6 +843,12 @@ export default function OfficialFormsStudioPage() {
     resetZoom,
   } = usePreviewScale();
 
+  const orgsQuery = trpc.domain.organization.listMine.useQuery(undefined, {
+    enabled: isAuthenticated,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const activeOrgId = orgsQuery.data?.[0]?.id;
   const exportDocx = trpc.studio.exportDocx.useMutation();
   const fillOfficialForm = trpc.studio.fillOfficialForm.useMutation();
   const createWork = trpc.domain.work.create.useMutation();
@@ -656,6 +1058,18 @@ export default function OfficialFormsStudioPage() {
     setAiTopicContext("");
     setAiProposals({});
     setAiUsedForDoc(false);
+    if (activeSmartDoc) {
+      setVisualThemeId(activeSmartDoc.defaultThemeId);
+      setThemeId(mapVisualThemeToOfficialA4Theme(activeSmartDoc.defaultThemeId));
+      setLayoutId(activeSmartDoc.defaultLayoutId);
+      setIsConfidential(activeSmartDoc.confidentialDefault);
+      setIncludePhotoConsent4Clauses(activeSmartDoc.requiresPhotoConsent4Clauses);
+    } else {
+      setVisualThemeId(DEFAULT_VISUAL_THEME_ID);
+      setLayoutId("L1_OFFICIAL_LETTERHEAD");
+      setIsConfidential(false);
+      setIncludePhotoConsent4Clauses(false);
+    }
   }, [activeForm?.slug]);
 
   // A10: Rehydrate faithfully from saved Cloud Draft when reopening ?workId=...
@@ -852,6 +1266,172 @@ export default function OfficialFormsStudioPage() {
       );
     });
   }, [searchQuery, selectedRole, selectedCategory, selectedIntent]);
+
+  // v8.0-S3: Batch 1 75 live parametric Smart Documents Arabic-normalized search & filter
+  const filteredSmartDocs = useMemo(
+    () =>
+      searchSmartDocumentsArabic(searchQuery, {
+        domain: smartDomainFilter,
+        roleId: smartRoleFilter,
+        confidentialOnly: smartConfidentialOnly,
+      }),
+    [searchQuery, smartDomainFilter, smartRoleFilter, smartConfidentialOnly],
+  );
+
+  const activeVisualTheme = useMemo(() => getVisualThemeById(visualThemeId), [visualThemeId]);
+  const activeVisualThemeVars = useMemo(
+    () => resolveVisualThemeCssVars(visualThemeId),
+    [visualThemeId],
+  );
+  const activeLayoutMaster = useMemo(() => getLayoutMasterById(layoutId), [layoutId]);
+
+  const visualThemeCompatibility = useMemo(
+    () =>
+      evaluateThemeCompatibility(visualThemeId, {
+        isOfficialLetterOrDecision:
+          activeForm?.category === "covers-letters" ||
+          activeSmartDoc?.domain === "covers_letters",
+      }),
+    [visualThemeId, activeForm?.category, activeSmartDoc?.domain],
+  );
+
+  const confidentialPolicy = useMemo(
+    () =>
+      resolveConfidentialWatermarkPolicy({
+        domain: activeSmartDoc?.domain,
+        documentCode: activeForm?.code,
+        confidentialDefault: activeSmartDoc?.confidentialDefault,
+        isConfidential,
+      }),
+    [activeSmartDoc?.domain, activeSmartDoc?.confidentialDefault, activeForm?.code, isConfidential],
+  );
+
+  const truthSlotScan = useMemo(() => {
+    if (!activeForm) {
+      return { valid: true, unresolvedSlots: [], requiredCount: 0, optionalCount: 0 };
+    }
+    return scanUnresolvedTruthSlots(
+      {
+        customTitle,
+        educationDepartment,
+        schoolName,
+        hijriDate,
+        academicTerm,
+        metaValues,
+        contentValues,
+        signers,
+      },
+      { rootPath: activeForm.code },
+    );
+  }, [
+    activeForm,
+    customTitle,
+    educationDepartment,
+    schoolName,
+    hijriDate,
+    academicTerm,
+    metaValues,
+    contentValues,
+    signers,
+  ]);
+
+  const autoTocEntries = useMemo(() => {
+    if (!activeForm) return [];
+    return buildAutoTableOfContents({
+      documentTitle: customTitle || activeForm.title,
+      metaValues,
+      contentFields: activeForm.contentFields,
+      contentValues,
+      photosCount: photos.length,
+      includePhotoConsent4Clauses,
+      signersCount: signers.length,
+    });
+  }, [
+    activeForm,
+    customTitle,
+    metaValues,
+    contentValues,
+    photos.length,
+    includePhotoConsent4Clauses,
+    signers.length,
+  ]);
+
+  const activeFormNamedDrafts = useMemo(
+    () => (activeForm ? namedDrafts.filter(d => d.formSlug === activeForm.slug) : namedDrafts),
+    [namedDrafts, activeForm],
+  );
+
+  const handleSaveNamedDraft = () => {
+    if (!activeForm) return;
+    const draftTitle =
+      namedDraftInput.trim() ||
+      `${customTitle.trim() || activeForm.title} — ${new Date().toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}`;
+    const entry: NamedStudioDraft = {
+      id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: draftTitle,
+      formSlug: activeForm.slug,
+      formCode: activeForm.code,
+      formTitle: activeForm.title,
+      updatedAt: new Date().toISOString(),
+      snapshot: {
+        themeId,
+        visualThemeId,
+        layoutId,
+        educationDepartment,
+        schoolName,
+        hijriDate,
+        academicTerm,
+        showMinistryLogo,
+        customTitle,
+        metaValues: { ...metaValues },
+        contentValues: { ...contentValues },
+        qrUrl,
+        qrLabel,
+        signers: signers.map(s => ({ ...s })),
+        isConfidential,
+        includePhotoConsent4Clauses,
+      },
+    };
+    setNamedDrafts(prev => {
+      const next = upsertNamedDraft(prev, entry);
+      writeNamedDraftsToSession(next);
+      return next;
+    });
+    setNamedDraftInput("");
+    toast.success(`تم حفظ المسودة المسمّاة «${draftTitle}»`);
+    announceStatus(`تم حفظ المسودة المسمّاة ${draftTitle}`);
+  };
+
+  const handleRestoreNamedDraft = (draft: NamedStudioDraft) => {
+    const snap = draft.snapshot;
+    setThemeId(snap.themeId);
+    setVisualThemeId(snap.visualThemeId);
+    setLayoutId(snap.layoutId);
+    setEducationDepartment(snap.educationDepartment);
+    setSchoolName(snap.schoolName);
+    setHijriDate(snap.hijriDate);
+    setAcademicTerm(snap.academicTerm);
+    setShowMinistryLogo(snap.showMinistryLogo);
+    setCustomTitle(snap.customTitle);
+    setMetaValues({ ...snap.metaValues });
+    setContentValues({ ...snap.contentValues });
+    setQrUrl(snap.qrUrl);
+    setQrLabel(snap.qrLabel);
+    setSigners(snap.signers.map(s => ({ ...s })));
+    setIsConfidential(snap.isConfidential);
+    setIncludePhotoConsent4Clauses(snap.includePhotoConsent4Clauses);
+    toast.success(`تمت استعادة المسودة «${draft.name}»`);
+    announceStatus(`تمت استعادة المسودة ${draft.name}`);
+  };
+
+  const handleDeleteNamedDraft = (draftId: string) => {
+    setNamedDrafts(prev => {
+      const next = removeNamedDraft(prev, draftId);
+      writeNamedDraftsToSession(next);
+      return next;
+    });
+    announceStatus("تم حذف المسودة المسمّاة");
+  };
 
   const themeCompatibility = useMemo(
     () => (activeForm ? evaluateFormThemeCompatibility(activeForm, themeId) : null),
@@ -1216,6 +1796,13 @@ export default function OfficialFormsStudioPage() {
 
   const validateOfficialOutputSnapshot = () => {
     if (!activeForm) return null;
+    if (!truthSlotScan.valid) {
+      const firstToken = truthSlotScan.unresolvedSlots[0]?.token ?? "[[SLOT]]";
+      const msg = `تم إيقاف التصدير والحفظ الرسمي: توجد ${truthSlotScan.requiredCount} خانة غير مكتملة (${firstToken}) يجب تعبئتها ببيانات فعلية أولًا.`;
+      toast.error(msg);
+      announceStatus(msg);
+      return null;
+    }
     try {
       return buildOfficialFormStructuredSnapshot({
         form: activeForm,
@@ -1557,16 +2144,16 @@ export default function OfficialFormsStudioPage() {
                   <div className="max-w-2xl">
                     <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-bold text-teal-50">
                       <Layers className="h-3.5 w-3.5 text-amber-300" />
-                      محرك النماذج والتقارير الرسمية الموحّد — PDF + Word + حفظ سحابي
+                      محرك الوثائق الذكية الموحّد — {SMART_DOCUMENTS_ROADMAP_COUNTS.batch1Live} وثيقة حية + {OFFICIAL_FORMS_CATALOG.length} نموذجًا رسميًا · 8 ثيمات × 5 تخطيطات
                     </span>
                     <h1
                       className="text-lg font-black leading-snug sm:mt-2.5 sm:text-2xl lg:text-3xl"
                       style={{ fontFamily: "'Tajawal', sans-serif" }}
                     >
-                      {OFFICIAL_FORMS_CATALOG.length} نموذجًا وتقريرًا رسميًا (A4 / Word)
+                      استوديو الوثائق الذكية ({SMART_DOCUMENTS_CATALOG_BATCH1.length} وثيقة حية) والنماذج الرسمية
                     </h1>
                     <p className="mt-1 hidden text-sm leading-6 text-teal-50/90 sm:block">
-                      ابحث بالاحتياج أو بالعنوان لتوجيهك مباشرة بين بطاقة تنفيذ النشاط، التقرير السردي، محضر مجتمع التعلم، بحث الدرس، والخطابات الرسمية — دون فقدان أي توقيع أو شاهد مصوّر.
+                      ابحث بالاحتياج أو بالعنوان لتوجيهك مباشرة بين الوثائق الذكية البارامترية الـ 75 (الدفعة الأولى من {SMART_DOCUMENTS_ROADMAP_COUNTS.totalTarget}) والنماذج الرسمية A4 — مع الترويسة والختم الشفاف وفحص الخانات غير المكتملة.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1587,6 +2174,245 @@ export default function OfficialFormsStudioPage() {
                     </button>
                   </div>
                 </div>
+              </section>
+
+              {/* v8.0-S3: Batch 1 75 Live Parametric Smart Documents Switcher & Catalog */}
+              <section
+                data-testid="smart-documents-75-section"
+                className="space-y-3 rounded-2xl border border-teal-200/80 bg-white p-4 shadow-sm"
+                aria-label="كتالوج الوثائق الذكية البارامترية الدفعة الأولى"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                    <h2 className="text-sm font-black text-slate-900">
+                      مكتبة الوثائق الذكية البارامترية ({SMART_DOCUMENTS_CATALOG_BATCH1.length} وثيقة حية / {SMART_DOCUMENTS_ROADMAP_COUNTS.totalTarget} مستهدفة)
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-1.5" role="group" aria-label="تبديل عرض الكتالوج">
+                    <button
+                      type="button"
+                      data-testid="catalog-mode-smart75"
+                      aria-pressed={catalogMode === "smart75"}
+                      onClick={() => setCatalogMode("smart75")}
+                      className={`min-h-10 rounded-xl border px-3 py-1.5 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                        catalogMode === "smart75"
+                          ? "border-teal-700 bg-teal-700 text-white"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      الوثائق الذكية ({SMART_DOCUMENTS_CATALOG_BATCH1.length})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="catalog-mode-official33"
+                      aria-pressed={catalogMode === "official33"}
+                      onClick={() => setCatalogMode("official33")}
+                      className={`min-h-10 rounded-xl border px-3 py-1.5 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                        catalogMode === "official33"
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      النماذج الموحدة ({OFFICIAL_FORMS_CATALOG.length})
+                    </button>
+                  </div>
+                </div>
+
+                {catalogMode === "smart75" && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                      <div className="relative sm:col-span-6">
+                        <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                        <input
+                          type="search"
+                          aria-label="بحث ذكي بالتطبيع العربي في الوثائق الـ 75"
+                          value={searchQuery}
+                          onChange={e => setSearchQuery(e.target.value)}
+                          placeholder="ابحث بالاسم أو الرمز (مثل: SERS-CRT-01، نافس، تصوير، ETEC، سري)..."
+                          className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-xs text-slate-900 focus:border-teal-600 focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        />
+                      </div>
+                      <label className="sm:col-span-4">
+                        <span className="sr-only">تصفية الوثائق الذكية حسب الدور الوظيفي</span>
+                        <select
+                          aria-label="تصفية الوثائق الذكية حسب الدور الوظيفي"
+                          value={smartRoleFilter}
+                          onChange={e =>
+                            setSmartRoleFilter(e.target.value as CanonicalSaudiRoleId | "all")
+                          }
+                          className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-teal-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        >
+                          <option value="all">جميع الأدوار المدرسية (18 دورًا)</option>
+                          {CANONICAL_SAUDI_ROLES_18.map(role => (
+                            <option key={role.id} value={role.id}>
+                              {role.titleAr}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        aria-pressed={smartConfidentialOnly}
+                        onClick={() => setSmartConfidentialOnly(prev => !prev)}
+                        className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600 sm:col-span-2 ${
+                          smartConfidentialOnly
+                            ? "border-rose-700 bg-rose-700 text-white"
+                            : "border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100"
+                        }`}
+                      >
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>«سري» فقط</span>
+                      </button>
+                    </div>
+
+                    {/* 9 Domain Filter Chips */}
+                    <div
+                      className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:flex-wrap lg:overflow-visible"
+                      role="group"
+                      aria-label="تصفية الوثائق الذكية حسب المجال"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={smartDomainFilter === "all"}
+                        onClick={() => setSmartDomainFilter("all")}
+                        className={`min-h-10 shrink-0 rounded-full px-3 py-1 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                          smartDomainFilter === "all"
+                            ? "bg-teal-800 text-white"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        جميع المجالات ({SMART_DOCUMENTS_CATALOG_BATCH1.length})
+                      </button>
+                      {SMART_DOCUMENT_DOMAINS.map(domain => (
+                        <button
+                          key={domain.id}
+                          type="button"
+                          aria-pressed={smartDomainFilter === domain.id}
+                          onClick={() => setSmartDomainFilter(domain.id)}
+                          className={`min-h-10 shrink-0 rounded-full px-3 py-1 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                            smartDomainFilter === domain.id
+                              ? "bg-teal-800 text-white"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          }`}
+                        >
+                          {domain.labelAr} ({domain.batch1Count})
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span>
+                        المعروض: <strong className="text-slate-900">{filteredSmartDocs.length}</strong> من{" "}
+                        {SMART_DOCUMENTS_CATALOG_BATCH1.length} وثيقة ذكية حية
+                      </span>
+                      {(searchQuery || smartDomainFilter !== "all" || smartRoleFilter !== "all" || smartConfidentialOnly) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setSmartDomainFilter("all");
+                            setSmartRoleFilter("all");
+                            setSmartConfidentialOnly(false);
+                          }}
+                          className="text-xs font-bold text-teal-800 underline hover:text-teal-950"
+                        >
+                          إعادة ضبط الفلاتر
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      data-testid="smart-documents-grid"
+                      className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                    >
+                      {(showAllCatalogForms || searchQuery.trim() || smartDomainFilter !== "all" || smartRoleFilter !== "all" || smartConfidentialOnly
+                        ? filteredSmartDocs
+                        : filteredSmartDocs.slice(0, 12)
+                      ).map(doc => {
+                        const docTheme = getVisualThemeById(doc.defaultThemeId);
+                        const docLayout = getLayoutMasterById(doc.defaultLayoutId);
+                        return (
+                          <article
+                            key={doc.code}
+                            data-smart-doc-code={doc.code}
+                            className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50/40 p-3.5 transition hover:border-teal-400 hover:bg-white hover:shadow-sm"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <span
+                                  className="rounded-md px-2 py-0.5 font-mono text-[10px] font-black text-white"
+                                  style={{ backgroundColor: docTheme.palette.primary }}
+                                >
+                                  {doc.code}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                    {docLayout.code}
+                                  </span>
+                                  {doc.confidentialDefault && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-black text-rose-800">
+                                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                                      سري
+                                    </span>
+                                  )}
+                                  {doc.requiresPhotoConsent4Clauses && (
+                                    <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold text-teal-900">
+                                      تصوير 4 بنود
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <h3 className="mt-2 text-sm font-extrabold text-slate-900 leading-snug">
+                                {doc.titleAr}
+                              </h3>
+                              <p className="mt-1 text-[11px] leading-5 text-slate-600 line-clamp-2">
+                                {doc.summaryAr}
+                              </p>
+                            </div>
+                            <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5">
+                              <span className="text-[10px] text-slate-500">
+                                {doc.fields.length} حقول · {doc.allowedFormats.map(f => f.toUpperCase()).join("/")}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (doc.domain === "certificates" && (doc.code === "SERS-CRT-01" || doc.code === "SERS-CRT-10")) {
+                                    navigate(`/forms/${doc.code.toLowerCase()}`);
+                                    return;
+                                  }
+                                  navigate(`/forms/${doc.code.toLowerCase()}`);
+                                }}
+                                className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                              >
+                                فتح وتخصيص
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+
+                    {!searchQuery.trim() &&
+                      smartDomainFilter === "all" &&
+                      smartRoleFilter === "all" &&
+                      !smartConfidentialOnly &&
+                      filteredSmartDocs.length > 12 && (
+                        <div className="text-center">
+                          <button
+                            type="button"
+                            data-testid="toggle-all-smart-docs-btn"
+                            onClick={() => setShowAllCatalogForms(prev => !prev)}
+                            className="min-h-11 rounded-xl border border-teal-300 bg-teal-50 px-5 py-2 text-xs font-extrabold text-teal-900 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                          >
+                            {showAllCatalogForms
+                              ? "عرض مختصر (12 وثيقة)"
+                              : `عرض جميع الوثائق الذكية (${filteredSmartDocs.length} وثيقة)`}
+                          </button>
+                        </div>
+                      )}
+                  </div>
+                )}
               </section>
 
               {/* Recent & Favorites Quick Access Bar (P4.1 / P07 Concept A) */}
@@ -2058,6 +2884,15 @@ export default function OfficialFormsStudioPage() {
                           </button>
                         </>
                       )}
+                      {confidentialPolicy.required && (
+                        <span
+                          data-testid="studio-confidential-badge"
+                          className="inline-flex items-center gap-1 rounded bg-rose-700 px-2 py-0.5 text-[11px] font-black text-white"
+                        >
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          «سري» (M-12)
+                        </span>
+                      )}
                       {demoMode && (
                         <span
                           data-testid="demo-mode-badge"
@@ -2083,7 +2918,7 @@ export default function OfficialFormsStudioPage() {
                     <button
                       type="button"
                       onClick={handlePrintPdf}
-                      disabled={demoMode || Boolean(themeCompatibility?.guardedRefusal)}
+                      disabled={demoMode || Boolean(themeCompatibility?.guardedRefusal) || !truthSlotScan.valid}
                       className="inline-flex min-h-11 flex-1 lg:flex-none items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Printer className="h-3.5 w-3.5 shrink-0" />
@@ -2093,7 +2928,7 @@ export default function OfficialFormsStudioPage() {
                     <button
                       type="button"
                       onClick={handleSaveToCloud}
-                      disabled={savingCloud || demoMode || Boolean(themeCompatibility?.guardedRefusal)}
+                      disabled={savingCloud || demoMode || Boolean(themeCompatibility?.guardedRefusal) || !truthSlotScan.valid}
                       className="inline-flex min-h-11 flex-1 lg:flex-none items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {savingCloud ? (
@@ -2129,7 +2964,7 @@ export default function OfficialFormsStudioPage() {
                     <button
                       type="button"
                       onClick={handleExportWord}
-                      disabled={exportDocx.isPending || demoMode || Boolean(themeCompatibility?.guardedRefusal)}
+                      disabled={exportDocx.isPending || demoMode || Boolean(themeCompatibility?.guardedRefusal) || !truthSlotScan.valid}
                       className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-900 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {exportDocx.isPending ? (
@@ -2169,6 +3004,32 @@ export default function OfficialFormsStudioPage() {
                   </div>
                 </div>
               </header>
+
+              {/* v8.0-S3: [[SLOT]] Pre-Export Blocker Alert (409 Anti-Fabrication Truth Guard) */}
+              {!truthSlotScan.valid && (
+                <div
+                  role="alert"
+                  data-testid="studio-truth-slot-blocker"
+                  className="rounded-2xl border-2 border-rose-400 bg-rose-50 px-4 py-3 text-xs text-rose-950 space-y-1.5"
+                >
+                  <div className="flex items-center gap-2 font-black text-rose-900">
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-rose-700" aria-hidden="true" />
+                    <span>
+                      حاجز ما قبل التصدير ([[SLOT]]): توجد {truthSlotScan.requiredCount} خانة غير مكتملة يجب تعبئتها ببيانات فعلية
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-rose-900/90">
+                    تم إيقاف تصدير PDF و Word والحفظ السحابي مؤقتًا لمنع خروج مستند رسمي بخانات فارغة أو رموز مؤقتة:
+                  </p>
+                  <ul className="list-disc pr-5 space-y-0.5 font-mono text-[11px]">
+                    {truthSlotScan.unresolvedSlots.slice(0, 6).map((slot, idx) => (
+                      <li key={`${slot.path}-${idx}`}>
+                        {slot.token} — <span className="font-sans">{slot.path}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* Pillar 3: Title-First Allowed Profile Fill & Missing-Only Fields Cue */}
               {startedFromTitle && (() => {
@@ -2594,6 +3455,97 @@ export default function OfficialFormsStudioPage() {
                         توجد تعديلات أو تغييرات سمة أحدث من آخر حفظ — محفوظة محليًا ولن تُستبدل، اضغط «حفظ سحابي» لتثبيتها.
                       </div>
                     )}
+                    {/* v8.0-S3: 8 Canonical Visual Themes × 5 Layout Masters (L1..L5) Switcher */}
+                    <div className="space-y-2.5 rounded-xl border border-teal-200/80 bg-teal-50/30 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold text-teal-950">
+                          الهوية الموحدة (8 ثيمات × 5 تخطيطات L1–L5)
+                        </span>
+                        <span className="rounded bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-teal-800 border border-teal-200">
+                          {activeLayoutMaster.code} · {activeLayoutMaster.safePrintableHeightMm}mm
+                        </span>
+                      </div>
+
+                      <div
+                        data-testid="studio-8-themes-switcher"
+                        className="grid grid-cols-2 gap-1.5"
+                        role="group"
+                        aria-label="اختيار الثيم البصري من الثيمات الثمانية المعتمدة"
+                      >
+                        {CANONICAL_VISUAL_THEMES_8.map(vt => {
+                          const selected = visualThemeId === vt.id;
+                          return (
+                            <button
+                              key={vt.id}
+                              type="button"
+                              data-visual-theme-id={vt.id}
+                              aria-pressed={selected}
+                              onClick={() => {
+                                setVisualThemeId(vt.id);
+                                setThemeId(mapVisualThemeToOfficialA4Theme(vt.id));
+                                announceStatus(`تم تطبيق الثيم ${vt.nameAr}`);
+                              }}
+                              className={`flex min-h-10 items-center gap-2 rounded-xl border px-2.5 py-1.5 text-right text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                                selected
+                                  ? "border-teal-800 bg-teal-800 text-white shadow-sm"
+                                  : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                              }`}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/70"
+                                style={{ backgroundColor: vt.palette.primary }}
+                              />
+                              <span className="truncate">{vt.nameAr}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {!visualThemeCompatibility.allowed && visualThemeCompatibility.reasonAr && (
+                        <p
+                          role="alert"
+                          className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-950"
+                        >
+                          {visualThemeCompatibility.reasonAr}
+                        </p>
+                      )}
+
+                      <div
+                        data-testid="studio-5-layouts-switcher"
+                        className="grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+                        role="group"
+                        aria-label="اختيار تخطيط الصفحة من القوالب الخمسة"
+                      >
+                        {LAYOUT_MASTERS_5.map(lm => {
+                          const selected = layoutId === lm.id;
+                          return (
+                            <button
+                              key={lm.id}
+                              type="button"
+                              data-layout-master-id={lm.id}
+                              aria-pressed={selected}
+                              onClick={() => {
+                                setLayoutId(lm.id);
+                                announceStatus(`تم التبديل إلى تخطيط ${lm.nameAr}`);
+                              }}
+                              className={`flex min-h-10 items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-right text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                                selected
+                                  ? "border-slate-900 bg-slate-900 text-white"
+                                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <LayoutGrid className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
+                                <span className="truncate">{lm.nameAr}</span>
+                              </span>
+                              <span className="shrink-0 font-mono text-[10px] opacity-80">{lm.code}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3" role="group" aria-label="اختيار ثيم الورقة">
                       {OFFICIAL_A4_THEMES.map(t => {
                         const compat = evaluateFormThemeCompatibility(activeForm, t.id);
@@ -2888,7 +3840,7 @@ export default function OfficialFormsStudioPage() {
 
                     <div className="space-y-2 border-t border-slate-100 pt-2">
                       <span className="text-[11px] font-bold text-slate-700">
-                        خانات التوقيع والاعتماد (تُحفظ جميعها بالترتيب في السحابة والطباعة وWord):
+                        خانات التوقيع والاعتماد (تُحفظ جميعها بالترتيب في السحابة والطباعة و Word):
                       </span>
                       {signers.map((signer, idx) => (
                         <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -2922,6 +3874,204 @@ export default function OfficialFormsStudioPage() {
                       ))}
                     </div>
                   </section>
+
+                  {/* v8.0-S3: Confidential «سري» (M-12) & 4-Clause Photography Consent (PDPL) */}
+                  <section
+                    data-testid="studio-privacy-consent-section"
+                    className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                  >
+                    <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
+                      <Lock className="h-4 w-4 text-rose-700" aria-hidden="true" />
+                      الخصوصية والسرية وإقرار التصوير (PDPL / M-12)
+                    </h2>
+
+                    <label className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/60 px-3 py-2.5 text-xs font-bold text-rose-950">
+                      <input
+                        type="checkbox"
+                        data-testid="studio-confidential-toggle"
+                        checked={confidentialPolicy.required}
+                        disabled={Boolean(activeSmartDoc?.confidentialDefault)}
+                        onChange={e => setIsConfidential(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-rose-700"
+                      />
+                      <span>
+                        تفعيل تصنيف «سري» والعلامة المائية الحمراء المائلة (#B91C1C)
+                        {confidentialPolicy.reasonAr && (
+                          <span className="mt-0.5 block text-[11px] font-normal text-rose-900/90">
+                            {confidentialPolicy.reasonAr}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+
+                    <label className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-teal-200 bg-teal-50/50 px-3 py-2.5 text-xs font-bold text-teal-950">
+                      <input
+                        type="checkbox"
+                        data-testid="studio-photo-consent-toggle"
+                        checked={includePhotoConsent4Clauses}
+                        onChange={e => setIncludePhotoConsent4Clauses(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-teal-700"
+                      />
+                      <span className="flex-1">
+                        <span className="inline-flex items-center gap-1">
+                          <Camera className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                          تضمين إقرار موافقة ولي الأمر على التصوير والنشر (4 بنود PDPL دون رقم هوية)
+                        </span>
+                      </span>
+                    </label>
+
+                    {includePhotoConsent4Clauses && (
+                      <ol
+                        data-testid="studio-photo-consent-clauses"
+                        className="space-y-1.5 rounded-xl border border-teal-100 bg-slate-50 p-3 text-[11px] leading-5 text-slate-700"
+                      >
+                        {PHOTO_CONSENT_4_CLAUSES_STRUCTURED.map(clause => (
+                          <li key={clause.id}>
+                            <strong className="text-teal-900">
+                              {clause.order}. {clause.titleAr}:
+                            </strong>{" "}
+                            {clause.textAr}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </section>
+
+                  {/* v8.0-S3: Named Drafts & Auto-Generated Table of Contents (فهرس تلقائي) */}
+                  <section
+                    data-testid="studio-drafts-toc-section"
+                    className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                  >
+                    <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
+                      <ListOrdered className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                      المسودات المسمّاة والفهرس التلقائي (فهرس تلقائي)
+                    </h2>
+
+                    <div className="space-y-2">
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          aria-label="اسم المسودة المسمّاة"
+                          value={namedDraftInput}
+                          onChange={e => setNamedDraftInput(e.target.value)}
+                          placeholder="اسم المسودة (مثال: نسخة الفصل الأول قبل الاعتماد)"
+                          className="min-h-11 flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-teal-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        />
+                        <button
+                          type="button"
+                          data-testid="studio-save-named-draft-btn"
+                          onClick={handleSaveNamedDraft}
+                          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        >
+                          <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
+                          حفظ مسودة مسمّاة
+                        </button>
+                      </div>
+
+                      {activeFormNamedDrafts.length > 0 && (
+                        <ul className="space-y-1.5" aria-label="قائمة المسودات المسمّاة المحفوظة">
+                          {activeFormNamedDrafts.map(draft => (
+                            <li
+                              key={draft.id}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-bold text-slate-900">{draft.name}</p>
+                                <p className="text-[10px] text-slate-500">
+                                  {draft.formCode} · {new Date(draft.updatedAt).toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRestoreNamedDraft(draft)}
+                                  className="min-h-9 rounded-lg border border-teal-300 bg-white px-2.5 py-1 text-[11px] font-bold text-teal-900 hover:bg-teal-50"
+                                >
+                                  استعادة
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`حذف المسودة ${draft.name}`}
+                                  onClick={() => handleDeleteNamedDraft(draft.id)}
+                                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="border-t border-slate-100 pt-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-800">
+                          فهرس تلقائي لمحتويات الوثيقة ({autoTocEntries.length} بنود)
+                        </span>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-teal-900">
+                          <input
+                            type="checkbox"
+                            checked={showAutoTocInPreview}
+                            onChange={e => setShowAutoTocInPreview(e.target.checked)}
+                            className="h-4 w-4 accent-teal-700"
+                          />
+                          <span>إظهار الفهرس بالمعاينة</span>
+                        </label>
+                      </div>
+                      <ol
+                        data-testid="studio-auto-toc-list"
+                        className="space-y-1 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-[11px]"
+                      >
+                        {autoTocEntries.map(entry => (
+                          <li
+                            key={entry.id}
+                            className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-white"
+                          >
+                            <span className="truncate font-semibold text-slate-800">
+                              {entry.index}. {entry.titleAr}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                entry.filled
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {entry.filled ? "مكتمل" : "فارغ"}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  </section>
+
+                  {/* v8.0-S3: Luxury School Letterhead + Transparent Stamp + Signature Pad (M-01) */}
+                  <LetterheadStampPad
+                    compact
+                    organizationId={activeOrgId}
+                    titleAr="مصمم الكليشة والختم الشفاف ولوحة التوقيع"
+                    value={{
+                      letterhead: {
+                        ministryHeader: "المملكة العربية السعودية — وزارة التعليم",
+                        educationRegion: educationDepartment,
+                        schoolName,
+                        schoolCode: brandingAssets?.letterhead.schoolCode ?? "",
+                        showMinistryLogo,
+                      },
+                      transparentStampDataUrl: brandingAssets?.transparentStampDataUrl,
+                      signatureDataUrl: brandingAssets?.signatureDataUrl,
+                    }}
+                    onChange={next => {
+                      setBrandingAssets(next);
+                      if (next.letterhead.educationRegion.trim() && !educationDepartment.trim()) {
+                        setEducationDepartment(next.letterhead.educationRegion.trim());
+                      }
+                      if (next.letterhead.schoolName.trim() && !schoolName.trim()) {
+                        setSchoolName(next.letterhead.schoolName.trim());
+                      }
+                    }}
+                  />
                 </div>
 
                 {/* Left Column: Live Scaled A4 Preview */}
@@ -2929,7 +4079,7 @@ export default function OfficialFormsStudioPage() {
                   <div className="sticky top-4 rounded-2xl border border-slate-200 bg-slate-200/80 p-3 shadow-inner">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
                       <span className="text-xs font-bold text-slate-800">
-                        معاينة حية لورقة A4 الرسمية (تتحدث فوريًا)
+                        معاينة حية لورقة A4 الرسمية · {activeVisualTheme.nameAr} ({activeLayoutMaster.code})
                       </span>
                       <div className="flex items-center gap-1.5">
                         <div className="flex items-center rounded-lg border border-slate-300 bg-white p-0.5 text-[11px] font-bold text-slate-700">
@@ -2961,7 +4111,7 @@ export default function OfficialFormsStudioPage() {
                         <button
                           type="button"
                           onClick={handlePrintPdf}
-                          disabled={demoMode || Boolean(themeCompatibility?.guardedRefusal)}
+                          disabled={demoMode || Boolean(themeCompatibility?.guardedRefusal) || !truthSlotScan.valid}
                           className="min-h-10 rounded-lg bg-teal-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 disabled:opacity-50"
                         >
                           طباعة / PDF
@@ -2983,15 +4133,97 @@ export default function OfficialFormsStudioPage() {
                         }}
                       >
                         <div
+                          className={activeLayoutMaster.cssClass}
                           style={{
+                            ...(activeVisualThemeVars as Record<string, string>),
                             width: "794px",
                             transformOrigin: "top right",
                             transform: `scale(${previewScale})`,
                             transition: "transform 0.15s ease-out",
+                            position: "relative",
                           }}
                         >
-                          <div ref={previewPageRef}>
+                          <div ref={previewPageRef} className="relative">
+                            {/* M-12 Confidential Diagonal Red Watermark («سري») */}
+                            {confidentialPolicy.required && (
+                              <div
+                                aria-hidden="true"
+                                data-testid="studio-confidential-watermark"
+                                className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center overflow-hidden select-none"
+                              >
+                                <span
+                                  style={{
+                                    color: confidentialPolicy.colorHex,
+                                    opacity: confidentialPolicy.opacity,
+                                    transform: `rotate(${confidentialPolicy.angleDeg}deg)`,
+                                    fontSize: "132px",
+                                    fontWeight: 900,
+                                    letterSpacing: "0.08em",
+                                    fontFamily: "'Tajawal', 'Cairo', sans-serif",
+                                  }}
+                                >
+                                  {confidentialPolicy.watermarkText}
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Optional Auto-TOC Preview Strip */}
+                            {showAutoTocInPreview && autoTocEntries.length > 0 && (
+                              <div className="mb-2 rounded-lg border border-teal-200 bg-white px-4 py-2.5 text-right text-[11px] shadow-sm">
+                                <p className="font-extrabold text-teal-900">فهرس تلقائي لمحتويات الوثيقة</p>
+                                <ol className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 text-slate-700">
+                                  {autoTocEntries.map(entry => (
+                                    <li key={entry.id} className="truncate">
+                                      {entry.index}. {entry.titleAr}
+                                    </li>
+                                  ))}
+                                </ol>
+                              </div>
+                            )}
+
                             {documentData && <OfficialA4Document data={documentData} />}
+
+                            {/* 4-Clause PDPL Photography Consent Preview Box */}
+                            {includePhotoConsent4Clauses && (
+                              <section
+                                data-testid="studio-photo-consent-preview"
+                                className="mt-3 rounded-lg border border-teal-300 bg-white px-5 py-3.5 text-right text-[11px] leading-6 text-slate-800 shadow-sm"
+                              >
+                                <h3 className="font-black text-teal-900">
+                                  إقرار موافقة ولي الأمر على التصوير والنشر التربوي (4 بنود PDPL — دون رقم هوية)
+                                </h3>
+                                <ol className="mt-1.5 space-y-1">
+                                  {PHOTO_CONSENT_4_CLAUSES_STRUCTURED.map(clause => (
+                                    <li key={clause.id}>
+                                      <strong>{clause.order}. {clause.titleAr}:</strong> {clause.textAr}
+                                    </li>
+                                  ))}
+                                </ol>
+                              </section>
+                            )}
+
+                            {/* Floating Transparent School Stamp & Digital Signature */}
+                            {(brandingAssets?.transparentStampDataUrl || brandingAssets?.signatureDataUrl) && (
+                              <div
+                                data-testid="studio-branding-overlay"
+                                className="pointer-events-none absolute bottom-6 left-8 z-20 flex items-end gap-4"
+                              >
+                                {brandingAssets?.signatureDataUrl && (
+                                  <img
+                                    src={brandingAssets.signatureDataUrl}
+                                    alt="التوقيع الرقمي الشفاف"
+                                    className="h-14 max-w-[140px] object-contain"
+                                  />
+                                )}
+                                {brandingAssets?.transparentStampDataUrl && (
+                                  <img
+                                    src={brandingAssets.transparentStampDataUrl}
+                                    alt="الختم المدرسي الشفاف"
+                                    className="h-20 w-20 object-contain opacity-90"
+                                  />
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>

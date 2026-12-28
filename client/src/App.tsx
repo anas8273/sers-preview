@@ -55,6 +55,7 @@ const RoleDiscoveryHub = lazy(() => import("./pages/RoleDiscoveryHub"));
 const OfficialFormsStudioPage = lazy(() => import("./pages/OfficialFormsStudioPage"));
 const EduToolsHubPage = lazy(() => import("./pages/EduToolsHubPage"));
 const SchoolExecutiveHubPage = lazy(() => import("./pages/SchoolExecutiveHubPage"));
+const VerifyDocumentPage = lazy(() => import("./pages/VerifyDocumentPage"));
 
 function LoadingFallback() {
   return (
@@ -72,6 +73,8 @@ function Router() {
     <Suspense fallback={<LoadingFallback />}>
       <Switch>
         <Route path={"/output/:token"} component={PublicOutput} />
+        <Route path={"/verify/:code"} component={VerifyDocumentPage} />
+        <Route path={"/verify"} component={VerifyDocumentPage} />
         <Route path={"/"} component={Home} />
         <Route path={"/login"} component={LoginPage} />
         <Route path={"/register"} component={RegisterPage} />
@@ -148,6 +151,10 @@ function SkipToContentLink() {
   );
 }
 
+function isPublicVerifyRoute(location: string): boolean {
+  return location === "/verify" || location.startsWith("/verify/");
+}
+
 function AppChrome() {
   const [location] = useLocation();
   useEffect(() => {
@@ -155,6 +162,7 @@ function AppChrome() {
     window.dispatchEvent(new CustomEvent("sers:report-action-panel-open", { detail: { panel: "none" } }));
   }, [location]);
   if (location.startsWith("/output/")) return null;
+  if (isPublicVerifyRoute(location)) return null;
   return (
     <div className="no-print" data-sers-chrome="true">
       <CommandPalette />
@@ -167,6 +175,25 @@ function AppChrome() {
   );
 }
 
+function AppShell() {
+  const [location] = useLocation();
+  if (isPublicVerifyRoute(location)) {
+    return (
+      <div id="sers-main-content" tabIndex={-1} className="outline-none min-w-0">
+        <Router />
+      </div>
+    );
+  }
+  return (
+    <PrivateWorkspace>
+      <div id="sers-main-content" tabIndex={-1} className="outline-none min-w-0">
+        <Router />
+      </div>
+      <AppChrome />
+    </PrivateWorkspace>
+  );
+}
+
 function App() {
   return (
     <ErrorBoundary>
@@ -174,12 +201,7 @@ function App() {
         <TooltipProvider>
           <SkipToContentLink />
           <Toaster />
-          <PrivateWorkspace>
-            <div id="sers-main-content" tabIndex={-1} className="outline-none min-w-0">
-              <Router />
-            </div>
-            <AppChrome />
-          </PrivateWorkspace>
+          <AppShell />
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>
