@@ -181,6 +181,18 @@
       "title": "أدوات الحصة التفاعلية"
     },
     {
+      "path": "/support/health",
+      "title": "منظومة الصحة المدرسية والعيادة"
+    },
+    {
+      "path": "/p/health-intake/:token",
+      "title": "استمارة الحصر الصحي لولي الأمر (١٦ حالة)"
+    },
+    {
+      "path": "/p/vaccination/:token",
+      "title": "استمارة موافقة التطعيم المدرسي لولي الأمر"
+    },
+    {
       "path": "/performance-evidence"
     },
     {

@@ -77,6 +77,9 @@ const SchoolQuoteVerifyPage = lazy(() => import("./pages/SchoolQuoteVerifyPage")
 const OmrStudioPage = lazy(() => import("./pages/OmrStudioPage"));
 const QudratTahsiliPage = lazy(() => import("./pages/QudratTahsiliPage"));
 const ClassToolsPage = lazy(() => import("./pages/ClassToolsPage"));
+// v8.1-S7 — School Health (`SCH-HEALTH`) workspace & public parent QR forms
+const SchoolHealthPage = lazy(() => import("./pages/SchoolHealthPage"));
+const PublicHealthQrPage = lazy(() => import("./pages/PublicHealthQrPage"));
 
 function LoadingFallback() {
   return (
@@ -138,6 +141,9 @@ function Router() {
         <Route path={"/teaching/omr"} component={OmrStudioPage} />
         <Route path={"/teaching/qudrat"} component={QudratTahsiliPage} />
         <Route path={"/teaching/class-tools"} component={ClassToolsPage} />
+        <Route path={"/support/health"} component={SchoolHealthPage} />
+        <Route path={"/p/health-intake/:token"} component={PublicHealthQrPage} />
+        <Route path={"/p/vaccination/:token"} component={PublicHealthQrPage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />
@@ -202,7 +208,13 @@ function AppChrome() {
   }, [location]);
   if (location.startsWith("/output/")) return null;
   if (isPublicVerifyRoute(location)) return null;
-  if (location.startsWith("/share/") || location.startsWith("/shared-exam/") || location.startsWith("/exam/")) {
+  if (
+    location.startsWith("/share/") ||
+    location.startsWith("/shared-exam/") ||
+    location.startsWith("/exam/") ||
+    location.startsWith("/p/health-intake/") ||
+    location.startsWith("/p/vaccination/")
+  ) {
     return null;
   }
   return (

@@ -337,18 +337,6 @@ export default function SpecialistModulesPage() {
   const [giftResult, setGiftResult] = useState<any>(null);
   const [giftMessage, setGiftMessage] = useState<string | null>(null);
 
-  // P1-3: الموجه الصحي (PDPL-coded)
-  const [hcStudentCode, setHcStudentCode] = useState("STU-104");
-  const [hcCategory, setHcCategory] = useState<"حالة مزمنة" | "زيارة عيادة / إسعاف أولي" | "تنبيه صحي" | "حملة توعية">("حالة مزمنة");
-  const [hcSummary, setHcSummary] = useState("");
-  const [hcActionTaken, setHcActionTaken] = useState("متابعة وإبلاغ ولي الأمر وفق بروتوكول الموجه الصحي");
-  const [hcRecords, setHcRecords] = useState<
-    Array<{ id: string; studentCode: string; category: string; date: string; summary: string; actionTaken: string; status: "نشط / متابعة" | "تم الإجراء" }>
-  >([
-    { id: "HC-1", studentCode: "STU-101", category: "حالة مزمنة", date: "2026-10-08", summary: "حساسية صدرية (ربو خفيف) — بخاخ طوارئ محفوظ بالعيادة", actionTaken: "توعية المعلمين بخطة الاستجابة الفورية", status: "نشط / متابعة" },
-    { id: "HC-2", studentCode: "ALL-SCH", category: "حملة توعية", date: "2026-10-12", summary: "حملة الإفطار الصحي وصحة الفم والأسنان", actionTaken: "تنفيذ إذاعة وركن توعوي بمشاركة 340 طالباً", status: "تم الإجراء" },
-  ]);
-
   // P1-4: رائد النشاط
   const [actTitle, setActTitle] = useState("");
   const [actType, setActType] = useState<"نادي / جماعة طلابية" | "خطة النشاط الفصلية" | "مسابقة / مناسبة وطنية">("نادي / جماعة طلابية");
@@ -377,6 +365,11 @@ export default function SpecialistModulesPage() {
   const principalAggQuery = trpc.domain.schoolModules.pdpl.principalAggregate.useQuery(
     { organizationId: activeOrgId ?? 0 },
     { enabled: Boolean(activeOrgId), retry: false },
+  );
+
+  const schoolHealthOverviewQuery = trpc.schoolHealth.overview.useQuery(
+    { organizationId: activeOrgId ?? 0, academicYearLabel: "1448هـ" },
+    { enabled: Boolean(activeOrgId) && activeTab === "health", retry: false },
   );
 
   const behListQuery = trpc.domain.schoolModules.behaviorCase.list.useQuery(
@@ -1540,97 +1533,114 @@ export default function SpecialistModulesPage() {
           )}
 
           {activeTab === "health" && (
-            <div className="space-y-4">
-              <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-black text-slate-900">بوابة الموجه الصحي المدرسي (مُرمّز وفق PDPL)</h2>
-                    <p className="text-xs text-slate-600">
-                      سجل الحالات المزمنة برمز طلابي فقط (دون أسماء أو أرقام هوية)، زيارات العيادة والإسعاف الأولي، التنبيهات الصحية، وحملات التوعية.
+            <div className="space-y-4" data-testid="specialist-live-health-tab">
+              <section className="rounded-2xl border border-[#C8A24B]/40 bg-gradient-to-l from-[#0D5C46] to-[#0A4A38] p-5 text-white shadow-sm">
+                <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                  <div className="min-w-0 md:flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-xs font-extrabold text-[#F3DFA2]">
+                        <HeartPulse className="h-3.5 w-3.5" aria-hidden="true" />
+                        منظومة الصحة المدرسية الكاملة (SCH-HEALTH)
+                      </span>
+                      <span className="rounded-full bg-emerald-950/50 px-3 py-1 text-xs font-bold text-emerald-100">
+                        مربوط حيًا بـ MySQL · متوافق 100% مع PDPL
+                      </span>
+                    </div>
+                    <h2 className="mt-2.5 text-lg font-black">
+                      بوابة الموجه الصحي والعيادة المدرسية — {activeOrgName}
+                    </h2>
+                    <p className="mt-1 text-xs leading-6 text-emerald-50/90">
+                      حملة الـ 16 حالة عبر رمز QR، الخزنة المشفّرة AES-256-GCM، شارات السلامة الوقائية غير التشخيصية، سجل العيادة وإحالات المركز الصحي (3 أيام)، فحص المقصف (م ن 107) والتصعيد إلى SAFE-LOG، جرد العيادة (HLT-INV)، والخطة المشتركة 1448هـ (25 برنامجًا).
                     </p>
                   </div>
-                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-800">
-                    متوافق مع PDPL
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 md:shrink-0">
+                    <Link
+                      href="/support/health"
+                      data-testid="specialist-open-school-health-cta"
+                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#F3DFA2]/50 bg-[#C8A24B] px-5 text-xs font-black text-slate-950 shadow-sm transition hover:bg-[#D5B25E]"
+                    >
+                      فتح منظومة الصحة المدرسية الكاملة
+                    </Link>
+                  </div>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <label className="text-xs font-bold text-slate-700">
-                    الرمز الطلابي (مثال: STU-104)
-                    <input value={hcStudentCode} onChange={e => setHcStudentCode(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono" />
-                  </label>
-                  <label className="text-xs font-bold text-slate-700">
-                    تصنيف السجل الصحي
-                    <select value={hcCategory} onChange={e => setHcCategory(e.target.value as any)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
-                      <option value="حالة مزمنة">حالة مزمنة (مُرمّز)</option>
-                      <option value="زيارة عيادة / إسعاف أولي">زيارة عيادة / إسعاف أولي</option>
-                      <option value="تنبيه صحي">تنبيه صحي عاجل</option>
-                      <option value="حملة توعية">حملة توعية صحية</option>
-                    </select>
-                  </label>
-                  <label className="text-xs font-bold text-slate-700">
-                    وصف الحالة / الحملة
-                    <input value={hcSummary} onChange={e => setHcSummary(e.target.value)} placeholder="مثال: متابعة سكري، إسعاف أولي، حملة توعية..." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-                  </label>
-                  <label className="text-xs font-bold text-slate-700">
-                    الإجراء المتخذ
-                    <input value={hcActionTaken} onChange={e => setHcActionTaken(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-                  </label>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!hcSummary.trim()) return;
-                    setHcRecords(prev => [
-                      {
-                        id: `HC-${prev.length + 1}`,
-                        studentCode: hcStudentCode.trim() || "STU-000",
-                        category: hcCategory,
-                        date: new Date().toISOString().slice(0, 10),
-                        summary: hcSummary.trim(),
-                        actionTaken: hcActionTaken.trim() || "تم التوثيق والمتابعة",
-                        status: hcCategory === "حالة مزمنة" || hcCategory === "تنبيه صحي" ? "نشط / متابعة" : "تم الإجراء",
-                      },
-                      ...prev,
-                    ]);
-                    setHcSummary("");
-                  }}
-                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
-                >
-                  حفظ في سجل الموجه الصحي
-                </button>
               </section>
 
-              <SpecialistRecordTable
-                title="سجل الموجه الصحي والعيادة المدرسية"
-                moduleCode="HEALTH-CNSL"
-                rows={hcRecords}
-                emptyText="لا توجد سجلات صحية مسجلة بعد."
-                columns={[
-                  { key: "code", header: "الرمز الطلابي", render: row => <span className="font-mono font-bold text-teal-800">{row.studentCode}</span> },
-                  { key: "cat", header: "التصنيف", render: row => row.category },
-                  { key: "summary", header: "الوصف", render: row => <span className="font-semibold">{row.summary}</span> },
-                  { key: "date", header: "التاريخ", render: row => row.date },
-                ]}
-                getSearchText={row => `${row.studentCode} ${row.category} ${row.summary} ${row.actionTaken}`}
-                getStatus={row => (row.status === "نشط / متابعة" ? { label: row.status, tone: "amber" } : { label: row.status, tone: "emerald" })}
-                onPrintRow={row =>
-                  openSpecialistA4PrintCard({
-                    moduleCode: "HEALTH-CNSL",
-                    title: `بطاقة متابعة صحية — ${row.studentCode}`,
-                    schoolName: activeOrgName,
-                    statusLabel: row.status,
-                    fields: [
-                      { label: "الرمز الطلابي (PDPL)", value: row.studentCode },
-                      { label: "تصنيف السجل", value: row.category },
-                      { label: "التاريخ", value: row.date },
-                      { label: "الوصف الصحي / التوعوي", value: row.summary },
-                      { label: "الإجراء المتخذ", value: row.actionTaken },
-                      { label: "الحالة", value: row.status },
-                    ],
-                  })
-                }
-              />
+              {schoolHealthOverviewQuery.isLoading ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-600">
+                  جارٍ تحميل مؤشرات الصحة المدرسية الحية (المنزوعة الهوية وفق PDPL)...
+                </div>
+              ) : schoolHealthOverviewQuery.data ? (
+                <>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="rounded-xl border border-slate-200 bg-white p-4">
+                      <p className="text-xs font-bold text-slate-600">شارات السلامة الوقائية (PDPL)</p>
+                      <p className="mt-1 text-2xl font-black text-[#0D5C46]">
+                        {schoolHealthOverviewQuery.data.summary.activeSafetyBadgesCount}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        خالية تمامًا من أي تشخيص طبي
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-4">
+                      <p className="text-xs font-bold text-slate-600">زيارات العيادة (آخر 7 أيام)</p>
+                      <p className="mt-1 text-2xl font-black text-slate-950">
+                        {schoolHealthOverviewQuery.data.summary.clinicVisitsLast7DaysCount}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        الإحالات المتأخرة (+3 أيام): {schoolHealthOverviewQuery.data.summary.overduePhcReferralsCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-4">
+                      <p className="text-xs font-bold text-slate-600">التزام المقصف (م ن 107)</p>
+                      <p className="mt-1 text-2xl font-black text-[#0D5C46]">
+                        {schoolHealthOverviewQuery.data.summary.canteenLatestScorePercent !== null
+                          ? `${schoolHealthOverviewQuery.data.summary.canteenLatestScorePercent}%`
+                          : "—"}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        تصعيدات SAFE-LOG: {schoolHealthOverviewQuery.data.summary.safeLogEscalationsCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-4">
+                      <p className="text-xs font-bold text-slate-600">الخطة المشتركة 1448هـ</p>
+                      <p className="mt-1 text-2xl font-black text-slate-950">
+                        {schoolHealthOverviewQuery.data.summary.jointPlanCompletedCount} /{" "}
+                        {schoolHealthOverviewQuery.data.summary.jointPlanTotal}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        جاهزية المعايير الـ 14: {schoolHealthOverviewQuery.data.summary.standardsReadinessPercent}%
+                      </p>
+                    </div>
+                  </div>
+
+                  {schoolHealthOverviewQuery.data.activeAlerts.length > 0 && (
+                    <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2">
+                      <h3 className="text-xs font-black text-amber-950">
+                        تنبيهات الصحة المدرسية النشطة (منزوعة الهوية وفق PDPL)
+                      </h3>
+                      <ul className="space-y-1.5">
+                        {schoolHealthOverviewQuery.data.activeAlerts.map((alert) => (
+                          <li
+                            key={alert.id}
+                            className="rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs text-slate-800"
+                          >
+                            <strong className="text-slate-950">{alert.titleAr}: </strong>
+                            {alert.summaryAr}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                </>
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-white p-5 text-xs text-slate-600">
+                  اختر المدرسة أعلاه لعرض المؤشرات الحية أو انتقل مباشرةً إلى{" "}
+                  <Link href="/support/health" className="font-bold text-[#0D5C46] underline">
+                    مساحة الصحة المدرسية الكاملة (/support/health)
+                  </Link>
+                  .
+                </div>
+              )}
             </div>
           )}
 

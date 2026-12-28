@@ -45,6 +45,10 @@ export function isPrivateWorkspacePath(path: string) {
     path.startsWith("/school-quote/") ||
     path === "/teaching" ||
     path.startsWith("/teaching/") ||
+    path === "/p/health-intake" ||
+    path.startsWith("/p/health-intake/") ||
+    path === "/p/vaccination" ||
+    path.startsWith("/p/vaccination/") ||
     /^\/(output|share|exam|shared-template)\//.test(path)
   );
 }
