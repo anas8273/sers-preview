@@ -136,7 +136,74 @@ function editorFieldValues(content: Pick<ReportDraftContent, "templateId" | "sch
   })) as Record<string, string>;
 }
 
-function serverFieldValues(content: Pick<ReportDraftContent, "templateId" | "schemaVersion" | "fieldDefinitions">, values: Record<string, string>): Record<string, ReportFieldValue> {
+const ARABIC_DIGITS_MAP: Record<string, string> = {
+  "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4",
+  "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9",
+  "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4",
+  "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9",
+  "٫": ".",
+};
+
+/**
+ * Parses numeric report fields while faithfully preserving decimal grades/percentages
+ * (e.g. `87.5`, `92.25`, `4.75`, and Arabic-Indic `٨٧٫٥`) instead of discarding floats (P1-18).
+ */
+export function parseReportNumberField(raw: string): number | undefined {
+  const normalized = raw
+    .trim()
+    .replace(/[٠-٩۰-۹٫]/g, ch => ARABIC_DIGITS_MAP[ch] ?? ch)
+    .replace(/,/g, "");
+  if (!normalized || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(normalized)) {
+    return undefined;
+  }
+  const parsed = Number.parseFloat(normalized);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+export interface ReportEditorReadOnlyState {
+  isArchived: boolean;
+  isReadOnlyPermission: boolean;
+  isAssignmentBlocked: boolean;
+  isLocked: boolean;
+  lockReasonAr: string | null;
+}
+
+/**
+ * Computes whether WorkReportEditor must lock all inputs and disable autosave
+ * (preventing HTTP 409 autosave loops on archived or read-only works — P1-18).
+ */
+export function computeReportEditorReadOnlyState(work?: {
+  status?: string | null;
+  viewerCanWrite?: boolean | null;
+  assignment?: { writable?: boolean; rolePackTitleAr?: string } | null;
+} | null): ReportEditorReadOnlyState {
+  const isArchived = work?.status === "archived";
+  const isReadOnlyPermission = work?.viewerCanWrite === false;
+  const isAssignmentBlocked = Boolean(work?.assignment && !work.assignment.writable);
+  const isLocked = isArchived || isReadOnlyPermission || isAssignmentBlocked;
+
+  let lockReasonAr: string | null = null;
+  if (isArchived) {
+    lockReasonAr =
+      "هذا التقرير مؤرشف ومحفوظ للقراءة فقط؛ تم قفل الحقول وإيقاف الحفظ التلقائي حفاظًا على النسخ المعتمدة.";
+  } else if (isAssignmentBlocked) {
+    lockReasonAr =
+      `التكليف المدرسي المرتبط بهذا العمل (${work?.assignment?.rolePackTitleAr || "التكليف"}) منتهٍ أو مسحوب أو معاد إسناده؛ الأعمال والنسخ السابقة محفوظة للقراءة ولا يمكن تعديل المسودة أو تثبيت نسخة جديدة.`;
+  } else if (isReadOnlyPermission) {
+    lockReasonAr =
+      "أنت تستعرض هذا التقرير بوضع القراءة فقط؛ تم تعطيل التعديل والحفظ التلقائي.";
+  }
+
+  return {
+    isArchived,
+    isReadOnlyPermission,
+    isAssignmentBlocked,
+    isLocked,
+    lockReasonAr,
+  };
+}
+
+export function serverFieldValues(content: Pick<ReportDraftContent, "templateId" | "schemaVersion" | "fieldDefinitions">, values: Record<string, string>): Record<string, ReportFieldValue> {
   const definitions = new Map(editorFields(content).map(field => [field.key, field]));
   const output: Record<string, ReportFieldValue> = {};
   for (const [key, value] of Object.entries(values)) {
@@ -144,8 +211,8 @@ function serverFieldValues(content: Pick<ReportDraftContent, "templateId" | "sch
     if (!definition || !value.trim()) continue;
     if (definition.type === "list") { output[key] = value.split(/\r?\n/).map(item => item.trim()).filter(Boolean); continue; }
     if (definition.type === "number") {
-      const parsed = Number(value);
-      if (Number.isSafeInteger(parsed)) output[key] = parsed;
+      const parsed = parseReportNumberField(value);
+      if (parsed !== undefined) output[key] = parsed;
       continue;
     }
     output[key] = value;
@@ -449,7 +516,8 @@ function ReportEditor({ workId }: { workId: number }) {
     }
   }, [applyServerDraft, reportQuery.data, reportQuery.isFetching, reportQuery.isSuccess]);
 
-  const assignmentBlocked = Boolean(workQuery.data?.assignment && !workQuery.data.assignment.writable);
+  const readOnlyState = computeReportEditorReadOnlyState(workQuery.data);
+  const assignmentBlocked = readOnlyState.isLocked;
 
   useEffect(() => {
     const session = sessionRef.current;
@@ -465,7 +533,8 @@ function ReportEditor({ workId }: { workId: number }) {
     if (Object.keys(patch).length > 0) {
       editIdentity(patch);
     }
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assignmentBlocked, organizationId, organizationsQuery.data, organizationsQuery.isLoading, workQuery.isLoading, saveState]);
 
   const editDraft = (changes: Partial<ReportDraftContent> | ((current: ReportDraftContent) => Partial<ReportDraftContent>)) => {
     const session = sessionRef.current;
@@ -522,7 +591,7 @@ function ReportEditor({ workId }: { workId: number }) {
 
   const changeSchoolLogo = async (file: File) => {
     const session = sessionRef.current;
-    if (!session || !isCurrent(session) || versionPending.current) return;
+    if (!session || !isCurrent(session) || versionPending.current || assignmentBlocked) return;
     const request = ++logoRequest.current;
     logoPending.current = true;
     setProcessingLogo(true);
@@ -542,7 +611,7 @@ function ReportEditor({ workId }: { workId: number }) {
 
   const changeTemplate = async (nextTemplateId: string) => {
     const session = sessionRef.current;
-    if (!session || !isCurrent(session) || nextTemplateId === session.content.templateId) return;
+    if (!session || !isCurrent(session) || assignmentBlocked || nextTemplateId === session.content.templateId) return;
     if (session.content.schemaVersion === 2) {
       if (conflict.current) {
         setTemplateError("حل تعارض المسودة أولًا قبل تبديل القالب.");
@@ -575,7 +644,7 @@ function ReportEditor({ workId }: { workId: number }) {
 
   const handleApplyTemplateSwitch = async (strategy: "append_to_summary" | "discard") => {
     const session = sessionRef.current;
-    if (!session || !isCurrent(session) || !pendingTargetTemplateId) return;
+    if (!session || !isCurrent(session) || assignmentBlocked || !pendingTargetTemplateId) return;
     setTemplateSwitchError(undefined);
     try {
       const result = await switchTemplateMutation.mutateAsync({
@@ -713,21 +782,21 @@ function ReportEditor({ workId }: { workId: number }) {
   }, [assignmentBlocked, inspectServerConflict, isCurrent, workId, writeDraft, updateBackup]);
 
   useEffect(() => {
-    if (saveState !== "dirty") return;
+    if (saveState !== "dirty" || assignmentBlocked) return;
     const timer = window.setTimeout(() => void saveDraft(), 1400);
     return () => window.clearTimeout(timer);
-  }, [draft, saveDraft, saveState]);
+  }, [assignmentBlocked, draft, saveDraft, saveState]);
 
   useEffect(() => {
-    const online = () => { if (sessionRef.current?.dirty && !conflict.current) void saveDraft(); };
-    const offline = () => { if (sessionRef.current?.dirty && !conflict.current) setSaveState("offline"); };
+    const online = () => { if (!assignmentBlocked && sessionRef.current?.dirty && !conflict.current) void saveDraft(); };
+    const offline = () => { if (!assignmentBlocked && sessionRef.current?.dirty && !conflict.current) setSaveState("offline"); };
     window.addEventListener("online", online);
     window.addEventListener("offline", offline);
     return () => {
       window.removeEventListener("online", online);
       window.removeEventListener("offline", offline);
     };
-  }, [saveDraft]);
+  }, [assignmentBlocked, saveDraft]);
 
   const reloadFromServer = async () => {
     const session = sessionRef.current;
@@ -1185,17 +1254,23 @@ function ReportEditor({ workId }: { workId: number }) {
                 <aside className="mt-5 flex items-start gap-3 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-xs leading-6 text-teal-950" aria-label="توضيح مساحة التقرير الشخصي">
                   <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
                   <p>
-                    هذا تقرير شخصي محفوظ في حسابك: يمكنك التحرير والحفظ التلقائي وإنشاء نسخ ثابتة وتنزيل PDF وWord بشكل خاص مباشرة، دون الحاجة للانضمام إلى مدرسة أو إرسال للمراجعة.
+                    هذا تقرير شخصي محفوظ في حسابك: يمكنك التحرير والحفظ التلقائي وإنشاء نسخ ثابتة وتنزيل PDF و Word بشكل خاص مباشرة، دون الحاجة للانضمام إلى مدرسة أو إرسال للمراجعة.
                   </p>
                 </aside>
               )}
 
-              {workQuery.data.assignment && !workQuery.data.assignment.writable && (
-                <aside role="status" className="mt-5 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs font-bold leading-6 text-amber-950">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                  <p>
-                    التكليف المدرسي المرتبط بهذا العمل ({workQuery.data.assignment.rolePackTitleAr}) منتهٍ أو مسحوب أو معاد إسناده؛ الأعمال والنسخ السابقة محفوظة للقراءة ولا يمكن تعديل المسودة أو تثبيت نسخة جديدة.
-                  </p>
+              {readOnlyState.isLocked && readOnlyState.lockReasonAr && (
+                <aside
+                  role="status"
+                  data-testid="report-editor-readonly-banner"
+                  className={`mt-5 flex items-start gap-3 rounded-2xl border p-4 text-xs font-bold leading-6 ${
+                    readOnlyState.isArchived
+                      ? "border-slate-300 bg-slate-100 text-slate-900"
+                      : "border-amber-300 bg-amber-50 text-amber-950"
+                  }`}
+                >
+                  <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${readOnlyState.isArchived ? "text-slate-700" : "text-amber-700"}`} />
+                  <p>{readOnlyState.lockReasonAr}</p>
                 </aside>
               )}
 
@@ -1447,7 +1522,8 @@ function ReportEditor({ workId }: { workId: number }) {
                             ) : field.type === "number" ? (
                               <input
                                 type="number"
-                                inputMode="numeric"
+                                step="any"
+                                inputMode="decimal"
                                 disabled={assignmentBlocked}
                                 value={value}
                                 onChange={event => onFieldChange(event.target.value)}
@@ -1701,7 +1777,21 @@ function ReportEditor({ workId }: { workId: number }) {
                         <label className="block text-xs font-bold text-slate-700">المراجع
                           <select aria-label="مراجع التقرير" value={selectedReviewerId ?? ""} onChange={event => setSelectedReviewerId(Number(event.target.value) || undefined)} className={inputClassName}>
                             <option value="">اختر مراجعًا من المدرسة</option>
-                            {(reviewersQuery.data ?? []).map(reviewer => <option key={reviewer.userId} value={reviewer.userId}>{reviewer.name || `مستخدم ${reviewer.userId}`} — {reviewer.role}</option>)}
+                            {(reviewersQuery.data ?? []).map(reviewer => {
+                              const roleAr =
+                                reviewer.role === "owner"
+                                  ? "مالك"
+                                  : reviewer.role === "admin"
+                                    ? "مدير"
+                                    : reviewer.role === "reviewer"
+                                      ? "مراجع"
+                                      : "عضو";
+                              return (
+                                <option key={reviewer.userId} value={reviewer.userId}>
+                                  {reviewer.name || `مستخدم ${reviewer.userId}`} — {roleAr}
+                                </option>
+                              );
+                            })}
                           </select>
                         </label>
                         {reviewersQuery.isLoading && <p role="status" className="mt-2 text-xs text-slate-600">جارٍ تحميل المراجعين...</p>}
@@ -1794,7 +1884,7 @@ function ReportEditor({ workId }: { workId: number }) {
                       </article>
                     </div>
                   </section>
-                  <p className="mt-3 text-center text-xs leading-5 text-slate-600">المعاينة مبنية من نفس ReportDocumentModel، لكنها ليست parity كاملة مع PDF/Word: الصور غير المثبتة والفواصل تُعرض كعلامات صريحة، والمخرج النهائي قد يضيف صفحات.</p>
+                  <p className="mt-3 text-center text-xs leading-5 text-slate-600">المعاينة مبنية من نفس نموذج التقرير المعتمد، وقد تختلف فواصل الصفحات قليلًا في ملفات PDF و Word النهائية؛ وتُعرض الصور غير المثبتة كعلامات صريحة.</p>
                   {lastSavedAt && <p className="mt-1 text-center text-[11px] text-slate-600">آخر حفظ خادمي: {renderBidiText(new Date(lastSavedAt).toLocaleString("ar-SA"))}</p>}
                 </aside>
               </div>

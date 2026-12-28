@@ -3,8 +3,9 @@
  * لا تتطلب تسجيل دخول - عرض إلكتروني تفاعلي
  * بدون باركود - عرض الشواهد كما أضافها المستخدم
  */
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useRef, useEffect, type FormEvent } from "react";
 import { useParams } from "wouter";
+import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { safeExternalHttpUrl, safeImageSrc } from "@/lib/safe-url";
 import { STANDARDS } from "@/lib/standards-data";
@@ -32,6 +33,51 @@ export function getSharedPortfolioFailureCopy(timedOut: boolean, hasQueryError: 
   if (hasQueryError) return "تعذر الاتصال بصفحة المشاركة الآن.";
   if (hasResponseError) return "رابط المشاركة غير متاح أو لم يعد صالحًا.";
   return "تعذر عرض ملف الإنجاز الآن.";
+}
+
+export interface SharedPortfolioGateInput {
+  isLoading: boolean;
+  timedOut: boolean;
+  hasQueryError: boolean;
+  hasSubmittedPassword: boolean;
+  passwordDirtyAfterFailure?: boolean;
+  data?: {
+    requiresPassword?: boolean;
+    error?: string | null;
+    portfolio?: unknown | null;
+  } | null;
+}
+
+export interface SharedPortfolioGateState {
+  view: "loading" | "password" | "error" | "ready";
+  passwordErrorMessage: string | null;
+}
+
+/**
+ * Pure state machine for SharedPortfolio access gating:
+ * keeps the password gate active on wrong-password responses so the viewer
+ * can retry immediately in-place without reloading the page (P1-01).
+ */
+export function resolveSharedPortfolioGateState(
+  input: SharedPortfolioGateInput,
+): SharedPortfolioGateState {
+  if (input.isLoading && !input.timedOut) {
+    return { view: "loading", passwordErrorMessage: null };
+  }
+  if (input.data?.requiresPassword) {
+    const showWrongPasswordError =
+      input.hasSubmittedPassword && !input.passwordDirtyAfterFailure && Boolean(input.data.error);
+    return {
+      view: "password",
+      passwordErrorMessage: showWrongPasswordError
+        ? "رمز الوصول غير صحيح. يرجى التحقق من الرمز والمحاولة مرة أخرى."
+        : null,
+    };
+  }
+  if (input.timedOut || input.hasQueryError || input.data?.error || !input.data?.portfolio) {
+    return { view: "error", passwordErrorMessage: null };
+  }
+  return { view: "ready", passwordErrorMessage: null };
 }
 
 const PRIVATE_EVIDENCE_KEY_RE = /(?:private|internal|secret|answerKey|teacherKey|excluded|storageKey|ownerUserId)/i;
@@ -87,15 +133,33 @@ export function sanitizeSharedCriteriaData(
 
 const JOB_TITLES: Record<string, string> = {
   teacher: "معلم / معلمة",
-  principal: "مدير / مديرة مدرسة",
-  vice_principal: "وكيل / وكيلة مدرسة",
-  counselor: "موجه/ة طلابي/ة",
-  health_counselor: "موجه/ة صحي/ة",
-  supervisor: "مشرف/ة تربوي/ة",
-  librarian: "أمين/ة مصادر تعلم",
+  "teacher-general": "معلم / معلمة",
+  "teacher-distinguished": "معلم متميز / مرشح للتميز",
+  principal: "مدير / مديرة المدرسة",
+  vice_principal: "وكيل / وكيلة المدرسة",
+  "deputy-academic": "وكيل الشؤون التعليمية",
+  "deputy-student": "وكيل شؤون الطلاب",
+  "deputy-school": "وكيل الشؤون المدرسية",
+  counselor: "موجه / موجهة طلابية",
+  "counselor-student": "موجه / موجهة طلابية",
+  health_counselor: "موجه / موجهة صحية",
+  "counselor-health": "موجه / موجهة صحية",
+  activity_leader: "رائد / رائدة النشاط الطلابي",
+  "activity-leader": "رائد / رائدة النشاط الطلابي",
+  gifted_coordinator: "معلم / منسق الموهوبين",
+  "gifted-coordinator": "معلم / منسق الموهوبين",
+  supervisor: "مشرف / مشرفة تربوية",
+  "reviewer-supervisor": "مشرف / مشرفة تربوية",
+  librarian: "أمين / أمينة مصادر التعلم",
+  "lrc-librarian": "أمين / أمينة مصادر التعلم",
+  lab_technician: "محضّر / محضّرة المختبر",
+  "lab-technician": "محضّر / محضّرة المختبر",
   kindergarten: "معلمة رياض أطفال",
-  special_ed: "معلم/ة تربية خاصة",
-  admin_assistant: "مساعد/ة إداري/ة",
+  "kindergarten-teacher": "معلمة رياض أطفال",
+  special_ed: "معلم / معلمة تربية خاصة",
+  "special-ed-teacher": "معلم / معلمة تربية خاصة",
+  admin_assistant: "مساعد / مساعدة إدارية",
+  "admin-assistant": "مساعد / مساعدة إدارية",
 };
 
 const PRIORITY_CONFIG: Record<string, { label: string; color: string; icon: string; bg: string }> = {
@@ -123,7 +187,7 @@ function EvidenceCard({ ev }: { ev: any }) {
   const safeFileImage = safeImageSrc(ev.fileData);
 
   return (
-    <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm hover:shadow-md transition-all" style={{ borderRightWidth: "4px", borderRightColor: pc.color }}>
+    <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm hover:shadow-md transition-all break-inside-avoid print:break-inside-avoid" style={{ borderRightWidth: "4px", borderRightColor: pc.color }}>
       {/* رأس الشاهد */}
       <div className="flex items-center gap-2 mb-3 flex-wrap">
         <span className="inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded-full font-bold" style={{ backgroundColor: pc.bg, color: pc.color }}>
@@ -273,11 +337,13 @@ export default function SharedPortfolio() {
   const params = useParams<{ token: string }>();
   const token = params.token || "";
   const [password, setPassword] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [submittedPassword, setSubmittedPassword] = useState<string | undefined>(undefined);
+  const [passwordDirtyAfterFailure, setPasswordDirtyAfterFailure] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [activeSection, setActiveSection] = useState("overview");
   const [timedOut, setTimedOut] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const handleScroll = () => setShowScrollTop(window.scrollY > 400);
@@ -285,10 +351,20 @@ export default function SharedPortfolio() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  const { data, isLoading, error, refetch } = trpc.share.view.useQuery(
-    { token, password: submitted ? password : undefined },
+  const { data, isLoading, isFetching, error, refetch } = trpc.share.view.useQuery(
+    { token, password: submittedPassword },
     { enabled: !!token, retry: false }
   );
+
+  const hasSubmittedPassword = submittedPassword !== undefined;
+  const gateState = resolveSharedPortfolioGateState({
+    isLoading,
+    timedOut,
+    hasQueryError: Boolean(error),
+    hasSubmittedPassword,
+    passwordDirtyAfterFailure,
+    data,
+  });
 
   useEffect(() => {
     if (!isLoading) {
@@ -297,9 +373,40 @@ export default function SharedPortfolio() {
     }
     const timeoutId = window.setTimeout(() => setTimedOut(true), SHARED_PORTFOLIO_LOAD_TIMEOUT_MS);
     return () => window.clearTimeout(timeoutId);
-  }, [isLoading, submitted, token]);
+  }, [isLoading, submittedPassword, token]);
 
-  if (isLoading && !timedOut) {
+  useEffect(() => {
+    if (gateState.view === "password" && gateState.passwordErrorMessage) {
+      passwordInputRef.current?.focus();
+    }
+  }, [gateState.view, gateState.passwordErrorMessage]);
+
+  const handlePasswordSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const candidate = password.trim();
+    if (!candidate) {
+      passwordInputRef.current?.focus();
+      return;
+    }
+    setTimedOut(false);
+    setPasswordDirtyAfterFailure(false);
+    if (submittedPassword === candidate) {
+      void refetch();
+    } else {
+      setSubmittedPassword(candidate);
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      toast.success("تم نسخ رابط ملف الإنجاز بنجاح");
+    } catch {
+      toast.error("تعذر نسخ الرابط تلقائيًا. يمكنك نسخه من شريط العنوان.");
+    }
+  };
+
+  if (gateState.view === "loading") {
     return (
       <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-teal-50/30" dir="rtl">
         <div className="text-center">
@@ -315,7 +422,8 @@ export default function SharedPortfolio() {
     );
   }
 
-  if (data?.requiresPassword && !submitted) {
+  if (gateState.view === "password") {
+    const hasPasswordError = Boolean(gateState.passwordErrorMessage);
     return (
       <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-teal-50/30 p-4" dir="rtl">
         <Card className="w-full max-w-md shadow-2xl border-0 overflow-hidden">
@@ -327,27 +435,55 @@ export default function SharedPortfolio() {
             <p className="text-teal-100 text-sm mt-1">أدخل رمز الوصول الذي وصلك من صاحب الملف</p>
           </div>
           <CardContent className="p-6">
-            <div className="space-y-4">
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") setSubmitted(true); }}
-                placeholder="رمز الوصول"
-                className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-400 text-center"
-              />
-              <Button onClick={() => setSubmitted(true)} className="w-full gap-2 bg-teal-600 hover:bg-teal-700 h-11">
-                <ShieldCheck className="w-4 h-4" />
-                عرض الملف
+            <form onSubmit={handlePasswordSubmit} className="space-y-4" noValidate>
+              <div>
+                <label htmlFor="shared-portfolio-access-code" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  رمز الوصول
+                </label>
+                <input
+                  ref={passwordInputRef}
+                  id="shared-portfolio-access-code"
+                  name="accessCode"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setPasswordDirtyAfterFailure(true);
+                  }}
+                  aria-invalid={hasPasswordError ? "true" : "false"}
+                  aria-describedby={hasPasswordError ? "shared-portfolio-password-error" : undefined}
+                  placeholder="أدخل رمز الوصول"
+                  className={`w-full px-4 py-3 rounded-xl border text-sm focus:outline-none focus:ring-2 text-center transition ${
+                    hasPasswordError
+                      ? "border-red-400 bg-red-50/40 focus:border-red-500 focus:ring-red-200"
+                      : "border-gray-200 focus:ring-teal-500/20 focus:border-teal-400"
+                  }`}
+                />
+                {gateState.passwordErrorMessage && (
+                  <p
+                    id="shared-portfolio-password-error"
+                    role="alert"
+                    data-testid="shared-portfolio-password-error"
+                    className="mt-2 text-xs font-bold text-red-600 text-center"
+                  >
+                    {gateState.passwordErrorMessage}
+                  </p>
+                )}
+              </div>
+              <Button type="submit" disabled={isFetching || !password.trim()} className="w-full gap-2 bg-teal-600 hover:bg-teal-700 h-11">
+                {isFetching ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                {isFetching ? "جاري التحقق..." : "عرض الملف"}
               </Button>
-            </div>
+            </form>
           </CardContent>
         </Card>
       </main>
     );
   }
 
-  if (timedOut || error || data?.error || !data?.portfolio) {
+  if (gateState.view === "error" || !data?.portfolio) {
     const failureCopy = getSharedPortfolioFailureCopy(Boolean(timedOut), Boolean(error), Boolean(data?.error || !data?.portfolio));
     return (
       <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 p-4" dir="rtl">
@@ -358,7 +494,7 @@ export default function SharedPortfolio() {
             </div>
             <h1 className="text-xl font-bold text-gray-900 mb-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>{failureCopy}</h1>
             <p className="text-sm leading-7 text-gray-500">لن نعرض بيانات صاحب الملف أو تفاصيله من رابط غير متاح. أعد المحاولة، وإذا استمر التعذر اطلب رابطًا جديدًا من صاحبه.</p>
-            <Button onClick={() => { setTimedOut(false); void refetch(); }} variant="outline" className="mt-4 border-teal-200 text-teal-700 hover:bg-teal-50">إعادة المحاولة</Button>
+            <Button onClick={() => { setTimedOut(false); setSubmittedPassword(undefined); setPasswordDirtyAfterFailure(false); void refetch(); }} variant="outline" className="mt-4 border-teal-200 text-teal-700 hover:bg-teal-50">إعادة المحاولة</Button>
           </CardContent>
         </Card>
       </main>
@@ -407,10 +543,7 @@ export default function SharedPortfolio() {
               <Printer className="w-3.5 h-3.5" />
               طباعة
             </Button>
-            <Button variant="outline" size="sm" className="gap-1.5 text-xs h-8" onClick={() => {
-              navigator.clipboard.writeText(window.location.href);
-              alert("تم نسخ الرابط");
-            }} data-no-print>
+            <Button variant="outline" size="sm" className="gap-1.5 text-xs h-8" onClick={() => void handleCopyShareLink()} data-no-print>
               <Share2 className="w-3.5 h-3.5" />
               مشاركة
             </Button>
@@ -741,8 +874,8 @@ export default function SharedPortfolio() {
               const title = getStandardTitle(criterionId, jobId);
               const evs = Array.isArray(d?.evidences) ? d.evidences : [];
               return (
-                <article key={`print-${criterionId}`} className="rounded-xl border border-gray-200 p-4 break-inside-avoid">
-                  <div className="flex items-center justify-between border-b border-gray-100 pb-2 mb-3">
+                <article key={`print-${criterionId}`} className="rounded-xl border border-gray-200 p-4">
+                  <div className="flex items-center justify-between border-b border-gray-100 pb-2 mb-3 break-after-avoid">
                     <h3 className="text-sm font-bold text-gray-900">{i + 1}. {title}</h3>
                     <span className="text-xs text-gray-600">{evs.length} شاهد · التقدير الذاتي: {d?.score ? `${d.score}/5` : "—"}</span>
                   </div>
@@ -760,11 +893,11 @@ export default function SharedPortfolio() {
             })}
           </div>
           {files.length > 0 && (
-            <div className="rounded-xl border border-gray-200 p-4 break-inside-avoid">
-              <h3 className="text-sm font-bold text-gray-900 mb-2">الملفات والمرفقات المصرح بها ({files.length})</h3>
+            <div className="rounded-xl border border-gray-200 p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-2 break-after-avoid">الملفات والمرفقات المصرح بها ({files.length})</h3>
               <ul className="space-y-1 text-xs text-gray-700">
                 {files.map((file: any) => (
-                  <li key={`print-file-${file.id}`}>• {file.originalName} ({file.mimeType})</li>
+                  <li key={`print-file-${file.id}`} className="break-inside-avoid">• {file.originalName} ({file.mimeType})</li>
                 ))}
               </ul>
             </div>

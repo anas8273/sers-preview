@@ -368,6 +368,15 @@ function assertText(value: string, field: ReportFieldDefinition) {
   return value;
 }
 
+const MAX_REPORT_NUMERIC_ABS = 1_000_000_000;
+
+function normalizeReportNumericValue(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (Math.abs(value) > MAX_REPORT_NUMERIC_ABS) return null;
+  const normalized = Math.round(value * 10_000) / 10_000;
+  return Object.is(normalized, -0) ? 0 : normalized;
+}
+
 function normalizeFieldValue(value: unknown, field: ReportFieldDefinition): ReportFieldValue | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (field.type === "list") {
@@ -376,8 +385,9 @@ function normalizeFieldValue(value: unknown, field: ReportFieldDefinition): Repo
     return items.length ? items : undefined;
   }
   if (field.type === "number") {
-    if (typeof value !== "number" || !Number.isFinite(value) || !Number.isSafeInteger(value)) throw new ReportDocumentValidationError(`Field ${field.key} must be a finite number`);
-    return value;
+    const normalized = normalizeReportNumericValue(value);
+    if (normalized === null) throw new ReportDocumentValidationError(`Field ${field.key} must be a finite number`);
+    return normalized;
   }
   if (typeof value !== "string") throw new ReportDocumentValidationError(`Field ${field.key} must be text`);
   const normalized = assertText(value, field);
@@ -693,8 +703,9 @@ function coerceValueForTarget(
       return { ok: true, value: items, coerced: false };
     }
     if (targetField.type === "number") {
-      if (typeof value !== "number" || !Number.isFinite(value) || !Number.isSafeInteger(value)) return { ok: false };
-      return { ok: true, value, coerced: false };
+      const normalized = normalizeReportNumericValue(value);
+      if (normalized === null) return { ok: false };
+      return { ok: true, value: normalized, coerced: normalized !== value };
     }
     const text = String(value);
     if (text.length > maxLength) return { ok: false };

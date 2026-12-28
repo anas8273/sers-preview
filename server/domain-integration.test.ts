@@ -297,17 +297,18 @@ suite("SERS domain integration against real MySQL", () => {
     expect(decisions.filter(result => result.status === "rejected")).toHaveLength(1);
   });
 
-  it("does not let approval of an older version approve the current work", async () => {
+  it("strictly rejects approving a superseded V1 work version after V2 exists (LOG-14)", async () => {
     const work = await createOrganizationWork("Stale Review");
     const first = await createWorkVersionForUser(ownerId, work!.id, { revision: 1 });
     const review = await createReviewForUser(ownerId, first!.id, reviewerId);
     const second = await createWorkVersionForUser(ownerId, work!.id, { revision: 2 });
     expect(second?.versionNumber).toBe(2);
 
-    const decided = await decideReviewForUser(reviewerId, review!.id, "approved");
-    expect(decided?.status).toBe("approved");
+    await expect(decideReviewForUser(reviewerId, review!.id, "approved")).rejects.toThrow(/متجاوَزة/);
 
     const db = await getDb();
+    const [storedReview] = await db!.select().from(reviews).where(eq(reviews.id, review!.id)).limit(1);
+    expect(storedReview.status).toBe("pending");
     const [storedWork] = await db!.select().from(workItems).where(eq(workItems.id, work!.id)).limit(1);
     expect(storedWork.currentVersionNumber).toBe(2);
     expect(storedWork.status).not.toBe("approved");

@@ -112,25 +112,11 @@ export const RULES = {
  *   - Any violation in a file NOT listed here -> `newErrors` (fails CI immediately!).
  */
 export const BASELINE_DEBT = {
-  // --- AR-TITLE-01 (Deprecated "قائد مدرسة" title -> v8.0-S2 Arabic grammar pass) ---
-  "AR-TITLE-01::client/src/pages/PortfolioBuilder.tsx": {
-    maxCount: 1,
-    sprintTarget: "v8.0-S2",
-    reason: 'Legacy placeholder "قائد مدرسة" scheduled for shared/arabic-grammar.ts rollout',
-  },
-
   // --- BRAND-COMP-01 (Legacy Manus branding -> v8.0-S2 shell/Manus removal) ---
   "BRAND-COMP-01::client/src/components/ManusDialog.tsx": {
     maxCount: 2,
     sprintTarget: "v8.0-S2",
     reason: "Legacy Manus login dialog scheduled for removal with Manus runtime strip in S2",
-  },
-
-  // --- SEC-SECRET-01 (Hardcoded fixture key -> v8.0-S3 support modules cleanup) ---
-  "SEC-SECRET-01::client/src/pages/Modules/SupportModulesPage.tsx": {
-    maxCount: 1,
-    sprintTarget: "v8.0-S3",
-    reason: "Pre-existing SECRET_KIT_KEY_1448 default state stub tracked for removal in S3",
   },
 
   // --- UX-ANCHOR-01 (Dead href="#" anchors -> v8.0-S2 orphan showcase removal) ---
@@ -188,20 +174,10 @@ export const BASELINE_DEBT = {
     sprintTarget: "v8.0-S2",
     reason: "Legacy template delete confirm() dialogs",
   },
-  "UX-DIALOG-01::client/src/pages/AccountHub.tsx": {
-    maxCount: 1,
-    sprintTarget: "v8.0-S2",
-    reason: "Legacy vault migration window.confirm()",
-  },
   "UX-DIALOG-01::client/src/pages/SelfEvaluationPage.tsx": {
     maxCount: 1,
     sprintTarget: "v8.0-S2",
     reason: "Unsaved changes window.confirm()",
-  },
-  "UX-DIALOG-01::client/src/pages/SharedPortfolio.tsx": {
-    maxCount: 1,
-    sprintTarget: "v8.0-S2",
-    reason: "Legacy share-link alert() instead of toast",
   },
 
   // --- BIDI-03 (Glued Arabic و + Latin acronym -> v8.0-S2 BiDi pass) ---
@@ -254,11 +230,6 @@ export const BASELINE_DEBT = {
     maxCount: 1,
     sprintTarget: "v8.0-S2",
     reason: 'Glued "وWord" in signature guidance copy',
-  },
-  "BIDI-03::client/src/pages/WorkReportEditor.tsx": {
-    maxCount: 1,
-    sprintTarget: "v8.0-S2",
-    reason: 'Glued "وWord" in personal report banner',
   },
 
   // --- SEC-LS-01 (Unencrypted raw localStorage bypass -> v8.0-S3 Shared-PC privacy pass) ---

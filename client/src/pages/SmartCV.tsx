@@ -4,13 +4,13 @@ import { privateLocalStorage as localStorage } from "@/lib/private-browser-stora
  * إنشاء سيرة ذاتية احترافية للمعلم/الإداري
  * مع قوالب متعددة + تعبئة AI + معاينة حية + تصدير PDF
  */
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
 import {
   ArrowLeft, User, Plus, Trash2, Save, Edit3,
   Briefcase, GraduationCap, Award, Phone, Mail, MapPin,
   Star, BookOpen, Sparkles, Loader2, Eye, Printer,
-  FileDown, Maximize2, Minimize2, ChevronLeft, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert, Languages, Gem
+  FileDown, Maximize2, Minimize2, ChevronLeft, ZoomIn, ZoomOut, RotateCcw, ScanSearch, CircleCheck, CircleAlert, Languages, Gem, CloudOff, RefreshCw, Cloud
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -19,9 +19,16 @@ import { aiFailureMessage } from "@/lib/ai-feedback";
 import TemplateSelector, { THEMES, type ThemeConfig } from "@/components/TemplateSelector";
 import { exportToPDF, printElement } from "@/lib/pdf-export";
 import { usePreviewScale } from "@/hooks/usePreviewScale";
+import {
+  REPORT_SCHEMA_VERSION,
+  REPORT_TEMPLATE_DEFINITIONS,
+  type ReportFieldDefinition,
+} from "@shared/report-projection";
+import { reportFontFamily } from "@shared/report-appearance";
 
 const A4_WIDTH_PX = 793.7;
 const AI_CV_DATA_POLICY_VERSION = "ai-data-minimization-v1";
+const DEFAULT_CV_REPORT_TEMPLATE = REPORT_TEMPLATE_DEFINITIONS.custom;
 
 // ═══════════════════════════════════════════════════════════════
 // Types
@@ -35,7 +42,7 @@ interface CVEntry {
   description: string;
 }
 
-interface CVData {
+export interface CVData {
   name: string;
   title: string;
   phone: string;
@@ -73,12 +80,134 @@ export function calculateATSReadiness(data: CVData) {
   return { score: checks.reduce((total, check) => total + (check.complete ? check.weight : 0), 0), checks, completed: checks.filter((check) => check.complete).length };
 }
 
+/**
+ * Serializes SmartCV state into rich `reportDraft.save` fields so cloud saves
+ * update a single real work document in-place instead of creating empty stubs (P1-06).
+ */
+export function buildSmartCvReportFields(data: CVData): Record<string, string> {
+  const fields: Record<string, string> = {};
+  const headerLines = [
+    data.name.trim() ? `الاسم: ${data.name.trim()}` : "",
+    data.title.trim() ? `المسمى الوظيفي: ${data.title.trim()}` : "",
+    data.city.trim() ? `المدينة: ${data.city.trim()}` : "",
+    data.summary.trim() ? `\n${data.summary.trim()}` : "",
+  ].filter(Boolean);
+  if (headerLines.length > 0) {
+    fields.summary = headerLines.join("\n").slice(0, 19_000);
+  }
+  const expText = data.experience
+    .filter(e => e.title.trim() || e.organization.trim() || e.description.trim())
+    .map(e => `- ${e.title.trim() || "خبرة"} | ${e.organization.trim()} (${e.period.trim()})${e.description.trim() ? `\n  ${e.description.trim()}` : ""}`)
+    .join("\n");
+  if (expText) fields.implementation = expText.slice(0, 19_000);
+
+  const eduAndCourses = [
+    ...data.education
+      .filter(e => e.title.trim() || e.organization.trim())
+      .map(e => `- مؤهل: ${e.title.trim()} — ${e.organization.trim()} (${e.period.trim()})${e.description.trim() ? ` | ${e.description.trim()}` : ""}`),
+    ...data.courses
+      .filter(c => c.title.trim() || c.organization.trim())
+      .map(c => `- دورة: ${c.title.trim()} — ${c.organization.trim()} (${c.period.trim()})${c.description.trim() ? ` | ${c.description.trim()}` : ""}`),
+  ].join("\n");
+  if (eduAndCourses) fields.objectives = eduAndCourses.slice(0, 19_000);
+
+  const skills = data.skills.map(s => s.trim()).filter(Boolean);
+  if (skills.length > 0) fields.audience = `المهارات: ${skills.join("، ")}`.slice(0, 19_000);
+
+  const achievements = data.achievements.map(a => a.trim()).filter(Boolean);
+  if (achievements.length > 0) {
+    fields.results = achievements.map((a, idx) => `${idx + 1}. ${a}`).join("\n").slice(0, 19_000);
+  }
+  return fields;
+}
+
+export function buildSmartCvReportDraftSaveInput(params: {
+  workItemId: number;
+  expectedRevision: number;
+  data: CVData;
+  fontFamily?: string;
+  existingDraft?: {
+    templateId?: string;
+    templateVersionId?: string;
+    themeId?: string;
+    fontFamily?: string;
+    fieldDefinitions?: readonly ReportFieldDefinition[];
+  } | null;
+}) {
+  const existing = params.existingDraft;
+  const defs = existing?.fieldDefinitions?.length
+    ? existing.fieldDefinitions
+    : DEFAULT_CV_REPORT_TEMPLATE.fields;
+  const fieldDefinitions = defs.map(field => ({
+    key: field.key,
+    label: field.label,
+    type: field.type,
+    ...(field.placeholder !== undefined ? { placeholder: field.placeholder } : {}),
+    ...(field.options ? { options: [...field.options] } : {}),
+    ...(field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
+    ...(field.rows !== undefined ? { rows: field.rows } : {}),
+  }));
+  const allowedKeys = new Set(fieldDefinitions.map(f => f.key));
+  const fields = Object.fromEntries(
+    Object.entries(buildSmartCvReportFields(params.data)).filter(
+      ([key, value]) => allowedKeys.has(key) && value.trim().length > 0,
+    ),
+  );
+  return {
+    workItemId: params.workItemId,
+    expectedRevision: params.expectedRevision,
+    schemaVersion: REPORT_SCHEMA_VERSION,
+    templateId: existing?.templateId || DEFAULT_CV_REPORT_TEMPLATE.id,
+    templateVersionId:
+      existing?.templateVersionId ||
+      `${DEFAULT_CV_REPORT_TEMPLATE.id}@${DEFAULT_CV_REPORT_TEMPLATE.version}`,
+    themeId: existing?.themeId || "classic",
+    fontFamily: reportFontFamily(params.fontFamily ?? existing?.fontFamily, "Cairo"),
+    fieldDefinitions,
+    fields,
+    evidenceAssetIds: [] as number[],
+  };
+}
+
 const STORAGE_KEY = "sers-cv-data";
+const CLOUD_WORK_ID_KEY = "sers-cv-cloud-work-id";
+
+function hasSavedCVContent(data: CVData): boolean {
+  return Boolean(
+    data.name.trim() ||
+    data.title.trim() ||
+    data.summary.trim() ||
+    data.experience.length > 0 ||
+    data.education.length > 0 ||
+    data.skills.some(s => s.trim()) ||
+    data.courses.length > 0 ||
+    data.achievements.some(a => a.trim()),
+  );
+}
+
 function loadCV(): CVData {
   try { const s = localStorage.getItem(STORAGE_KEY); if (s) return JSON.parse(s); } catch {}
   return { name: "", title: "", phone: "", email: "", city: "", summary: "", experience: [], education: [], skills: [], courses: [], achievements: [] };
 }
 function saveCV(data: CVData) { return localStorage.setItemDurably(STORAGE_KEY, JSON.stringify(data)); }
+function loadCloudWorkId(): number | null {
+  try {
+    const raw = localStorage.getItem(CLOUD_WORK_ID_KEY);
+    const id = Number(raw);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+function saveCloudWorkId(id: number | null) {
+  try {
+    if (id && Number.isInteger(id) && id > 0) {
+      localStorage.setItem(CLOUD_WORK_ID_KEY, String(id));
+    } else {
+      localStorage.removeItem(CLOUD_WORK_ID_KEY);
+    }
+  } catch {}
+}
 function genId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
 // ═══════════════════════════════════════════════════════════════
@@ -135,16 +264,16 @@ function CVPreview({ data, theme, fontFamily, language, platinum }: { data: CVDa
         {/* Experience */}
         {data.experience.length > 0 && (
           <div style={{ marginBottom: "24px" }}>
-            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: theme.primaryColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
+            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: accentColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
               {labels.experience}
             </h2>
             {data.experience.map((e) => (
-              <div key={e.id} style={{ marginBottom: "14px", paddingRight: "12px", borderRight: `3px solid ${theme.primaryColor}30` }}>
+              <div key={e.id} style={{ marginBottom: "14px", paddingInlineStart: "12px", borderInlineStart: `3px solid ${accentColor}30` }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                   <h3 style={{ fontSize: "13px", fontWeight: "700", color: "#1f2937", margin: 0 }}>{e.title}</h3>
                   <span style={{ fontSize: "10px", color: "#9ca3af" }}>{e.period}</span>
                 </div>
-                <p style={{ fontSize: "11px", color: theme.primaryColor, margin: "2px 0 4px", fontWeight: "600" }}>{e.organization}</p>
+                <p style={{ fontSize: "11px", color: accentColor, margin: "2px 0 4px", fontWeight: "600" }}>{e.organization}</p>
                 {e.description && <p style={{ fontSize: "11px", lineHeight: "1.8", color: "#6b7280", margin: 0 }}>{e.description}</p>}
               </div>
             ))}
@@ -154,16 +283,17 @@ function CVPreview({ data, theme, fontFamily, language, platinum }: { data: CVDa
         {/* Education */}
         {data.education.length > 0 && (
           <div style={{ marginBottom: "24px" }}>
-            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: theme.primaryColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
+            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: accentColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
               {labels.education}
             </h2>
             {data.education.map((e) => (
-              <div key={e.id} style={{ marginBottom: "10px", paddingRight: "12px", borderRight: `3px solid ${theme.primaryColor}30` }}>
+              <div key={e.id} style={{ marginBottom: "10px", paddingInlineStart: "12px", borderInlineStart: `3px solid ${accentColor}30` }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                   <h3 style={{ fontSize: "13px", fontWeight: "700", color: "#1f2937", margin: 0 }}>{e.title}</h3>
                   <span style={{ fontSize: "10px", color: "#9ca3af" }}>{e.period}</span>
                 </div>
-                <p style={{ fontSize: "11px", color: theme.primaryColor, margin: "2px 0", fontWeight: "600" }}>{e.organization}</p>
+                <p style={{ fontSize: "11px", color: accentColor, margin: "2px 0", fontWeight: "600" }}>{e.organization}</p>
+                {e.description && <p style={{ fontSize: "11px", lineHeight: "1.8", color: "#6b7280", margin: "2px 0 0" }}>{e.description}</p>}
               </div>
             ))}
           </div>
@@ -172,12 +302,12 @@ function CVPreview({ data, theme, fontFamily, language, platinum }: { data: CVDa
         {/* Skills */}
         {data.skills.filter(Boolean).length > 0 && (
           <div style={{ marginBottom: "24px" }}>
-            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: theme.primaryColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
+            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: accentColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
               {labels.skills}
             </h2>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
               {data.skills.filter(Boolean).map((s, i) => (
-                <span key={i} style={{ padding: "4px 12px", borderRadius: "20px", fontSize: "11px", fontWeight: "600", backgroundColor: theme.primaryColor + "12", color: theme.primaryColor, border: `1px solid ${theme.primaryColor}25` }}>
+                <span key={i} style={{ padding: "4px 12px", borderRadius: "20px", fontSize: "11px", fontWeight: "600", backgroundColor: accentColor + "12", color: accentColor, border: `1px solid ${accentColor}25` }}>
                   {s}
                 </span>
               ))}
@@ -188,16 +318,19 @@ function CVPreview({ data, theme, fontFamily, language, platinum }: { data: CVDa
         {/* Courses */}
         {data.courses.length > 0 && (
           <div style={{ marginBottom: "24px" }}>
-            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: theme.primaryColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
+            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: accentColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
               {labels.courses}
             </h2>
             {data.courses.map((c) => (
-              <div key={c.id} style={{ marginBottom: "8px", display: "flex", justifyContent: "space-between" }}>
-                <div>
-                  <span style={{ fontSize: "12px", fontWeight: "600", color: "#1f2937" }}>{c.title}</span>
-                  <span style={{ fontSize: "11px", color: "#6b7280", marginRight: "8px" }}>- {c.organization}</span>
+              <div key={c.id} style={{ marginBottom: "8px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <div>
+                    <span style={{ fontSize: "12px", fontWeight: "600", color: "#1f2937" }}>{c.title}</span>
+                    {c.organization && <span style={{ fontSize: "11px", color: "#6b7280", marginInlineStart: "8px" }}>- {c.organization}</span>}
+                  </div>
+                  <span style={{ fontSize: "10px", color: "#9ca3af" }}>{c.period}</span>
                 </div>
-                <span style={{ fontSize: "10px", color: "#9ca3af" }}>{c.period}</span>
+                {c.description && <p style={{ fontSize: "11px", lineHeight: "1.7", color: "#6b7280", margin: "2px 0 0" }}>{c.description}</p>}
               </div>
             ))}
           </div>
@@ -206,7 +339,7 @@ function CVPreview({ data, theme, fontFamily, language, platinum }: { data: CVDa
         {/* Achievements */}
         {data.achievements.filter(Boolean).length > 0 && (
           <div style={{ marginBottom: "24px" }}>
-            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: theme.primaryColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
+            <h2 data-pdf-accent style={{ fontSize: "15px", fontWeight: "700", color: accentColor, marginBottom: "12px", paddingBottom: "6px", borderBottom: `2px solid ${theme.borderColor}`, fontFamily: `'Tajawal', '${fontFamily}', sans-serif` }}>
               {labels.achievements}
             </h2>
             {data.achievements.filter(Boolean).map((a, i) => (
@@ -241,6 +374,12 @@ function CVPreview({ data, theme, fontFamily, language, platinum }: { data: CVDa
 export default function SmartCV() {
   const [, navigate] = useLocation();
   const [cvData, setCvData] = useState<CVData>(loadCV);
+  const [cloudWorkId, setCloudWorkId] = useState<number | null>(loadCloudWorkId);
+  const [cloudSyncState, setCloudSyncState] = useState<"idle" | "saving" | "synced" | "local_only_error">("idle");
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<"idle" | "pending" | "saved">("idle");
+  const [recoveredDraftBanner, setRecoveredDraftBanner] = useState(() => hasSavedCVContent(loadCV()));
+  const didMountRef = useRef(false);
   const [activeSection, setActiveSection] = useState("personal");
   const [selectedTheme, setSelectedTheme] = useState<ThemeConfig>(THEMES[0]);
   const [selectedFont, setSelectedFont] = useState("Cairo");
@@ -255,8 +394,29 @@ export default function SmartCV() {
 
   const { containerRef: previewContainerRef, pageRef: previewPageRef, previewScale, wrapperWidth, wrapperHeight, zoomLevel, zoomIn, zoomOut, resetZoom } = usePreviewScale();
 
+  const utils = trpc.useUtils();
   const generateCVMutation = trpc.genAI.generateCV.useMutation();
   const createCloudWorkMutation = trpc.domain.work.create.useMutation();
+  const updateCloudWorkMutation = trpc.domain.work.update.useMutation();
+  const saveReportDraftMutation = trpc.domain.reportDraft.save.useMutation();
+
+  // Debounced local encrypted draft auto-save (prevents losing edits on refresh)
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    setAutoSaveStatus("pending");
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(cvData));
+        setAutoSaveStatus("saved");
+      } catch {
+        setAutoSaveStatus("idle");
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [cvData]);
 
   const updateField = useCallback((field: keyof CVData, value: any) => {
     setCvData((prev) => ({ ...prev, [field]: value }));
@@ -282,18 +442,84 @@ export default function SmartCV() {
   const updateAchievement = useCallback((i: number, v: string) => { setCvData((prev) => ({ ...prev, achievements: prev.achievements.map((a, idx) => idx === i ? v : a) })); }, []);
   const removeAchievement = useCallback((i: number) => { setCvData((prev) => ({ ...prev, achievements: prev.achievements.filter((_, idx) => idx !== i) })); }, []);
 
+  const syncCvToCloud = useCallback(async (dataToSync: CVData) => {
+    const workTitle = `السيرة الذاتية المهنية: ${dataToSync.name || dataToSync.title || "سيرة ذكية"}`.slice(0, 180);
+    let targetWorkId = cloudWorkId;
+    let expectedRevision = 0;
+    let existingDraftContract: {
+      templateId?: string;
+      templateVersionId?: string;
+      themeId?: string;
+      fontFamily?: string;
+      fieldDefinitions?: readonly ReportFieldDefinition[];
+    } | null = null;
+
+    if (targetWorkId) {
+      const existingDraft = await utils.domain.reportDraft.get
+        .fetch({ workItemId: targetWorkId })
+        .catch(() => null);
+      if (existingDraft) {
+        expectedRevision = existingDraft.draft.revision;
+        existingDraftContract = existingDraft.draft;
+        await updateCloudWorkMutation.mutateAsync({ id: targetWorkId, title: workTitle });
+      } else {
+        targetWorkId = null;
+      }
+    }
+
+    if (!targetWorkId) {
+      const created = await createCloudWorkMutation.mutateAsync({
+        type: "report",
+        title: workTitle,
+        ownerType: "personal",
+      });
+      if (!created?.id) throw new Error("تعذّر إنشاء سجل السيرة الذاتية في السحابة");
+      targetWorkId = created.id;
+      setCloudWorkId(targetWorkId);
+      saveCloudWorkId(targetWorkId);
+      expectedRevision = 0;
+    }
+
+    await saveReportDraftMutation.mutateAsync(
+      buildSmartCvReportDraftSaveInput({
+        workItemId: targetWorkId,
+        expectedRevision,
+        data: dataToSync,
+        fontFamily: selectedFont,
+        existingDraft: existingDraftContract,
+      }),
+    );
+    await utils.domain.work.list.invalidate();
+    return targetWorkId;
+  }, [cloudWorkId, createCloudWorkMutation, saveReportDraftMutation, selectedFont, updateCloudWorkMutation, utils.domain.reportDraft.get, utils.domain.work.list]);
+
   const handleSave = useCallback(async () => {
+    setCloudSyncError(null);
     try {
       await saveCV(cvData);
-      try {
-        await createCloudWorkMutation.mutateAsync({
-          type: "portfolio",
-          title: `السيرة الذاتية المهنية: ${cvData.name || cvData.title || "سيرة ذكية"}`.slice(0, 180),
-        });
-      } catch { /* Local encrypted vault already saved */ }
-      toast.success("تم حفظ السيرة الذاتية محلياً وسحابياً بنجاح");
-    } catch { toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة."); }
-  }, [cvData, createCloudWorkMutation]);
+      setAutoSaveStatus("saved");
+    } catch {
+      toast.error("تعذر الحفظ على الجهاز. أبق الصفحة مفتوحة وأعد المحاولة.");
+      return;
+    }
+
+    setCloudSyncState("saving");
+    try {
+      const wasUpdate = Boolean(cloudWorkId);
+      const savedId = await syncCvToCloud(cvData);
+      setCloudSyncState("synced");
+      toast.success(
+        wasUpdate
+          ? `تم تحديث السيرة الذاتية محليًا وسحابيًا (#${savedId}) دون إنشاء نسخ مكررة`
+          : `تم حفظ السيرة الذاتية محليًا وسحابيًا بنجاح (#${savedId})`,
+      );
+    } catch (err: any) {
+      const message = err?.message || "تعذّر حفظ النسخة السحابية حاليًا.";
+      setCloudSyncState("local_only_error");
+      setCloudSyncError(message);
+      toast.warning("حُفظت السيرة الذاتية محليًا فقط — تعذّر الحفظ السحابي. يمكنك إعادة المحاولة.");
+    }
+  }, [cvData, cloudWorkId, syncCvToCloud]);
 
   const handleAIFill = useCallback(async () => {
     if (!cvData.name && !cvData.title) { toast.error("أدخل الاسم والمسمى الوظيفي أولاً"); return; }
@@ -367,14 +593,20 @@ export default function SmartCV() {
                 <p className="text-white/80 text-sm mt-1">إنشاء سيرة ذاتية احترافية مع دعم الذكاء الاصطناعي</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {autoSaveStatus === "saved" && (
+                <span role="status" className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold text-white/95">
+                  حُفظت المسودة محليًا تلقائيًا
+                </span>
+              )}
               <Button onClick={handleAIFill} variant="outline" size="sm" disabled={aiLoading}
                 className="gap-1.5 text-white border-white/30 hover:bg-white/10">
                 {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 {aiLoading ? "جاري التوليد..." : "تعبئة AI"}
               </Button>
-              <Button onClick={handleSave} variant="outline" size="sm" className="gap-1 text-white border-white/30 hover:bg-white/10">
-                <Save className="w-4 h-4" /> حفظ
+              <Button onClick={() => void handleSave()} disabled={cloudSyncState === "saving"} variant="outline" size="sm" className="gap-1 text-white border-white/30 hover:bg-white/10">
+                {cloudSyncState === "saving" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                {cloudWorkId ? "تحديث الحفظ" : "حفظ"}
               </Button>
               {view === "editor" ? (
                 <Button onClick={() => setView("preview")} size="sm" className="gap-1 bg-white text-teal-800 hover:bg-gray-100">
@@ -391,6 +623,36 @@ export default function SmartCV() {
       </div>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+        {recoveredDraftBanner && (
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-900">
+            <span className="font-bold">تمت استعادة مسودة السيرة الذاتية المحفوظة محليًا من خزنة جهازك تلقائيًا.</span>
+            <button type="button" onClick={() => setRecoveredDraftBanner(false)} className="font-bold text-teal-700 hover:underline">
+              إخفاء
+            </button>
+          </div>
+        )}
+        {cloudSyncState === "local_only_error" && (
+          <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            <div className="flex items-start gap-2">
+              <CloudOff className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+              <div>
+                <p className="font-bold">تم الحفظ محليًا فقط — تعذّرت المزامنة السحابية</p>
+                {cloudSyncError && <p className="mt-0.5 text-[11px] text-amber-900">{cloudSyncError}</p>}
+              </div>
+            </div>
+            <Button type="button" size="sm" variant="outline" onClick={() => void handleSave()} className="gap-1.5 border-amber-400 bg-white text-amber-950 hover:bg-amber-100 text-xs">
+              <RefreshCw className="h-3.5 w-3.5" /> إعادة محاولة الحفظ السحابي
+            </Button>
+          </div>
+        )}
+        {cloudSyncState === "synced" && cloudWorkId && (
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
+            <span className="inline-flex items-center gap-1.5 font-bold">
+              <Cloud className="h-4 w-4 text-emerald-700" />
+              السيرة الذاتية متزامنة في أعمالك السحابية (عمل #{cloudWorkId}) — يتم التحديث في نفس السجل دون تكرار.
+            </span>
+          </div>
+        )}
         <>
           {/* ═══ Editor View ═══ */}
           {view === "editor" && (
@@ -620,7 +882,7 @@ export default function SmartCV() {
               <div ref={previewContainerRef} className={`bg-gray-200 overflow-auto ${fullscreen ? "h-[calc(100vh-52px)]" : "max-h-[80vh] rounded-b-xl border-x border-b border-gray-200"}`} style={{ padding: '8px 4px', minHeight: '200px' }}>
                 <div style={{ width: `${wrapperWidth}px`, height: `${wrapperHeight}px`, margin: '0 auto', position: 'relative', overflow: 'hidden' }}>
                   <div style={{ width: `${A4_WIDTH_PX}px`, transformOrigin: 'top right', transform: `scale(${previewScale})`, transition: 'transform 0.15s ease-out' }}>
-                    <div id="cv-preview-content" ref={previewPageRef} style={{ fontFamily: "'Cairo', sans-serif", direction: 'rtl', width: '210mm' }}>
+                    <div id="cv-preview-content" ref={previewPageRef} style={{ fontFamily: `'${selectedFont}', 'Cairo', sans-serif`, direction: previewLanguage === "en" ? "ltr" : "rtl", width: '210mm' }}>
                       <CVPreview data={cvData} theme={selectedTheme} fontFamily={selectedFont} language={previewLanguage} platinum={platinumStyle} />
                     </div>
                   </div>

@@ -9,8 +9,14 @@ import {
   workItems,
   workVersions,
 } from "../drizzle/domain-core";
+import { workAssignments } from "../drizzle/school-modules";
 import { auditLogs, users } from "../drizzle/schema";
-import { assertActiveAssignmentInTx } from "./assignment-db";
+import {
+  assertActiveAssignmentInTx,
+  parseRiyadhCalendarDateEnd,
+  parseRiyadhCalendarDateStart,
+  resolveAssignmentEffectiveBounds,
+} from "./assignment-db";
 import {
   canAccessConfidentialMinorWork,
   isConfidentialMinorWork,
@@ -167,6 +173,164 @@ function canReviewOrganization(role: MembershipRow["role"]) {
   return role === "reviewer" || role === "admin" || role === "owner";
 }
 
+const DEPUTY_REVIEW_ROLE_PACK_RE =
+  /^(?:vice[-_]?principal|deputy(?:[-_].+)?|principal|reviewer(?:[-_].+)?)$/i;
+
+export function isDeputyReviewRolePack(rolePackId: string | null | undefined): boolean {
+  if (!rolePackId || typeof rolePackId !== "string") return false;
+  return DEPUTY_REVIEW_ROLE_PACK_RE.test(rolePackId.trim());
+}
+
+export type DeputyDelegationRowLike = {
+  id?: number;
+  rolePackId: string;
+  status: string;
+  startsAt: Date | string;
+  endsAt: Date | string;
+  revokedAt?: Date | string | null;
+};
+
+export type DeputyReviewDelegationDecision = {
+  allowed: boolean;
+  reason:
+    | "active_permanent_role"
+    | "active_deputy_delegation"
+    | "delegation_expired_riyadh"
+    | "delegation_not_started_riyadh"
+    | "delegation_revoked"
+    | "insufficient_role";
+  endsOnRiyadh?: string;
+  startsOnRiyadh?: string;
+  messageAr?: string;
+};
+
+function coerceDelegationDate(raw: Date | string, boundary: "start" | "end"): Date {
+  if (raw instanceof Date) return raw;
+  const trimmed = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return boundary === "start"
+      ? parseRiyadhCalendarDateStart(trimmed)
+      : parseRiyadhCalendarDateEnd(trimmed);
+  }
+  return new Date(trimmed);
+}
+
+/**
+ * LOG-13 / LOG-14 (Wave 2 C1): Enforces exact `Asia/Riyadh` (UTC+3) midnight boundaries
+ * (`00:00:00+03:00` .. `23:59:59.999+03:00`) when checking temporary deputy / reviewer
+ * delegations so a delegation expiring on date D:
+ * - remains valid through `D 23:59:59.999+03:00` (does NOT expire 3h early due to UTC),
+ * - expires strictly at `(D+1) 00:00:00.000+03:00` (does NOT linger 3h late into UTC midnight).
+ */
+export function evaluateDeputyReviewDelegationAtRiyadh(input: {
+  orgRole: string | null | undefined;
+  assignments: readonly DeputyDelegationRowLike[];
+  now?: Date;
+}): DeputyReviewDelegationDecision {
+  const role = input.orgRole ?? "";
+  if (role === "owner") {
+    return { allowed: true, reason: "active_permanent_role" };
+  }
+
+  const nowMs = (input.now ?? new Date()).getTime();
+  const reviewDelegations = input.assignments.filter(a => isDeputyReviewRolePack(a.rolePackId));
+
+  if (reviewDelegations.length === 0) {
+    if (role === "admin" || role === "reviewer") {
+      return { allowed: true, reason: "active_permanent_role" };
+    }
+    return {
+      allowed: false,
+      reason: "insufficient_role",
+      messageAr: "لا تملك صلاحية مراجعة أو اعتماد هذا العمل المدرسي",
+    };
+  }
+
+  let sawExpired = false;
+  let sawNotStarted = false;
+  let sawRevoked = false;
+  let lastEndsOnRiyadh: string | undefined;
+  let lastStartsOnRiyadh: string | undefined;
+
+  for (const row of reviewDelegations) {
+    const startsAt = coerceDelegationDate(row.startsAt, "start");
+    const endsAt = coerceDelegationDate(row.endsAt, "end");
+    if (!Number.isFinite(startsAt.getTime()) || !Number.isFinite(endsAt.getTime())) {
+      sawExpired = true;
+      continue;
+    }
+    const bounds = resolveAssignmentEffectiveBounds({ startsAt, endsAt });
+    lastEndsOnRiyadh = bounds.endsOnRiyadh;
+    lastStartsOnRiyadh = bounds.startsOnRiyadh;
+
+    if (row.status !== "active" || Boolean(row.revokedAt)) {
+      if (row.status === "expired") sawExpired = true;
+      else sawRevoked = true;
+      continue;
+    }
+    if (nowMs < bounds.startMs) {
+      sawNotStarted = true;
+      continue;
+    }
+    if (nowMs > bounds.endInclusiveMs) {
+      sawExpired = true;
+      continue;
+    }
+    return {
+      allowed: true,
+      reason: "active_deputy_delegation",
+      startsOnRiyadh: bounds.startsOnRiyadh,
+      endsOnRiyadh: bounds.endsOnRiyadh,
+    };
+  }
+
+  if (sawExpired) {
+    return {
+      allowed: false,
+      reason: "delegation_expired_riyadh",
+      endsOnRiyadh: lastEndsOnRiyadh,
+      messageAr:
+        "انتهت صلاحية تكليفك المؤقت بتوقيت الرياض (Asia/Riyadh) ولا يمكنك اعتماد هذه النسخة",
+    };
+  }
+  if (sawNotStarted) {
+    return {
+      allowed: false,
+      reason: "delegation_not_started_riyadh",
+      startsOnRiyadh: lastStartsOnRiyadh,
+      messageAr: "لم يبدأ سريان تكليفك المؤقت بتوقيت الرياض بعد",
+    };
+  }
+  if (sawRevoked) {
+    return {
+      allowed: false,
+      reason: "delegation_revoked",
+      messageAr: "تم إلغاء أو إنهاء تكليفك المؤقت ولا يمكنك اعتماد هذه النسخة",
+    };
+  }
+  return {
+    allowed: false,
+    reason: "insufficient_role",
+    messageAr: "لا تملك صلاحية مراجعة أو اعتماد هذا العمل المدرسي",
+  };
+}
+
+/**
+ * LOG-14 (Wave 2 G1): Strictly rejects deciding or approving a superseded work version
+ * (e.g. V1 when V2 is already the active version) so stale versions can never become
+ * approved or publishable via QR.
+ */
+export function assertReviewVersionNotSuperseded(
+  versionNumber: number,
+  currentVersionNumber: number,
+): void {
+  if (versionNumber !== currentVersionNumber) {
+    throw new ReviewConflictError(
+      `لا يمكن اعتماد أو حسم مراجعة النسخة ${versionNumber} لأنها نسخة متجاوَزة بعد صدور النسخة ${currentVersionNumber}؛ يرجى مراجعة النسخة الأحدث`,
+    );
+  }
+}
+
 // Hint reads only locate the scope. Authorization and mutable state are current
 // locking reads after the scope lock, even at MySQL REPEATABLE READ isolation.
 async function lockWorkAccess(
@@ -182,7 +346,24 @@ async function lockWorkAccess(
     const [membership] = await tx.select().from(memberships).where(and(
       eq(memberships.organizationId, hint.ownerOrganizationId), eq(memberships.userId, userId), eq(memberships.status, "active"),
     )).limit(1).for("update");
-    if (!membership || (mode === "write" && !canWriteOrganization(membership.role)) || (mode === "review" && !canReviewOrganization(membership.role))) return undefined;
+    if (!membership || (mode === "write" && !canWriteOrganization(membership.role))) return undefined;
+    if (mode === "review") {
+      const userAssignments = await tx
+        .select()
+        .from(workAssignments)
+        .where(and(
+          eq(workAssignments.organizationId, hint.ownerOrganizationId),
+          eq(workAssignments.assigneeUserId, userId),
+        ));
+      const delegationDecision = evaluateDeputyReviewDelegationAtRiyadh({
+        orgRole: membership.role,
+        assignments: userAssignments,
+      });
+      if (!delegationDecision.allowed) return undefined;
+      if (!canReviewOrganization(membership.role) && delegationDecision.reason !== "active_deputy_delegation") {
+        return undefined;
+      }
+    }
     actorOrgRole = membership.role;
   } else {
     if (mode === "review") return undefined;
@@ -252,7 +433,7 @@ export async function createReviewForUser(requestedByUserId: number, workVersion
       throw new ReviewConflictError("Only the current work version can be submitted for review");
     }
 
-    if (row.version.createdByUserId === reviewerUserId) {
+    if (row.version.createdByUserId === reviewerUserId || row.work.creatorUserId === reviewerUserId) {
       throw new Error("Reviewer must be another user");
     }
     const [reviewerMembership] = await tx
@@ -264,7 +445,21 @@ export async function createReviewForUser(requestedByUserId: number, workVersion
         eq(memberships.status, "active"),
       ))
       .limit(1).for("update");
-    if (!reviewerMembership || !canReviewOrganization(reviewerMembership.role)) {
+    if (!reviewerMembership) {
+      throw new Error("Reviewer is not eligible for organization review");
+    }
+    const reviewerAssignments = await tx
+      .select()
+      .from(workAssignments)
+      .where(and(
+        eq(workAssignments.organizationId, work.ownerOrganizationId),
+        eq(workAssignments.assigneeUserId, reviewerUserId),
+      ));
+    const reviewerDelegation = evaluateDeputyReviewDelegationAtRiyadh({
+      orgRole: reviewerMembership.role,
+      assignments: reviewerAssignments,
+    });
+    if (!reviewerDelegation.allowed) {
       throw new Error("Reviewer is not eligible for organization review");
     }
 
@@ -446,6 +641,7 @@ export function evaluateReviewReassignEligibility(input: {
   actorOrgRole: string | null;
   requestedByUserId: number;
   versionCreatorUserId: number;
+  workCreatorUserId?: number;
   currentReviewerUserId: number;
   targetReviewerUserId: number;
   targetReviewerOrgRole: string | null;
@@ -466,7 +662,8 @@ export function evaluateReviewReassignEligibility(input: {
   }
   if (
     input.targetReviewerUserId === input.requestedByUserId ||
-    input.targetReviewerUserId === input.versionCreatorUserId
+    input.targetReviewerUserId === input.versionCreatorUserId ||
+    (input.workCreatorUserId !== undefined && input.targetReviewerUserId === input.workCreatorUserId)
   ) {
     return { ok: false, code: "bad_request", message: "لا يجوز تعيين مُعدّ النسخة أو طالب المراجعة مراجعًا لنفس النسخة" };
   }
@@ -543,6 +740,7 @@ export async function reassignReviewForUser(actorUserId: number, reviewId: numbe
       actorOrgRole: actorMembership.role,
       requestedByUserId: lockedReview.requestedByUserId,
       versionCreatorUserId: row.version.createdByUserId,
+      workCreatorUserId: lockedWork.creatorUserId,
       currentReviewerUserId: lockedReview.reviewerUserId,
       targetReviewerUserId: newReviewerUserId,
       targetReviewerOrgRole: targetMembership?.role ?? null,
@@ -657,15 +855,19 @@ export async function decideReviewForUser(userId: number, reviewId: number, deci
     const [review] = await tx.select().from(reviews).where(and(eq(reviews.id, reviewId), eq(reviews.reviewerUserId, userId))).limit(1).for("update");
     if (!review) return undefined;
     row.review = review;
-    // A13 / J4 / BR01 defense-in-depth: reviewer must NEVER approve/decide their own version or request.
+    // A13 / J4 / BR01 defense-in-depth: reviewer must NEVER approve/decide their own version, work, or request.
     if (
       userId === review.requestedByUserId ||
       userId === row.version.createdByUserId ||
+      userId === row.work.creatorUserId ||
       (row.work.ownerType === "personal" && userId === row.work.ownerUserId)
     ) {
       return undefined;
     }
     if (review.status !== "pending") throw new ReviewConflictError("Review is already decided");
+
+    // LOG-14 (Wave 2 G1): Strictly reject approving/deciding superseded versions (e.g. V1 when V2 exists).
+    assertReviewVersionNotSuperseded(row.version.versionNumber, row.work.currentVersionNumber);
 
     const updatedReview = await tx
       .update(reviews)

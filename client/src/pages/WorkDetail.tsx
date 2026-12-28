@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -41,6 +41,35 @@ const statusLabel = {
   archived: "مؤرشف",
 } as const;
 
+export interface WorkAssetLinkValidationResult {
+  valid: boolean;
+  captionError: string | null;
+  normalizedCaption: string | undefined;
+}
+
+/**
+ * Validates work-asset linking client-side before sending to `domain.asset.linkToWork`
+ * so `execution_proof` links always carry a non-empty Arabic justification `caption` (P1-17).
+ */
+export function validateWorkAssetLinkInput(input: {
+  assetId?: number;
+  role: WorkAssetRole;
+  caption?: string;
+}): WorkAssetLinkValidationResult {
+  const normalizedCaption = input.caption?.trim() ? input.caption.trim().slice(0, 1000) : undefined;
+  if (!input.assetId || !Number.isInteger(input.assetId) || input.assetId <= 0) {
+    return { valid: false, captionError: null, normalizedCaption };
+  }
+  if (input.role === "execution_proof" && !normalizedCaption) {
+    return {
+      valid: false,
+      captionError: "أدخل وصفًا أو مسوغًا يوضح صلة شاهد التنفيذ بالعمل قبل الربط.",
+      normalizedCaption: undefined,
+    };
+  }
+  return { valid: true, captionError: null, normalizedCaption };
+}
+
 export default function WorkDetail() {
   const [location, setLocation] = useLocation();
   const [, params] = useRoute<{ id: string }>("/work/:id");
@@ -48,6 +77,9 @@ export default function WorkDetail() {
   const validWorkId = Number.isInteger(workId) && workId > 0;
   const [selectedAssetId, setSelectedAssetId] = useState<number | undefined>();
   const [selectedAssetRole, setSelectedAssetRole] = useState<WorkAssetRole>("supporting_material");
+  const [selectedAssetCaption, setSelectedAssetCaption] = useState("");
+  const [captionValidationError, setCaptionValidationError] = useState<string | null>(null);
+  const captionInputRef = useRef<HTMLInputElement>(null);
   const [selectedObservedAt, setSelectedObservedAt] = useState("");
   const [selectedVersionId, setSelectedVersionId] = useState<number | undefined>();
   const [selectedReviewerId, setSelectedReviewerId] = useState<number | undefined>();
@@ -93,6 +125,8 @@ export default function WorkDetail() {
   const linkAsset = trpc.domain.asset.linkToWork.useMutation({
     onSuccess: async () => {
       setSelectedAssetId(undefined);
+      setSelectedAssetCaption("");
+      setCaptionValidationError(null);
       setSelectedObservedAt("");
       await utils.domain.work.get.invalidate({ id: workId });
     },
@@ -144,6 +178,8 @@ export default function WorkDetail() {
 
   useEffect(() => {
     setSelectedAssetId(undefined);
+    setSelectedAssetCaption("");
+    setCaptionValidationError(null);
     setSelectedVersionId(undefined);
     setSelectedReviewerId(undefined);
     setYearSavedNotice(false);
@@ -445,11 +481,11 @@ export default function WorkDetail() {
                     </p>
                   ) : (
                     <>
-                      <div className="mt-4 space-y-2">
+                      <div className="mt-4 space-y-3">
                         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                           <select
                             aria-label="اختر شاهدًا من المكتبة"
-                            disabled={!workQuery.data.viewerCanWrite}
+                            disabled={!workQuery.data.viewerCanWrite || workQuery.data.status === "archived"}
                             value={selectedAssetId ?? ""}
                             onChange={event => setSelectedAssetId(Number(event.target.value) || undefined)}
                             className="w-full min-w-0 max-w-full sm:flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm disabled:opacity-50"
@@ -459,9 +495,13 @@ export default function WorkDetail() {
                           </select>
                           <select
                             aria-label="دور الشاهد"
-                            disabled={!workQuery.data.viewerCanWrite}
+                            disabled={!workQuery.data.viewerCanWrite || workQuery.data.status === "archived"}
                             value={selectedAssetRole}
-                            onChange={event => setSelectedAssetRole(event.target.value as WorkAssetRole)}
+                            onChange={event => {
+                              const nextRole = event.target.value as WorkAssetRole;
+                              setSelectedAssetRole(nextRole);
+                              if (nextRole !== "execution_proof") setCaptionValidationError(null);
+                            }}
                             className="w-full min-w-0 max-w-full sm:w-auto rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold disabled:opacity-50"
                           >
                             <option value="supporting_material">مادة مساندة</option>
@@ -470,24 +510,91 @@ export default function WorkDetail() {
                           <input
                             type="date"
                             aria-label="تاريخ الملاحظة أو التنفيذ"
-                            disabled={!workQuery.data.viewerCanWrite}
+                            disabled={!workQuery.data.viewerCanWrite || workQuery.data.status === "archived"}
                             value={selectedObservedAt}
                             onChange={event => setSelectedObservedAt(event.target.value)}
                             className="w-full min-w-0 max-w-full sm:w-auto rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs disabled:opacity-50"
                           />
                           <button
                             type="button"
-                            onClick={() => selectedAssetId && linkAsset.mutate({
-                              workItemId: workId,
-                              assetId: selectedAssetId,
-                              role: selectedAssetRole,
-                              observedAt: selectedObservedAt ? new Date(`${selectedObservedAt}T00:00:00Z`) : undefined,
-                            })}
-                            disabled={!workQuery.data.viewerCanWrite || !selectedAssetId || linkAsset.isPending}
+                            onClick={() => {
+                              const validation = validateWorkAssetLinkInput({
+                                assetId: selectedAssetId,
+                                role: selectedAssetRole,
+                                caption: selectedAssetCaption,
+                              });
+                              if (!validation.valid) {
+                                if (validation.captionError) {
+                                  setCaptionValidationError(validation.captionError);
+                                  captionInputRef.current?.focus();
+                                }
+                                return;
+                              }
+                              setCaptionValidationError(null);
+                              linkAsset.mutate({
+                                workItemId: workId,
+                                assetId: selectedAssetId!,
+                                role: selectedAssetRole,
+                                caption: validation.normalizedCaption,
+                                observedAt: selectedObservedAt ? new Date(`${selectedObservedAt}T00:00:00Z`) : undefined,
+                              });
+                            }}
+                            disabled={!workQuery.data.viewerCanWrite || workQuery.data.status === "archived" || !selectedAssetId || linkAsset.isPending}
                             className="inline-flex min-h-11 w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50"
                           >
                             {linkAsset.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} ربط الشاهد
                           </button>
+                        </div>
+                        <div>
+                          <label htmlFor="work-asset-caption" className="block text-xs font-bold text-slate-700">
+                            {selectedAssetRole === "execution_proof" ? (
+                              <>
+                                وصف الشاهد ومسوّغ الارتباط بالعمل{" "}
+                                <span className="text-red-600" aria-hidden="true">*</span>
+                                <span className="mr-1 font-normal text-amber-800">(مطلوب لدليل التنفيذ)</span>
+                              </>
+                            ) : (
+                              "وصف الشاهد (اختياري)"
+                            )}
+                          </label>
+                          <input
+                            ref={captionInputRef}
+                            id="work-asset-caption"
+                            name="assetCaption"
+                            type="text"
+                            maxLength={1000}
+                            required={selectedAssetRole === "execution_proof"}
+                            disabled={!workQuery.data.viewerCanWrite || workQuery.data.status === "archived"}
+                            value={selectedAssetCaption}
+                            onChange={event => {
+                              setSelectedAssetCaption(event.target.value);
+                              if (captionValidationError && event.target.value.trim()) {
+                                setCaptionValidationError(null);
+                              }
+                            }}
+                            aria-invalid={captionValidationError ? "true" : "false"}
+                            aria-describedby={captionValidationError ? "work-asset-caption-error" : "work-asset-caption-hint"}
+                            placeholder={
+                              selectedAssetRole === "execution_proof"
+                                ? "مثال: صورة توثيق حضور الطلاب للورشة بتاريخ 1448/03/12هـ"
+                                : "ملاحظة توضيحية اختيارية حول الشاهد..."
+                            }
+                            className={`mt-1.5 min-h-11 w-full rounded-xl border bg-white px-3 py-2 text-xs outline-none transition disabled:opacity-50 ${
+                              captionValidationError
+                                ? "border-red-400 bg-red-50/40 focus:border-red-500 focus:ring-2 focus:ring-red-100"
+                                : "border-slate-200 focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                            }`}
+                          />
+                          <p id="work-asset-caption-hint" className="mt-1 text-[11px] text-slate-500">
+                            {selectedAssetRole === "execution_proof"
+                              ? "يلزم إدخال وصف واضح يثبت صلة الشاهد بتنفيذ العمل ليظهر في التقرير والمراجعة."
+                              : "يمكنك إضافة وصف مختصر يوضح سياق المادة المساندة داخل العمل."}
+                          </p>
+                          {captionValidationError && (
+                            <p id="work-asset-caption-error" role="alert" className="mt-1 text-xs font-bold text-red-700">
+                              {captionValidationError}
+                            </p>
+                          )}
                         </div>
                       </div>
                       {linkAsset.error && <p role="alert" className="mt-2 text-xs text-red-700 [overflow-wrap:anywhere]">{linkAsset.error.message}</p>}
@@ -504,6 +611,9 @@ export default function WorkDetail() {
                           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-600"><Link2 className="h-4 w-4" /></div>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-bold text-slate-900">{asset.title}</p>
+                            {asset.caption && (
+                              <p className="mt-1 text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">{asset.caption}</p>
+                            )}
                             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
                               <span className="max-w-full rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 [overflow-wrap:anywhere]">{formatWorkAssetRoleAr(asset.role)}</span>
                               <span className="max-w-full rounded bg-cyan-50 px-2 py-0.5 font-semibold text-cyan-800 [overflow-wrap:anywhere]">{formatScanStatusAr(asset.scanStatus, asset.kind)}</span>
@@ -515,7 +625,7 @@ export default function WorkDetail() {
                               )}
                             </div>
                           </div>
-                          {workQuery.data.viewerCanWrite && (
+                          {workQuery.data.viewerCanWrite && workQuery.data.status !== "archived" && (
                             <button type="button" onClick={() => unlinkAsset.mutate({ workItemId: workId, assetId: asset.id, role: asset.role })} disabled={unlinkAsset.isPending} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50" aria-label={`إزالة ربط ${asset.title}`}><Trash2 className="h-4 w-4" /></button>
                           )}
                         </div>

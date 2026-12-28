@@ -10,19 +10,31 @@ import {
   workVersions,
 } from "../drizzle/domain-core";
 import { uploadIntents } from "../drizzle/upload-intents";
-import { schoolModuleRecords, workAssignments } from "../drizzle/school-modules";
+import { diagnosticPairs, schoolModuleRecords, workAssignments } from "../drizzle/school-modules";
 import { auditLogs, users } from "../drizzle/schema";
 import { captureAcademicContext } from "./account-db";
 import { getDb } from "./db";
 import { REPORT_DOCUMENT_BLOCK } from "./work-report-draft-db";
 import { normalizeReportDraft } from "../shared/report-projection";
 import {
+  computeAlternativeImprovementPlan,
+  computeEtecDelta,
+  computeEtecEstimatedScore100,
   computeSelfEvaluationSummary,
+  ETEC_2026_ED2_FRAMEWORK_ID,
+  ETEC_2026_ED2_TRACKS,
+  ETEC_COMPLIANCE_8,
+  ETEC_HISTORICAL_1447_V1_FRAMEWORK_ID,
+  ETEC_HISTORICAL_1447_V1_PACK,
+  ETEC_LEARNER_RIGHTS_5,
+  evaluateEtecCompliance8,
   normalizeSelfEvaluationDraft,
   SELF_EVALUATION_FRAMEWORK_ID,
   SELF_EVALUATION_FRAMEWORK_META,
   SELF_EVALUATION_INDICATORS,
   SelfEvaluationValidationError,
+  type Etec2026TrackKey,
+  type EtecCompliance8InputEntry,
   type ImprovementAction,
   type IndicatorAssessment,
   type SelfEvaluationCommitteeMember,
@@ -1185,30 +1197,17 @@ export async function approveImprovementActionClosureForUser(
       }
 
       if (baselinePercent === null || targetPercent === null) {
-        const diagRecords = await tx
-          .select()
-          .from(schoolModuleRecords)
-          .where(
-            and(
-              eq(schoolModuleRecords.organizationId, hint.ownerOrganizationId),
-              eq(schoolModuleRecords.moduleCode, "DIAG-PAIR"),
-              isNull(schoolModuleRecords.deletedAt),
-            ),
-          )
-          .orderBy(desc(schoolModuleRecords.id))
-          .limit(10);
-        const matchingDiag = diagRecords.find(r => {
-          const p = (r.payloadJson ?? {}) as { indicatorKey?: string };
-          return p.indicatorKey === targetAction.indicatorKey;
-        });
-        if (matchingDiag) {
-          const p = matchingDiag.payloadJson as {
-            baseline?: { passed: number; total: number };
-            target?: { passed: number; total: number };
-          };
-          if (p.baseline?.total && p.target?.total) {
-            baselinePercent = Math.round((p.baseline.passed / p.baseline.total) * 1000) / 10;
-            targetPercent = Math.round((p.target.passed / p.target.total) * 1000) / 10;
+        const resolvedFromDiag = await resolveDiagnosticPairBaselineInTx(
+          tx,
+          hint.ownerOrganizationId,
+          targetAction.indicatorKey,
+        );
+        if (resolvedFromDiag) {
+          if (baselinePercent === null && resolvedFromDiag.baselinePercent !== null) {
+            baselinePercent = resolvedFromDiag.baselinePercent;
+          }
+          if (targetPercent === null && resolvedFromDiag.targetPercent !== null) {
+            targetPercent = resolvedFromDiag.targetPercent;
           }
         }
       }
@@ -1453,3 +1452,212 @@ export async function freezeSelfEvaluationVersionForUser(
     };
   });
 }
+
+export function extractDiagnosticPairBaselineAndTarget(pair: {
+  scaleMax?: number | null;
+  preScaleMax?: number | null;
+  postScaleMax?: number | null;
+  summaryJson?: Record<string, unknown> | null;
+}): { baselinePercent: number | null; targetPercent: number | null; source: "diagnostic_pairs" } | null {
+  const summary = (pair.summaryJson ?? {}) as {
+    baseline?: { passed?: number; total?: number };
+    target?: { passed?: number; total?: number };
+    baselinePercent?: number;
+    targetPercent?: number;
+    preMean?: number | null;
+    postMean?: number | null;
+  };
+
+  if (
+    typeof summary.baseline?.passed === "number" &&
+    typeof summary.baseline?.total === "number" &&
+    summary.baseline.total > 0
+  ) {
+    const baselinePercent =
+      Math.round((summary.baseline.passed / summary.baseline.total) * 1000) / 10;
+    const targetPercent =
+      typeof summary.target?.passed === "number" &&
+      typeof summary.target?.total === "number" &&
+      summary.target.total > 0
+        ? Math.round((summary.target.passed / summary.target.total) * 1000) / 10
+        : null;
+    return { baselinePercent, targetPercent, source: "diagnostic_pairs" };
+  }
+
+  if (typeof summary.baselinePercent === "number" && Number.isFinite(summary.baselinePercent)) {
+    const targetPercent =
+      typeof summary.targetPercent === "number" && Number.isFinite(summary.targetPercent)
+        ? Math.round(summary.targetPercent * 10) / 10
+        : null;
+    return {
+      baselinePercent: Math.round(summary.baselinePercent * 10) / 10,
+      targetPercent,
+      source: "diagnostic_pairs",
+    };
+  }
+
+  const preScale = pair.preScaleMax ?? pair.scaleMax ?? 0;
+  const postScale = pair.postScaleMax ?? pair.scaleMax ?? 0;
+  if (
+    typeof summary.preMean === "number" &&
+    Number.isFinite(summary.preMean) &&
+    preScale > 0
+  ) {
+    const baselinePercent = Math.round((summary.preMean / preScale) * 1000) / 10;
+    const targetPercent =
+      typeof summary.targetPercent === "number" && Number.isFinite(summary.targetPercent)
+        ? Math.round(summary.targetPercent * 10) / 10
+        : typeof summary.postMean === "number" && Number.isFinite(summary.postMean) && postScale > 0
+          ? Math.round((summary.postMean / postScale) * 1000) / 10
+          : null;
+    return { baselinePercent, targetPercent, source: "diagnostic_pairs" };
+  }
+
+  return null;
+}
+
+/**
+ * X-03 / Wave 2 Governance Fix (`server/self-evaluation-db.ts:1188`):
+ * Resolves `DIAG-PAIR` baseline & target from the real `diagnostic_pairs` table FIRST,
+ * falling back to legacy `school_module_records` only when no matching `diagnostic_pairs` row exists.
+ */
+export async function resolveDiagnosticPairBaselineInTx(
+  tx: any,
+  organizationId: number,
+  indicatorKey: string,
+): Promise<{
+  baselinePercent: number | null;
+  targetPercent: number | null;
+  source: "diagnostic_pairs" | "school_module_records";
+} | null> {
+  const realDiagRows = await tx
+    .select()
+    .from(diagnosticPairs)
+    .where(
+      and(
+        eq(diagnosticPairs.organizationId, organizationId),
+        eq(diagnosticPairs.indicatorKey, indicatorKey),
+      ),
+    )
+    .orderBy(desc(diagnosticPairs.id))
+    .limit(5);
+
+  for (const row of realDiagRows) {
+    const extracted = extractDiagnosticPairBaselineAndTarget(row);
+    if (extracted && (extracted.baselinePercent !== null || extracted.targetPercent !== null)) {
+      return extracted;
+    }
+  }
+
+  // Backward-compatible fallback for historical `school_module_records` DIAG-PAIR fixtures.
+  const legacyDiagRecords = await tx
+    .select()
+    .from(schoolModuleRecords)
+    .where(
+      and(
+        eq(schoolModuleRecords.organizationId, organizationId),
+        eq(schoolModuleRecords.moduleCode, "DIAG-PAIR"),
+        isNull(schoolModuleRecords.deletedAt),
+      ),
+    )
+    .orderBy(desc(schoolModuleRecords.id))
+    .limit(10);
+
+  const matchingLegacy = legacyDiagRecords.find((r: any) => {
+    const p = (r.payloadJson ?? {}) as { indicatorKey?: string };
+    return p.indicatorKey === indicatorKey;
+  });
+
+  if (matchingLegacy) {
+    const p = matchingLegacy.payloadJson as {
+      baseline?: { passed: number; total: number };
+      target?: { passed: number; total: number };
+    };
+    if (p.baseline?.total && p.target?.total) {
+      return {
+        baselinePercent: Math.round((p.baseline.passed / p.baseline.total) * 1000) / 10,
+        targetPercent: Math.round((p.target.passed / p.target.total) * 1000) / 10,
+        source: "school_module_records",
+      };
+    }
+  }
+
+  return null;
+}
+
+export function getEtec2026TracksCatalog() {
+  return {
+    frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+    historical1447V1: {
+      frameworkVersionId: ETEC_HISTORICAL_1447_V1_FRAMEWORK_ID,
+      historicalLocked: ETEC_HISTORICAL_1447_V1_PACK.historicalLocked,
+      publicIndicatorCount: ETEC_HISTORICAL_1447_V1_PACK.publicIndicatorCount,
+      privateIndicatorCount: ETEC_HISTORICAL_1447_V1_PACK.privateIndicatorCount,
+    },
+    tracks: ETEC_2026_ED2_TRACKS,
+    learnerRights5: ETEC_LEARNER_RIGHTS_5,
+    compliance8: ETEC_COMPLIANCE_8,
+  };
+}
+
+export async function computeCycleEtec2026EvaluationForUser(
+  userId: number,
+  input: {
+    workItemId: number;
+    trackKey: Etec2026TrackKey;
+    compliance8?: Record<string, EtecCompliance8InputEntry>;
+    previousWorkItemId?: number;
+  },
+) {
+  const currentCycle = await getSelfEvaluationCycleForUser(userId, input.workItemId);
+  if (!currentCycle) {
+    throw new SelfEvaluationAccessError("دورة التقويم الذاتي غير موجودة أو لا تملك صلاحية عرضها");
+  }
+
+  const score100 = computeEtecEstimatedScore100({
+    trackKey: input.trackKey,
+    assessments: currentCycle.draft.assessments,
+    compliance8: input.compliance8,
+  });
+
+  let delta = null;
+  if (input.previousWorkItemId) {
+    const prevCycle = await getSelfEvaluationCycleForUser(userId, input.previousWorkItemId);
+    if (!prevCycle) {
+      throw new SelfEvaluationAccessError("دورة المقارنة السابقة غير موجودة أو لا تملك صلاحية عرضها");
+    }
+    delta = computeEtecDelta(
+      {
+        cycleLabel: prevCycle.work.title,
+        frameworkVersionId: ETEC_HISTORICAL_1447_V1_FRAMEWORK_ID,
+        schoolCategory: prevCycle.draft.schoolCategory,
+        assessments: prevCycle.draft.assessments,
+      },
+      {
+        cycleLabel: currentCycle.work.title,
+        frameworkVersionId: ETEC_2026_ED2_FRAMEWORK_ID,
+        trackKey: input.trackKey,
+        assessments: currentCycle.draft.assessments,
+      },
+    );
+  }
+
+  const alternativePlan = computeAlternativeImprovementPlan({
+    trackKey: input.trackKey,
+    assessments: currentCycle.draft.assessments,
+    improvementActions: currentCycle.draft.improvementActions,
+    delta,
+    compliance8: input.compliance8,
+  });
+
+  return {
+    workItemId: currentCycle.work.id,
+    title: currentCycle.work.title,
+    trackKey: input.trackKey,
+    score100,
+    compliance8: evaluateEtecCompliance8(input.compliance8),
+    delta,
+    alternativePlan,
+  };
+}
+

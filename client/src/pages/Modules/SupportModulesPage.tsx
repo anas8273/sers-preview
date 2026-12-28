@@ -337,7 +337,7 @@ export default function SupportModulesPage() {
   const [kitTitle, setKitTitle] = useState("حقيبة ورشة القراءة النشطة");
   const [kitSessions, setKitSessions] = useState("3");
   const [kitActivities, setKitActivities] = useState("4");
-  const [kitAnswerKey, setKitAnswerKey] = useState("SECRET_KIT_KEY_1448");
+  const [kitAnswerKey, setKitAnswerKey] = useState("");
   const [kitCreated, setKitCreated] = useState<any>(null);
   const [kitExportInfo, setKitExportInfo] = useState<any>(null);
   const [kitMessage, setKitMessage] = useState<string | null>(null);
@@ -1856,6 +1856,8 @@ export default function SupportModulesPage() {
                   <input
                     value={kitAnswerKey}
                     onChange={e => setKitAnswerKey(e.target.value)}
+                    autoComplete="off"
+                    placeholder="أدخل مفتاح إجابات المدرب (اختياري — يُعزل تلقائيًا عن نسخة المتدرب)"
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                   />
                 </label>

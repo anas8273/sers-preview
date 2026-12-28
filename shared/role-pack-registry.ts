@@ -880,3 +880,387 @@ export function resolveRoleEvaluationBinding(
 
   return null;
 }
+
+// ── v8.0-S2 Role Unification: 18 Named Saudi School Roles ↔ 24 Registry Entries (16 primary + 3 aliases + 5 teams) ──
+
+export const CANONICAL_SAUDI_ROLE_IDS_18 = [
+  "teacher-general",
+  "teacher-distinguished",
+  "principal",
+  "deputy-academic",
+  "deputy-student",
+  "deputy-school",
+  "reviewer-supervisor",
+  "counselor-student",
+  "counselor-health",
+  "activity-leader",
+  "gifted-coordinator",
+  "kindergarten-teacher",
+  "special-ed-teacher",
+  "admin-assistant",
+  "lab-technician",
+  "lrc-librarian",
+  "pe-teacher",
+  "career-guidance",
+] as const;
+
+export type CanonicalSaudiRoleId = (typeof CANONICAL_SAUDI_ROLE_IDS_18)[number];
+
+export type CanonicalSaudiRoleDefinition = {
+  readonly id: CanonicalSaudiRoleId;
+  readonly order: number;
+  readonly titleAr: string;
+  readonly titleMaleAr: string;
+  readonly titleFemaleAr: string;
+  readonly category: RolePackCategory;
+  readonly primaryRolePackId: RolePackId;
+  readonly mappedRolePackIds: readonly AcceptedRolePackId[];
+  readonly mappedTeamPackIds: readonly TeamPackId[];
+  readonly onboardingRoleId: OnboardingRoleId | null;
+  readonly officialEvaluationModelKey: OfficialEvaluationModelKey | null;
+  readonly isSpecialistRestricted: boolean;
+  readonly isV8Addition: boolean;
+  readonly descriptionAr: string;
+};
+
+/**
+ * Total count of existing role-pack & committee registry entries in this file:
+ * 16 primary `ROLE_PACK_IDS` + 3 legacy `ROLE_PACK_ALIAS_IDS` + 5 `TEAM_PACK_IDS` = 24.
+ */
+export const ROLE_PACK_REGISTRY_ENTRY_COUNT =
+  ROLE_PACK_IDS.length + ROLE_PACK_ALIAS_IDS.length + TEAM_PACK_IDS.length;
+
+/**
+ * Unified v8 canonical registry of all 18 named Saudi school roles mapped cleanly
+ * onto the 24 existing registry entries (16 primary packs + 3 aliases + 5 committees)
+ * while preserving 100% backward compatibility with `ROLE_PACK_IDS`, `TEAM_PACK_LIST`,
+ * and `ONBOARDING_ROLE_CATALOG`.
+ */
+export const CANONICAL_SAUDI_ROLES_18: readonly CanonicalSaudiRoleDefinition[] = [
+  {
+    id: "teacher-general",
+    order: 1,
+    titleAr: "معلم / معلمة",
+    titleMaleAr: "المعلم",
+    titleFemaleAr: "المعلمة",
+    category: "teaching",
+    primaryRolePackId: "teacher-general",
+    mappedRolePackIds: ["teacher-general", "teacher-remedial"],
+    mappedTeamPackIds: ["team-nafs-outcomes", "team-pd-plc", "team-partnership-vol"],
+    onboardingRoleId: "teacher",
+    officialEvaluationModelKey: "teacher",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "التدريس الصفي وتوزيع المنهج والاختبارات والقياس القبلي والبعدي والخطط العلاجية وملف الإنجاز.",
+  },
+  {
+    id: "teacher-distinguished",
+    order: 2,
+    titleAr: "معلم متميز / معلمة متميزة",
+    titleMaleAr: "المعلم المتميز",
+    titleFemaleAr: "المعلمة المتميزة",
+    category: "teaching",
+    primaryRolePackId: "teacher-distinguished",
+    mappedRolePackIds: ["teacher-distinguished"],
+    mappedTeamPackIds: ["team-eval-quality", "team-nafs-outcomes", "team-pd-plc"],
+    onboardingRoleId: "teacher",
+    officialEvaluationModelKey: "teacher",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "ملفات الترشح لجوائز التميز ومجتمعات التعلم المهنية والإنتاج المعرفي والدرس التطبيقي.",
+  },
+  {
+    id: "principal",
+    order: 3,
+    titleAr: "مدير / مديرة المدرسة",
+    titleMaleAr: "مدير المدرسة",
+    titleFemaleAr: "مديرة المدرسة",
+    category: "leadership",
+    primaryRolePackId: "principal",
+    mappedRolePackIds: ["principal"],
+    mappedTeamPackIds: [
+      "team-eval-quality",
+      "team-nafs-outcomes",
+      "team-pd-plc",
+      "team-safety-awareness",
+      "team-partnership-vol",
+    ],
+    onboardingRoleId: "principal",
+    officialEvaluationModelKey: "principal",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "القيادة المدرسية والخطة التشغيلية والتقويم الذاتي (ETEC) واللجان والتكليفات واعتماد المخرجات.",
+  },
+  {
+    id: "deputy-academic",
+    order: 4,
+    titleAr: "وكيل / وكيلة الشؤون التعليمية",
+    titleMaleAr: "وكيل الشؤون التعليمية",
+    titleFemaleAr: "وكيلة الشؤون التعليمية",
+    category: "leadership",
+    primaryRolePackId: "deputy-academic",
+    mappedRolePackIds: ["deputy-academic"],
+    mappedTeamPackIds: ["team-eval-quality", "team-nafs-outcomes", "team-pd-plc"],
+    onboardingRoleId: "vice_principal",
+    officialEvaluationModelKey: "vice_principal",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "إدارة التعليم والتحصيل الدراسي ونافس والاختبارات والزيارات الإشرافية والخطط الدراسية.",
+  },
+  {
+    id: "deputy-student",
+    order: 5,
+    titleAr: "وكيل / وكيلة شؤون الطلاب",
+    titleMaleAr: "وكيل شؤون الطلاب",
+    titleFemaleAr: "وكيلة شؤون الطالبات",
+    category: "leadership",
+    primaryRolePackId: "deputy-student",
+    mappedRolePackIds: ["deputy-student"],
+    mappedTeamPackIds: ["team-eval-quality", "team-safety-awareness", "team-partnership-vol"],
+    onboardingRoleId: "vice_principal",
+    officialEvaluationModelKey: "vice_principal",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "الانتظام والانضباط المدرسي وأعذار الغياب ولجان شؤون الطلبة والتكامل مع التوجيه.",
+  },
+  {
+    id: "deputy-school",
+    order: 6,
+    titleAr: "وكيل / وكيلة الشؤون المدرسية",
+    titleMaleAr: "وكيل الشؤون المدرسية",
+    titleFemaleAr: "وكيلة الشؤون المدرسية",
+    category: "leadership",
+    primaryRolePackId: "deputy-school",
+    mappedRolePackIds: ["deputy-school", "deputy-school-affairs"],
+    mappedTeamPackIds: ["team-eval-quality", "team-safety-awareness"],
+    onboardingRoleId: "vice_principal",
+    officialEvaluationModelKey: "vice_principal",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "التشغيل المدرسي والجدول والمناوبة والانتظار العادل والميزانية والتجهيزات والأمن والسلامة.",
+  },
+  {
+    id: "reviewer-supervisor",
+    order: 7,
+    titleAr: "مراجع داخلي / مشرف تربوي",
+    titleMaleAr: "المشرف التربوي",
+    titleFemaleAr: "المشرفة التربوية",
+    category: "leadership",
+    primaryRolePackId: "reviewer-supervisor",
+    mappedRolePackIds: ["reviewer-supervisor", "reviewer-internal"],
+    mappedTeamPackIds: ["team-eval-quality", "team-pd-plc"],
+    onboardingRoleId: "supervisor",
+    officialEvaluationModelKey: null,
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "المراجعة الداخلية المستقلة وفحص جاهزية التقويم الذاتي واعتماد الشواهد والزيارات الإشرافية.",
+  },
+  {
+    id: "counselor-student",
+    order: 8,
+    titleAr: "موجه / موجهة طلابية",
+    titleMaleAr: "الموجه الطلابي",
+    titleFemaleAr: "الموجهة الطلابية",
+    category: "counseling",
+    primaryRolePackId: "counselor-student",
+    mappedRolePackIds: ["counselor-student"],
+    mappedTeamPackIds: ["team-safety-awareness"],
+    onboardingRoleId: "counselor",
+    officialEvaluationModelKey: "counselor",
+    isSpecialistRestricted: true,
+    isV8Addition: false,
+    descriptionAr: "خطة التوجيه الطلابي ودراسة الحالات الفردية ومتابعة السلوك والمواظبة وفق ضوابط الخصوصية.",
+  },
+  {
+    id: "counselor-health",
+    order: 9,
+    titleAr: "موجه / موجهة صحية",
+    titleMaleAr: "الموجه الصحي",
+    titleFemaleAr: "الموجهة الصحية",
+    category: "counseling",
+    primaryRolePackId: "counselor-health",
+    mappedRolePackIds: ["counselor-health"],
+    mappedTeamPackIds: ["team-safety-awareness"],
+    onboardingRoleId: "health_counselor",
+    officialEvaluationModelKey: "health_counselor",
+    isSpecialistRestricted: true,
+    isV8Addition: false,
+    descriptionAr: "الصحة المدرسية وحصر الحالات الصحية والعيادة والمقصف وبرامج التوعية الوقائية بخصوصية تامة.",
+  },
+  {
+    id: "activity-leader",
+    order: 10,
+    titleAr: "رائد / رائدة النشاط الطلابي",
+    titleMaleAr: "رائد النشاط الطلابي",
+    titleFemaleAr: "رائدة النشاط الطلابي",
+    category: "specialist",
+    primaryRolePackId: "activity-leader",
+    mappedRolePackIds: ["activity-leader"],
+    mappedTeamPackIds: ["team-pd-plc", "team-safety-awareness", "team-partnership-vol"],
+    onboardingRoleId: "activity_leader",
+    officialEvaluationModelKey: "activity_leader",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "خطة النشاط الطلابي والأندية والإذاعة المدرسية وتوثيق ساعات التطوع والمناسبات الوطنية.",
+  },
+  {
+    id: "gifted-coordinator",
+    order: 11,
+    titleAr: "منسق / منسقة الموهبة",
+    titleMaleAr: "منسق الموهوبين",
+    titleFemaleAr: "منسقة الموهوبات",
+    category: "specialist",
+    primaryRolePackId: "gifted-coordinator",
+    mappedRolePackIds: ["gifted-coordinator"],
+    mappedTeamPackIds: ["team-partnership-vol"],
+    onboardingRoleId: "gifted_coord",
+    officialEvaluationModelKey: "teacher",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "اكتشاف ورعاية الموهوبين وبرامج الإثراء والمسابقات الوطنية والدولية وتوثيق الإنجازات.",
+  },
+  {
+    id: "kindergarten-teacher",
+    order: 12,
+    titleAr: "معلمة رياض أطفال",
+    titleMaleAr: "معلم الطفولة المبكرة",
+    titleFemaleAr: "معلمة رياض الأطفال",
+    category: "specialist",
+    primaryRolePackId: "kindergarten-teacher",
+    mappedRolePackIds: ["kindergarten-teacher"],
+    mappedTeamPackIds: ["team-safety-awareness"],
+    onboardingRoleId: "kindergarten",
+    officialEvaluationModelKey: "kindergarten",
+    isSpecialistRestricted: true,
+    isV8Addition: false,
+    descriptionAr: "وحدات الطفولة المبكرة وملاحظات النمو النمائي للطفل وملف الإنجاز التراكمي للبراعم.",
+  },
+  {
+    id: "special-ed-teacher",
+    order: 13,
+    titleAr: "معلم / معلمة التربية الخاصة",
+    titleMaleAr: "معلم التربية الخاصة",
+    titleFemaleAr: "معلمة التربية الخاصة",
+    category: "specialist",
+    primaryRolePackId: "special-ed-teacher",
+    mappedRolePackIds: ["special-ed-teacher"],
+    mappedTeamPackIds: ["team-nafs-outcomes"],
+    onboardingRoleId: "sped_teacher",
+    officialEvaluationModelKey: "teacher",
+    isSpecialistRestricted: true,
+    isV8Addition: false,
+    descriptionAr: "الخطط التربوية الفردية (IEP) وصعوبات التعلم والتدخل المبكر والتكييفات الصفية الوقائية.",
+  },
+  {
+    id: "admin-assistant",
+    order: 14,
+    titleAr: "مساعد إداري / سكرتارية",
+    titleMaleAr: "المساعد الإداري",
+    titleFemaleAr: "المساعدة الإدارية",
+    category: "support",
+    primaryRolePackId: "admin-assistant",
+    mappedRolePackIds: ["admin-assistant"],
+    mappedTeamPackIds: ["team-partnership-vol"],
+    onboardingRoleId: "admin_staff",
+    officialEvaluationModelKey: null,
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "الصادر والوارد والتعاميم وسجلات الاستئذان والمحاضر والتوثيق الإداري المدرسي.",
+  },
+  {
+    id: "lab-technician",
+    order: 15,
+    titleAr: "محضر / محضرة مختبر",
+    titleMaleAr: "محضر المختبر",
+    titleFemaleAr: "محضرة المختبر",
+    category: "support",
+    primaryRolePackId: "lab-technician",
+    mappedRolePackIds: ["lab-technician"],
+    mappedTeamPackIds: ["team-safety-awareness"],
+    onboardingRoleId: "lab_tech",
+    officialEvaluationModelKey: "lab_technician",
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "تجهيز التجارب العملية وجرد العهد والكيماويات وسجلات الأمن والسلامة المخبرية.",
+  },
+  {
+    id: "lrc-librarian",
+    order: 16,
+    titleAr: "أمين / أمينة مصادر التعلم",
+    titleMaleAr: "أمين مصادر التعلم",
+    titleFemaleAr: "أمينة مصادر التعلم",
+    category: "support",
+    primaryRolePackId: "lrc-librarian",
+    mappedRolePackIds: ["lrc-librarian"],
+    mappedTeamPackIds: ["team-pd-plc"],
+    onboardingRoleId: "lrc_specialist",
+    officialEvaluationModelKey: null,
+    isSpecialistRestricted: false,
+    isV8Addition: false,
+    descriptionAr: "إدارة مركز مصادر التعلم والحجوزات والإعارة ومبادرات القراءة والبحث والمحتوى التعليمي.",
+  },
+  {
+    id: "pe-teacher",
+    order: 17,
+    titleAr: "معلم / معلمة التربية البدنية",
+    titleMaleAr: "معلم التربية البدنية",
+    titleFemaleAr: "معلمة التربية البدنية",
+    category: "teaching",
+    primaryRolePackId: "teacher-general",
+    mappedRolePackIds: ["teacher-general"],
+    mappedTeamPackIds: ["team-safety-awareness", "team-partnership-vol"],
+    onboardingRoleId: "teacher",
+    officialEvaluationModelKey: "teacher",
+    isSpecialistRestricted: false,
+    isV8Addition: true,
+    descriptionAr: "التربية البدنية والدوري المدرسي واختبارات اللياقة وسلامة الملاعب بضوابط الإعفاء الطبي الوقائي.",
+  },
+  {
+    id: "career-guidance",
+    order: 18,
+    titleAr: "منسق / منسقة التوجيه المهني والمسارات",
+    titleMaleAr: "منسق التوجيه المهني والمسارات",
+    titleFemaleAr: "منسقة التوجيه المهني والمسارات",
+    category: "counseling",
+    primaryRolePackId: "counselor-student",
+    mappedRolePackIds: ["counselor-student"],
+    mappedTeamPackIds: ["team-partnership-vol", "team-pd-plc"],
+    onboardingRoleId: "counselor",
+    officialEvaluationModelKey: "counselor",
+    isSpecialistRestricted: false,
+    isV8Addition: true,
+    descriptionAr: "التوجيه المهني ومسارات المرحلة الثانوية ومعارض المهن ومواءمة الميول الجامعية والمهنية.",
+  },
+] as const;
+
+export const CANONICAL_SAUDI_ROLES_18_BY_ID: Readonly<
+  Record<CanonicalSaudiRoleId, CanonicalSaudiRoleDefinition>
+> = Object.freeze(
+  Object.fromEntries(
+    CANONICAL_SAUDI_ROLES_18.map(role => [role.id, role]),
+  ) as Record<CanonicalSaudiRoleId, CanonicalSaudiRoleDefinition>,
+);
+
+/**
+ * Resolves any canonical 18-role ID, primary/alias role-pack ID, onboarding ID, or evidence job ID
+ * to its `CanonicalSaudiRoleDefinition` in `CANONICAL_SAUDI_ROLES_18`.
+ */
+export function resolveCanonicalSaudiRole18(
+  rawId: string | null | undefined,
+): CanonicalSaudiRoleDefinition | null {
+  if (!rawId) return null;
+  const trimmed = rawId.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (Object.prototype.hasOwnProperty.call(CANONICAL_SAUDI_ROLES_18_BY_ID, trimmed)) {
+    return CANONICAL_SAUDI_ROLES_18_BY_ID[trimmed as CanonicalSaudiRoleId];
+  }
+  const canonicalPack = resolveCanonicalRolePackId(trimmed);
+  if (
+    canonicalPack &&
+    Object.prototype.hasOwnProperty.call(CANONICAL_SAUDI_ROLES_18_BY_ID, canonicalPack)
+  ) {
+    return CANONICAL_SAUDI_ROLES_18_BY_ID[canonicalPack as CanonicalSaudiRoleId];
+  }
+  return null;
+}
+

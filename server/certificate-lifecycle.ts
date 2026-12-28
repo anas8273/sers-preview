@@ -1,4 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
+import { and, eq, inArray } from "drizzle-orm";
+import { memberships, organizations, outputs } from "../drizzle/domain-core";
+import { certItems } from "../drizzle/school-modules";
+import { auditLogs } from "../drizzle/schema";
+import { getDb } from "./db";
 import {
   renderStandaloneCertificateDocx,
 } from "./work-version-docx-renderer";
@@ -426,3 +431,610 @@ export async function runResumableCertificateBatch(input: {
     totalIssuedInBatch: Object.keys(issuedByRowKey).length,
   };
 }
+
+// ============================================================================
+// LOG-22 — Live Certificate Verification, Revocation & Reissue Lifecycle
+// ============================================================================
+
+export type CertificateVerificationStatus =
+  | "valid"
+  | "revoked"
+  | "superseded"
+  | "expired"
+  | "not_found";
+
+export class CertificateAuthorizationError extends Error {
+  readonly statusCode = 403 as const;
+  readonly code = "FORBIDDEN" as const;
+
+  constructor(message = "لا تملك صلاحية تعديل أو إبطال هذه الشهادة") {
+    super(message);
+    this.name = "CertificateAuthorizationError";
+  }
+}
+
+export class CertificateNotFoundError extends Error {
+  readonly statusCode = 404 as const;
+  readonly code = "NOT_FOUND" as const;
+
+  constructor(message = "لم يتم العثور على الشهادة المطلوبة") {
+    super(message);
+    this.name = "CertificateNotFoundError";
+  }
+}
+
+export interface CertificateVerificationRecord {
+  certificateId: string;
+  certificateNumber: string;
+  versionNumber: number;
+  title: string;
+  recipientName: string;
+  recipientRole?: string;
+  reason: string;
+  issuedDate: string;
+  schoolName: string;
+  authorityName: string;
+  authorityTitle: string;
+  approvedByName: string;
+  verificationCode12: string;
+  tokenDigest: string;
+  status: "issued" | "revoked" | "superseded";
+  issuedAt: string;
+  revokedAt?: string;
+  revokedReasonAr?: string;
+  supersededByCertificateId?: string;
+  supersededByVersionNumber?: number;
+  issuerUserId?: number;
+  organizationId?: number | null;
+  /** Authoritative server-owned draft state so reissue never trusts client-supplied digests/revokedTokens. */
+  draftSnapshot?: CertificateDraftState;
+}
+
+export interface CertificateVerificationResult {
+  valid: boolean;
+  status: CertificateVerificationStatus;
+  httpStatus: 200 | 404 | 410;
+  messageAr: string;
+  certificate?: {
+    certificateId: string;
+    certificateNumber: string;
+    versionNumber: number;
+    title: string;
+    recipientName: string;
+    recipientRole?: string;
+    reason: string;
+    issuedDate: string;
+    schoolName: string;
+    authorityName: string;
+    authorityTitle: string;
+    approvedByName: string;
+    verificationCode12: string;
+    issuedAt: string;
+    revokedAt?: string;
+    revokedReasonAr?: string;
+  };
+}
+
+export function generateVerificationCode12(tokenDigestHex: string): string {
+  return tokenDigestHex.slice(0, 12).toUpperCase();
+}
+
+async function hasActiveOrgAdminAccess(userId: number, organizationId: number): Promise<boolean> {
+  try {
+    const db = await getDb();
+    if (!db) return false;
+    const [row] = await db
+      .select({ id: memberships.id })
+      .from(memberships)
+      .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
+      .where(
+        and(
+          eq(memberships.organizationId, organizationId),
+          eq(memberships.userId, userId),
+          eq(memberships.status, "active"),
+          inArray(memberships.role, ["owner", "admin"]),
+          eq(organizations.status, "active"),
+        ),
+      )
+      .limit(1);
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+export class CertificateLifecycleRegistry {
+  private readonly recordsByDigest = new Map<string, CertificateVerificationRecord>();
+  private readonly latestDigestByCertId = new Map<string, string>();
+  private readonly digestByCode12 = new Map<string, string>();
+
+  getLatestByCertificateId(certificateId: string): CertificateVerificationRecord | undefined {
+    const digest = this.latestDigestByCertId.get(certificateId.trim());
+    return digest ? this.recordsByDigest.get(digest) : undefined;
+  }
+
+  registerIssued(
+    issued: CertificateDraftState,
+    rawToken: string,
+    issuerUserId?: number,
+    options?: { isAdmin?: boolean; organizationId?: number | null },
+  ): CertificateVerificationRecord {
+    const isAdmin = Boolean(options?.isAdmin);
+    const existingLatest = this.getLatestByCertificateId(issued.certificateId);
+    if (
+      existingLatest &&
+      !isAdmin &&
+      existingLatest.issuerUserId !== undefined &&
+      existingLatest.issuerUserId !== issuerUserId
+    ) {
+      throw new CertificateAuthorizationError(
+        "لا تملك صلاحية استبدال أو إعادة إصدار شهادة صادرة من مستخدم آخر",
+      );
+    }
+
+    // Validate ownership of EVERY digest in revokedTokens BEFORE mutating any record!
+    for (const oldDigest of issued.revokedTokens) {
+      const prior = this.recordsByDigest.get(oldDigest);
+      if (
+        prior &&
+        !isAdmin &&
+        prior.issuerUserId !== undefined &&
+        prior.issuerUserId !== issuerUserId
+      ) {
+        throw new CertificateAuthorizationError(
+          "لا تملك صلاحية إبطال أو استبدال شهادة مملوكة لمصدر آخر",
+        );
+      }
+    }
+
+    const tokenDigest = issued.verificationTokenDigest ?? sha256Hex(rawToken);
+    const verificationCode12 = generateVerificationCode12(tokenDigest);
+    const record: CertificateVerificationRecord = {
+      certificateId: issued.certificateId,
+      certificateNumber: issued.certificateNumber,
+      versionNumber: issued.versionNumber,
+      title: issued.title,
+      recipientName: issued.recipientName,
+      recipientRole: issued.recipientRole,
+      reason: issued.reason,
+      issuedDate: issued.issuedDate,
+      schoolName: issued.schoolName,
+      authorityName: issued.authorityName,
+      authorityTitle: issued.authorityTitle,
+      approvedByName: issued.approvedByName ?? issued.authorityName,
+      verificationCode12,
+      tokenDigest,
+      status: "issued",
+      issuedAt: new Date().toISOString(),
+      issuerUserId,
+      organizationId: options?.organizationId ?? existingLatest?.organizationId ?? null,
+      draftSnapshot: {
+        ...issued,
+        verificationTokenDigest: tokenDigest,
+        revokedTokens: [...issued.revokedTokens],
+      },
+    };
+
+    for (const oldDigest of issued.revokedTokens) {
+      const prior = this.recordsByDigest.get(oldDigest);
+      if (prior && prior.status === "issued") {
+        prior.status = "superseded";
+        prior.revokedAt = new Date().toISOString();
+        prior.revokedReasonAr = "تم إبطال هذه النسخة بعد تعديل وإعادة إصدار الشهادة";
+        prior.supersededByCertificateId = issued.certificateId;
+        prior.supersededByVersionNumber = issued.versionNumber;
+      }
+    }
+
+    this.recordsByDigest.set(tokenDigest, record);
+    this.latestDigestByCertId.set(issued.certificateId, tokenDigest);
+    this.digestByCode12.set(verificationCode12, tokenDigest);
+    return record;
+  }
+
+  getByTokenOrCode(tokenOrCode: string): CertificateVerificationRecord | undefined {
+    const trimmed = tokenOrCode.trim();
+    if (!trimmed) return undefined;
+    const byDigest = this.recordsByDigest.get(sha256Hex(trimmed));
+    if (byDigest) return byDigest;
+    const upper = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const digestFromCode = this.digestByCode12.get(upper);
+    return digestFromCode ? this.recordsByDigest.get(digestFromCode) : undefined;
+  }
+
+  findForAction(input: { token?: string; certificateId?: string }): CertificateVerificationRecord | undefined {
+    if (input.token) {
+      return this.getByTokenOrCode(input.token);
+    }
+    if (input.certificateId) {
+      return this.getLatestByCertificateId(input.certificateId);
+    }
+    return undefined;
+  }
+
+  revoke(input: {
+    token?: string;
+    certificateId?: string;
+    reasonAr?: string;
+    asSuperseded?: boolean;
+    actorUserId?: number;
+    isAdmin?: boolean;
+    allowOrgAdmin?: boolean;
+  }): CertificateVerificationRecord | undefined {
+    const record = this.findForAction(input);
+    if (!record) return undefined;
+
+    if (input.actorUserId !== undefined) {
+      const isIssuer =
+        record.issuerUserId !== undefined && record.issuerUserId === input.actorUserId;
+      if (!isIssuer && !input.isAdmin && !input.allowOrgAdmin) {
+        throw new CertificateAuthorizationError(
+          "لا تملك صلاحية إبطال شهادة صادرة من مستخدم أو مدرسة أخرى",
+        );
+      }
+    }
+
+    if (record.status === "issued") {
+      record.status = input.asSuperseded ? "superseded" : "revoked";
+      record.revokedAt = new Date().toISOString();
+      record.revokedReasonAr =
+        input.reasonAr?.trim() ||
+        (input.asSuperseded
+          ? "تم إبطال هذه الشهادة واستبدالها بنسخة مُعاد إصدارها"
+          : "تم إبطال الشهادة من الجهة المصدرة");
+    }
+    return record;
+  }
+
+  verify(tokenOrCode: string): CertificateVerificationResult {
+    const record = this.getByTokenOrCode(tokenOrCode);
+    if (!record) {
+      return {
+        valid: false,
+        status: "not_found",
+        httpStatus: 404,
+        messageAr: "رمز التحقق غير موجود أو غير صالح.",
+      };
+    }
+    const safeCert = {
+      certificateId: record.certificateId,
+      certificateNumber: record.certificateNumber,
+      versionNumber: record.versionNumber,
+      title: record.title,
+      recipientName: record.recipientName,
+      recipientRole: record.recipientRole,
+      reason: record.reason,
+      issuedDate: record.issuedDate,
+      schoolName: record.schoolName,
+      authorityName: record.authorityName,
+      authorityTitle: record.authorityTitle,
+      approvedByName: record.approvedByName,
+      verificationCode12: record.verificationCode12,
+      issuedAt: record.issuedAt,
+      revokedAt: record.revokedAt,
+      revokedReasonAr: record.revokedReasonAr,
+    };
+    if (record.status === "superseded") {
+      return {
+        valid: false,
+        status: "superseded",
+        httpStatus: 410,
+        messageAr:
+          "شهادة مُعدَّلة/مُبطلة — تم إبطال هذه النسخة بعد تعديل بياناتها وإصدار نسخة محدثة.",
+        certificate: safeCert,
+      };
+    }
+    if (record.status === "revoked") {
+      return {
+        valid: false,
+        status: "revoked",
+        httpStatus: 410,
+        messageAr: record.revokedReasonAr || "تم إبطال هذه الشهادة ولا تعد صالحة.",
+        certificate: safeCert,
+      };
+    }
+    return {
+      valid: true,
+      status: "valid",
+      httpStatus: 200,
+      messageAr: "شهادة رسمية معتمدة وسارية.",
+      certificate: safeCert,
+    };
+  }
+}
+
+export const liveCertificateRegistry = new CertificateLifecycleRegistry();
+
+export async function verifyCertificateByToken(
+  tokenOrCode: string,
+  registry: CertificateLifecycleRegistry = liveCertificateRegistry,
+): Promise<CertificateVerificationResult> {
+  const fromRegistry = registry.verify(tokenOrCode);
+  if (fromRegistry.status !== "not_found") {
+    return fromRegistry;
+  }
+
+  const trimmed = tokenOrCode.trim();
+  if (!trimmed) {
+    return fromRegistry;
+  }
+
+  // Fallback: inspect persisted `cert_items` + `outputs` in MySQL when DB is configured.
+  try {
+    const db = await getDb();
+    if (!db) return fromRegistry;
+    const [row] = await db
+      .select({
+        item: certItems,
+        output: outputs,
+      })
+      .from(certItems)
+      .innerJoin(outputs, eq(certItems.outputId, outputs.id))
+      .where(eq(certItems.outputToken, trimmed))
+      .limit(1);
+
+    if (!row) return fromRegistry;
+    const verificationCode12 = generateVerificationCode12(sha256Hex(row.item.outputToken));
+    if (row.output.revokedAt) {
+      return {
+        valid: false,
+        status: "revoked",
+        httpStatus: 410,
+        messageAr: "تم إبطال هذه الشهادة من الجهة المصدرة.",
+        certificate: {
+          certificateId: `cert-item-${row.item.id}`,
+          certificateNumber: String(row.item.id),
+          versionNumber: 1,
+          title: row.item.certTitle,
+          recipientName: row.item.recipientName,
+          reason: row.item.certTitle,
+          issuedDate: row.item.issuedDate ?? row.item.createdAt.toISOString().slice(0, 10),
+          schoolName: "المدرسة المصدرة",
+          authorityName: "إدارة المدرسة",
+          authorityTitle: "مدير المدرسة",
+          approvedByName: "إدارة المدرسة",
+          verificationCode12,
+          issuedAt: row.item.createdAt.toISOString(),
+          revokedAt: row.output.revokedAt.toISOString(),
+        },
+      };
+    }
+    if (row.output.expiresAt && row.output.expiresAt.getTime() <= Date.now()) {
+      return {
+        valid: false,
+        status: "expired",
+        httpStatus: 410,
+        messageAr: "انتهت صلاحية رابط التحقق لهذه الشهادة.",
+      };
+    }
+    return {
+      valid: true,
+      status: "valid",
+      httpStatus: 200,
+      messageAr: "شهادة رسمية معتمدة وسارية.",
+      certificate: {
+        certificateId: `cert-item-${row.item.id}`,
+        certificateNumber: String(row.item.id),
+        versionNumber: 1,
+        title: row.item.certTitle,
+        recipientName: row.item.recipientName,
+        reason: row.item.certTitle,
+        issuedDate: row.item.issuedDate ?? row.item.createdAt.toISOString().slice(0, 10),
+        schoolName: "المدرسة المصدرة",
+        authorityName: "إدارة المدرسة",
+        authorityTitle: "مدير المدرسة",
+        approvedByName: "إدارة المدرسة",
+        verificationCode12,
+        issuedAt: row.item.createdAt.toISOString(),
+      },
+    };
+  } catch {
+    return fromRegistry;
+  }
+}
+
+export async function revokeIssuedCertificate(
+  input: {
+    token?: string;
+    certificateId?: string;
+    reasonAr?: string;
+    actorUserId: number;
+    actorRole?: string;
+  },
+  registry: CertificateLifecycleRegistry = liveCertificateRegistry,
+): Promise<{ revoked: boolean; status: "revoked" | "not_found"; revokedAt: string | null }> {
+  const isAdmin = input.actorRole === "admin";
+  const existingRecord = registry.findForAction({
+    token: input.token,
+    certificateId: input.certificateId,
+  });
+
+  let allowOrgAdmin = false;
+  if (
+    existingRecord &&
+    !isAdmin &&
+    existingRecord.issuerUserId !== input.actorUserId &&
+    existingRecord.organizationId
+  ) {
+    allowOrgAdmin = await hasActiveOrgAdminAccess(
+      input.actorUserId,
+      existingRecord.organizationId,
+    );
+  }
+
+  // Throws CertificateAuthorizationError (403) if caller is neither issuer, admin, nor org admin!
+  const revokedRecord = registry.revoke({
+    token: input.token,
+    certificateId: input.certificateId,
+    reasonAr: input.reasonAr,
+    actorUserId: input.actorUserId,
+    isAdmin,
+    allowOrgAdmin,
+  });
+
+  let dbRevoked = false;
+  if (input.token?.trim()) {
+    const db = await getDb();
+    if (db) {
+      const [row] = await db
+        .select({ item: certItems, output: outputs })
+        .from(certItems)
+        .innerJoin(outputs, eq(certItems.outputId, outputs.id))
+        .where(eq(certItems.outputToken, input.token.trim()))
+        .limit(1);
+      if (row) {
+        const authorizedDb =
+          isAdmin ||
+          row.output.createdByUserId === input.actorUserId ||
+          (await hasActiveOrgAdminAccess(input.actorUserId, row.item.organizationId));
+        if (!authorizedDb) {
+          throw new CertificateAuthorizationError(
+            "لا تملك صلاحية إبطال شهادة مملوكة لمدرسة أو مستخدم آخر",
+          );
+        }
+        if (!row.output.revokedAt) {
+          await db
+            .update(outputs)
+            .set({ revokedAt: new Date() })
+            .where(eq(outputs.id, row.output.id));
+          await db.insert(auditLogs).values({
+            actorUserId: input.actorUserId,
+            action: "certificate.revoked",
+            resourceType: "output",
+            resourceId: String(row.output.id),
+            metadata: {
+              certItemId: row.item.id,
+              reasonAr: input.reasonAr?.trim() || "إبطال شهادة",
+            },
+          });
+          dbRevoked = true;
+        }
+      }
+    }
+  }
+
+  if (revokedRecord || dbRevoked) {
+    return {
+      revoked: true,
+      status: "revoked",
+      revokedAt: revokedRecord?.revokedAt ?? new Date().toISOString(),
+    };
+  }
+  return { revoked: false, status: "not_found", revokedAt: null };
+}
+
+export function reissueIssuedCertificate(
+  input: {
+    current: CertificateDraftState;
+    patch: Parameters<typeof editCertificateAfterIssue>[1];
+    approverName: string;
+    approverHasAuthority: boolean;
+    baseOrigin: string;
+    actorUserId?: number;
+    actorRole?: string;
+    newToken?: string;
+  },
+  registry: CertificateLifecycleRegistry = liveCertificateRegistry,
+): {
+  reissued: CertificateDraftState;
+  rawToken: string;
+  verificationRecord: CertificateVerificationRecord;
+  previousTokenRevoked: boolean;
+} {
+  const isAdmin = input.actorRole === "admin";
+  const existing = registry.getLatestByCertificateId(input.current.certificateId);
+  if (
+    existing &&
+    !isAdmin &&
+    input.actorUserId !== undefined &&
+    existing.issuerUserId !== undefined &&
+    existing.issuerUserId !== input.actorUserId
+  ) {
+    throw new CertificateAuthorizationError(
+      "لا تملك صلاحية إعادة إصدار شهادة صادرة من مستخدم أو مدرسة أخرى",
+    );
+  }
+
+  // Prefer authoritative stored snapshot when present so client cannot inject foreign revokedTokens.
+  const authoritativeCurrent: CertificateDraftState = existing?.draftSnapshot
+    ? {
+        ...existing.draftSnapshot,
+        revokedTokens: [...existing.draftSnapshot.revokedTokens],
+      }
+    : input.current;
+
+  const editedDraft = editCertificateAfterIssue(authoritativeCurrent, input.patch);
+  const { issued, rawToken } = issueSingleCertificate(editedDraft, {
+    approverName: input.approverName,
+    approverHasAuthority: input.approverHasAuthority,
+    baseOrigin: input.baseOrigin,
+    token: input.newToken,
+  });
+  const verificationRecord = registry.registerIssued(
+    issued,
+    rawToken,
+    input.actorUserId,
+    { isAdmin, organizationId: existing?.organizationId ?? null },
+  );
+  return {
+    reissued: issued,
+    rawToken,
+    verificationRecord,
+    previousTokenRevoked:
+      issued.revokedTokens.length > authoritativeCurrent.revokedTokens.length,
+  };
+}
+
+/**
+ * Authoritative tRPC reissue entrypoint (Blocker 3):
+ * Looks up the certificate strictly from server-owned `registry` state by `certificateId` or `token`,
+ * verifies issuer / org-admin / admin authorization, and NEVER trusts client-supplied `revokedTokens`
+ * or `verificationTokenDigest`.
+ */
+export async function reissueIssuedCertificateAuthorized(
+  input: {
+    certificateId?: string;
+    token?: string;
+    patch: Parameters<typeof editCertificateAfterIssue>[1];
+    approverName: string;
+    approverHasAuthority: boolean;
+    baseOrigin: string;
+    actorUserId: number;
+    actorRole?: string;
+  },
+  registry: CertificateLifecycleRegistry = liveCertificateRegistry,
+) {
+  const isAdmin = input.actorRole === "admin";
+  const existing = registry.findForAction({
+    certificateId: input.certificateId,
+    token: input.token,
+  });
+  if (!existing || !existing.draftSnapshot) {
+    throw new CertificateNotFoundError("لم يتم العثور على الشهادة المسجلة لإعادة إصدارها");
+  }
+  const isIssuer =
+    existing.issuerUserId !== undefined && existing.issuerUserId === input.actorUserId;
+  const isOrgAdmin =
+    !isIssuer && !isAdmin && existing.organizationId
+      ? await hasActiveOrgAdminAccess(input.actorUserId, existing.organizationId)
+      : false;
+  if (!isIssuer && !isAdmin && !isOrgAdmin) {
+    throw new CertificateAuthorizationError(
+      "لا تملك صلاحية إعادة إصدار شهادة صادرة من مستخدم أو مدرسة أخرى",
+    );
+  }
+  return reissueIssuedCertificate(
+    {
+      current: existing.draftSnapshot,
+      patch: input.patch,
+      approverName: input.approverName,
+      approverHasAuthority: input.approverHasAuthority,
+      baseOrigin: input.baseOrigin,
+      actorUserId: existing.issuerUserId ?? input.actorUserId,
+      actorRole: isAdmin || isOrgAdmin ? "admin" : input.actorRole,
+    },
+    registry,
+  );
+}
+
+
