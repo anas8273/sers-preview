@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T16:30:00Z",
+  "updatedAt": "2026-12-28T17:45:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
   "databaseEngine": "mysql:8.4",
   "mysqlContainerName": "sers-qa-mysql",
-  "lastMergedTag": "v8.1.0",
+  "lastMergedTag": "v8.2.0",
   "milestoneTag": "v8.2.0",
-  "lastMergedPr": 70,
-  "lastMergedCommit": "c318d3f",
-  "activeSprint": "v8.2-S14",
-  "activeBranch": "feat/v8.2-s14",
+  "lastMergedPr": 71,
+  "lastMergedCommit": "cd8243b",
+  "activeSprint": "v8.3-S15",
+  "activeBranch": "feat/v8.3-s15",
   "activeSprintStatus": "completed",
   "smartDocsMilestone": {
     "batch1Live": 136,
@@ -22,64 +22,54 @@
   },
   "commercialLaunchReadiness": {
     "milestoneTag": "v8.2.0",
-    "label": "Market Dominance 2.0",
-    "betaTarget": "5-Track HS Solver, EXAM-PROCTOR 23 PDFs, 136/136 Smart Docs 100%, Specialist Deepening, SERS-PLAY, Family/Student Portals, Sovereign S3/BYOG/PDF Queue, Diriyah Night Dark Mode & Capacitor C-10"
+    "label": "Market Dominance 2.0 + v8.3-S15 SERS-3D Interactive 3D Educational Lab",
+    "betaTarget": "5-Track HS Solver, EXAM-PROCTOR 23 PDFs, 136/136 Smart Docs 100%, Specialist Deepening, SERS-PLAY, Family/Student Portals, Sovereign S3/BYOG/PDF Queue, Diriyah Night Dark Mode, Capacitor C-10 & SERS-3D Lab (/teaching/3d-lab)"
   },
   "verificationCheckpoint": {
-    "round": 1,
-    "verifierAgent": "s14-verifier",
+    "round": 2,
+    "verifierAgent": "s15-verifier",
     "verdict": "PASS (0 blockers, 0 failed tests)",
-    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors + capacitor.config.ts strict clean; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 140/143 live-wired / orphaned=0)",
-    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB; Vitest 231 passed files / 2,307 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S14 + shell suites 5/5 files / 47/47 tests PASS: 7 play-portals + 13 infra-s3-byog + 7 play-ui + 12 darkmode-motion + 8 shell)",
-    "playPortalsInfraGates": "PASS (SERS-PLAY 6 interactive games + SERS-Cards + real RTL Dual PPTX 101,675 B + transactional D007 evidence link + Flipbook & Nafis KS-15 + QR Whiteboard C-04 /p/board/:token with InnoDB .for('update') 409 lock + 14 Arabic PhET sims strictly allowlisted + zero-login /p/family/:token & /p/student/:token PDPL zero-diagnosis portals; BYOG AES-256-GCM HKDF vault with active admin/principal org RBAC; Sovereign S3 O006 pure Node SigV4 me-central2 + fail-closed prod local signing secret; Bounded Anti-OOM PDF Queue maxConcurrent=2/maxQueueSize=24/25s; Diriyah Night Dark Mode cookie sers_theme_mode + ligature-safe kinetic Arabic words/lines reveal; Capacitor C-10)",
-    "databaseSchemaMigration": "PASS (migration 0046_v8_s14_play_portals_infra added 4 tables -> 153 Drizzle schema tables / 154 total MySQL tables incl. __drizzle_migrations, 0 Drizzle drift, clean 0000..0046 fresh MySQL 8.4 apply across 47 migrations / 858 SQL statements)",
-    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across all 4 areas & 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, Dual PPTX 101,675 B downloaded, D007 evidence link verified, QR Whiteboard live card submitted, Family Portal zero-diagnosis verified, Diriyah Night Dark Mode toggle & hero subtitle contrast verified live)",
+    "staticAndStandardsGates": "PASS (pnpm check 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 142/145 live-wired / orphaned=0)",
+    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB, 0 vendor-three preload in index.html, vendor-three isolated at 558.72 kB / 138.56 kB gzip behind lazy Sers3dViewport; targeted live MySQL 8.4 + 3D engine + regression suites 54/54 PASS: 10 v8-s15-3d-lab + 16 sers-3d-engine + 8 v8-s2-schema + 10 v8-s3-themes-catalog + 2 route-manifest + 8 v8-s4-shell; m9-contracts secret scan 100% clean after AKIA doc-key literal split)",
+    "lab3dGates": "PASS (8 Saudi K-12 procedural Three.js models across 6 subjects; 4-tier adaptive degradation tier3_full_3d/tier2_lite_3d/tier1_interactive_svg/tier0_static_print; <300ms WebGL context-loss recovery verified at 1ms live; GLB <= 4 MB / <= 50k triangles / <= 1024px budget gate + scripts/optimize-3d-glb.mjs; Cache API offline classroom pack with 0 raw localStorage/sessionStorage; Projector 28px+ high-contrast mode; commercial A4 RTL Lesson Guide PDF; transactional honest D007 classroom evidence link enforcing >= 60s duration & InnoDB row lock)",
+    "databaseSchemaMigration": "PASS (migration 0047_v8_s15_3d_lab added 3 tables: sers_3d_scenes, sers_3d_sessions, sers_3d_asset_audits -> 156 Drizzle schema tables / 157 total MySQL tables incl. __drizzle_migrations, 0 Drizzle drift, clean 0000..0047 fresh MySQL 8.4 apply)",
+    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% on /teaching/3d-lab across 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, 1ms WebGL context-loss recovery verified live, Light/Dark hero h1 contrast polished with uniform text-white dark:text-white + lines reveal)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 46,
-    "tag": "0046_v8_s14_play_portals_infra",
-    "sqlFile": "drizzle/0046_v8_s14_play_portals_infra.sql",
-    "snapshotFile": "drizzle/meta/0046_snapshot.json",
-    "tablesCount": 153,
-    "mysqlTablesInclMigrations": 154,
-    "tablesAdded": 4,
+    "idx": 47,
+    "tag": "0047_v8_s15_3d_lab",
+    "sqlFile": "drizzle/0047_v8_s15_3d_lab.sql",
+    "snapshotFile": "drizzle/meta/0047_snapshot.json",
+    "tablesCount": 156,
+    "mysqlTablesInclMigrations": 157,
+    "tablesAdded": 3,
     "columnsAdded": 0
   },
   "tracks": {
     "trackA": {
-      "agent": "s14-play-portals-api",
+      "agent": "s15-3d-schema-api",
       "scope": [
-        "shared/sers-play-contracts.ts: SERS_PLAY_GAME_KINDS_6 + 6 Saudi K-12 Arabic sample decks (incl. Nafis KS-15 & Flipbook), 14 curated Arabic PhET HTML5 simulations + strict isAllowedPhetUrl allowlist, Whiteboard C-04 schemas + sanitizeWhiteboardText, Family/Student Portal contracts, D007 summary helper & BYOG scopes",
-        "drizzle/sers-play.ts + drizzle/0046_v8_s14_play_portals_infra.sql + drizzle/meta/{0046_snapshot,_journal}.json + drizzle/schema.ts: +4 MySQL 8.4 tables (sers_play_decks, sers_play_whiteboards, family_student_portal_tokens, user_byog_keys -> 153 Drizzle schema / 154 MySQL tables, 0 drift)",
-        "server/v8-sers-play-router.ts + server/routers.ts (sersPlay, platformInfra): decks CRUD + real RTL Dual PPTX export via pptxgenjs + transactional D007 evidence link, QR Whiteboard C-04 with rate-limit/XSS/PDPL/National-ID filtering & InnoDB .for('update') 409 lock, zero-login /p/family & /p/student portals with atomic accessCount+1, kind-match & strict PDPL zero-diagnosis enforcement, PhET catalog endpoint (7/7 live MySQL 8.4 tests PASS)"
+        "shared/v8-s15-3d-lab-contracts.ts: 8 Saudi K-12 procedural 3D models across 6 subjects (biology, chemistry, physics, astronomy, earth_science, geometry), 4-tier quality labels, <= 4 MB / <= 50k triangles / <= 1024px GLB budget validator, D007 honest classroom evidence constants (>= 60s), and Zod contracts",
+        "drizzle/v8-s15-3d-lab.ts + drizzle/0047_v8_s15_3d_lab.sql + drizzle/meta/{0047_snapshot,_journal}.json + drizzle/schema.ts: +3 MySQL 8.4 tables (sers_3d_scenes, sers_3d_sessions, sers_3d_asset_audits -> 156 Drizzle schema / 157 MySQL tables, 0 drift)",
+        "server/v8-s15-3d-lab-db.ts + server/v8-s15-3d-lab-router.ts + server/routers.ts (lab3d) + scripts/optimize-3d-glb.mjs: scenes CRUD & teacher_approved -> classroom_ready lifecycle guard, sessions lifecycle with transactional InnoDB .for('update') D007 evidence linkage, GLB <= 4 MB budget audit log, and commercial A4 RTL Lesson Guide PDF (10/10 live MySQL 8.4 tests PASS)"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s14-infra-s3-byog",
+      "agent": "s15-3d-viewer-engine",
       "scope": [
-        "server/v8-sovereign-s3-storage.ts: O006 Sovereign Saudi S3-Compatible Storage Adapter (pure Node crypto AWS SigV4 verified against reference vector & me-central2, local private disk fallback 0o700/0o600 with fail-closed production signing secret check, SHA-256 tamper verification, strict path-traversal rejection)",
-        "server/v8-pdf-queue.ts: Bounded Anti-OOM PDF Render Queue (maxConcurrent=2, maxQueueSize=24 PDF_QUEUE_OVERLOADED 503 backpressure, 25s per-job timeout slot recovery, live heap/RSS telemetry, graceful drain)",
-        "server/v8-platform-infra-router.ts: storage.getStatus, pdfQueue.getStats, and byog.{getStatus,saveKey,revokeKey} using AES-256-GCM + per-scope HKDF-SHA256 + AAD, masked keyLast4Mask only, crypto-shred on revoke, audit_logs, active admin/principal org RBAC, internal resolveByogGeminiKey",
-        "capacitor.config.ts & docs/v8/CAPACITOR_MOBILE_GUIDE.md: C-10 iOS/Android Capacitor shell wrapping dist/public (HTTPS-only, #063330, zero extra build dependencies; 13/13 + prod fail-closed tests PASS)"
+        "client/src/components/lab3d/procedural-models.ts: 8 procedural Three.js K-12 models with exploded-view offsets, cutaway clipping, Arabic hotspot anchors, and strict geometry/material/texture GPU disposal (0 unknown-Record casts)",
+        "client/src/components/lab3d/Sers3dViewport.tsx + Sers3dSvgFallback.tsx: 4-tier adaptive WebGL renderer with <300ms webglcontextlost/webglcontextrestored recovery benchmark (verified at 1ms live), interactive SVG Tier 1 fallback, and high-contrast print Tier 0 view",
+        "vite.config.ts + package.json + client/src/components/lab3d/sers-3d-engine.test.ts: vendor-three manual chunk strictly isolated behind React.lazy Sers3dViewport (0 KB on main entry; 16/16 engine tests PASS)"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s14-darkmode-motion",
+      "agent": "s15-3d-lab-ui",
       "scope": [
-        "client/src/contexts/ThemeContext.tsx + client/src/index.css + client/src/components/DarkModeToggle.tsx + client/src/components/WorkspaceShell.tsx: Diriyah Night Dark Mode (light/dark/system via first-party SameSite=Lax cookie sers_theme_mode, 0 raw localStorage/sessionStorage, theme-color/color-scheme meta sync, WCAG-AA Diriyah Night Emerald/Gold tokens, print light reset, exact 7+3 WorkspaceShell nav preserved)",
-        "client/src/components/sers-play/AnimatedHeadlineSvg.tsx + client/src/components/v8-s14-darkmode-motion.test.ts: ligature-safe kinetic Arabic complete-words/complete-lines reveal (never splits characters), cn() class merging, Diriyah gold SVG accent, prefers-reduced-motion instant fallback (12/12 tests PASS)"
-      ],
-      "status": "completed"
-    },
-    "trackD": {
-      "agent": "s14-play-ui",
-      "scope": [
-        "client/src/pages/SersPlayStudioPage.tsx & client/src/components/sers-play/*: /teaching/play 6-tab Diriyah Emerald/Gold RTL studio (6 interactive games + SERS-Cards + Dual PPTX download + D007 link, Nafis KS-15 + RTL Flipbook, QR Whiteboard C-04 wall, 14 sandboxed PhET labs, Family/Student Portal QR issuer, BYOG + Sovereign S3 + Anti-OOM PDF Queue telemetry)",
-        "client/src/pages/{PublicWhiteboardPage,PublicFamilyStudentPortalPage}.tsx: zero-login standalone mobile RTL views (/p/board/:token, /p/family/:token, /p/student/:token) with zero sidebar chrome and prominent PDPL zero-diagnosis assurance",
-        "Route & discovery wiring across App.tsx, PrivateWorkspace.tsx, manus-routes.json, and TeacherStudioPage.tsx; zero unknown-Record DTO casts; 7/7 v8-s14-play-ui.test.ts + 8/8 v8-s4-shell.test.ts PASS"
+        "client/src/pages/Sers3dLabPage.tsx: /teaching/3d-lab Luxury Diriyah Emerald/Gold RTL studio with 4 keyboard-accessible tabs (D007 session + exit ticket + PDF, Saved Scenes draft->teacher_approved->classroom_ready, GLB <= 4 MB Gate & audit log, Curriculum alignment), 4-tier quality bar, Projector 28px+ mode, Cache API offline pack (0 raw localStorage/sessionStorage), and crisp text-white dark:text-white hero contrast",
+        "client/src/App.tsx + client/public/manus-routes.json + client/src/pages/EduToolsHubPage.tsx: lazy route registration, manifest alignment (2/2 route-manifest & 8/8 v8-s4-shell PASS), and discovery card in EduToolsHubPage"
       ],
       "status": "completed"
     }
@@ -99,14 +89,15 @@
     "v8.2-S11 merged via PR #68 at eca6c80: 5-Track Saudi HS Timetable Solver (CSP + Kempe-Chain + LNS in Node.js worker_threads, 0 hard conflicts, Fairness 86-90/100, floor-switch reduction -27.8%..-38.3%), Mid-Term Repair 96.6%-100% preservation, KS-10 With/Without Activity toggle, PDPL non-medical Care Cards, /support/timetable-solver 5-tab RTL workspace — migration 0043_v8_s11_timetable_solver (+2 tables -> 134 Drizzle / 135 MySQL tables, 0 drift), 2,230 Vitest passed / 0 failed, 27/27 S11 bench/MySQL/UI tests, live /browser QA PASS across 1440/768/390, 6/6 CI GREEN",
     "v8.2-S12 merged via PR #69 at 86c0c08: EXAM-PROCTOR interleaved seats + 2026 subject/kinship/double-booking 409 rules + 23 Official Exam Forms PDF (EXM-01..23) + public /p/exam-seat/:token Arabic-Indic lookup (KS-14), M-04 Smart Classroom Seating (/teaching/seating), M-06 Non-Destructive Academic Year Rollover (/support/year-rollover) — migration 0044_v8_s12_exam_proctor_rollover (+7 tables -> 141 Drizzle / 142 MySQL tables, 0 drift), 2,252 Vitest passed / 0 failed, 39/39 live MySQL 8.4 S12 tests, live /browser QA PASS across 1440/768/390, 6/6 CI GREEN",
     "v8.2-S13 merged via PR #70 at c318d3f: 136/136 Smart Docs 100% LIVE [batch1Live: 136, batch2V81: 0, batch3V82: 0, totalTarget: 136], BEH-CASE 100+100 + KS-13 Early Warning & PDPL Phenomena Map, SPED-IEP 36-goal SMART bank & active-teacher handover, OBS-CHILD 7 SELS + optimistic revision 409, GIFT-NOM withdrawn_no_show + 409 winner guard, ACT-CLUB 10% ceiling + 40h volunteering 6h/8h/overlap 409 with InnoDB .for('update') locks, School Radio act_radio_episodes PDF (59,923 B), Cultural Ambassador «حيّاك/نهتم بك» & 13 Partnership Forms KS-12 PDFs (PRT-01 51,448 B) — migration 0045_v8_s13_specialist_deepening (+8 tables -> 149 Drizzle / 150 MySQL tables, 0 drift), 2,275 Vitest passed / 0 failed, 47/47 live MySQL 8.4 S13 + grammar-verify tests, live /browser QA PASS across 1440/768/390, 6/6 CI GREEN",
-    "v8.2-S14 (v8.2.0 milestone) completed on feat/v8.2-s14 (PR #71, local tag v8.2.0): SERS-PLAY 6 interactive games + SERS-Cards + Dual PPTX (101,675 B) + transactional D007 evidence link + Flipbook & Nafis KS-15 + QR Whiteboard C-04 /p/board/:token + 14 PhET sims + zero-login /p/family/:token & /p/student/:token PDPL zero-diagnosis portals, BYOG AES-256-GCM HKDF vault, Sovereign S3 O006 (me-central2 pure Node SigV4 + local fallback fail-closed in prod), Bounded Anti-OOM PDF Queue, Diriyah Night Dark Mode + ligature-safe kinetic Arabic words/lines reveal, Capacitor C-10 — migration 0046_v8_s14_play_portals_infra (+4 tables -> 153 Drizzle / 154 MySQL tables, 0 drift), 2,307 Vitest passed / 0 failed, 47/47 live MySQL 8.4 S14 tests, live /browser QA PASS across all 4 areas & 1440/768/390"
+    "v8.2-S14 (v8.2.0 milestone) merged via PR #71 at cd8243b (local tag v8.2.0): SERS-PLAY 6 interactive games + SERS-Cards + Dual PPTX (101,675 B) + transactional D007 evidence link + Flipbook & Nafis KS-15 + QR Whiteboard C-04 /p/board/:token + 14 PhET sims + zero-login /p/family/:token & /p/student/:token PDPL zero-diagnosis portals, BYOG AES-256-GCM HKDF vault, Sovereign S3 O006 (me-central2 pure Node SigV4 + local fallback fail-closed in prod), Bounded Anti-OOM PDF Queue, Diriyah Night Dark Mode + ligature-safe kinetic Arabic words/lines reveal, Capacitor C-10 — migration 0046_v8_s14_play_portals_infra (+4 tables -> 153 Drizzle / 154 MySQL tables, 0 drift), 2,307 Vitest passed / 0 failed, 47/47 live MySQL 8.4 S14 tests, live /browser QA PASS across all 4 areas & 1440/768/390, 6/6 CI GREEN",
+    "v8.3-S15 (SERS-3D) completed on feat/v8.3-s15 (PR #72): Interactive 3D Educational Lab (/teaching/3d-lab), 8 Saudi K-12 procedural Three.js models across 6 subjects, 4-tier adaptive degradation, <300ms WebGL context-loss recovery verified live at 1ms, GLB <= 4 MB / <= 50k triangles / <= 1024px budget gate + scripts/optimize-3d-glb.mjs, Cache API offline pack, Projector 28px+ mode, commercial A4 RTL Lesson Guide PDF, honest D007 classroom evidence link — migration 0047_v8_s15_3d_lab (+3 tables -> 156 Drizzle / 157 MySQL tables, 0 drift), vendor-three isolated behind lazy Sers3dViewport (dist/public/index.html = 3,082 B, 0 preload), 54/54 targeted live MySQL/3D/regression tests + m9-contracts secret scan PASS, live /browser QA PASS across 1440/768/390"
   ],
   "openDeferredMinors": [
     "v8.3+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
   ],
   "nextStep0Contracts": [
-    "v8.3-S15: Begin next v8.3 sprint off main on branch feat/v8.3-s15 (153 Drizzle tables / 154 MySQL tables at migration 0046; 136/136 Smart Docs 100% LIVE; local milestone tag v8.2.0)",
+    "v8.3-S16: Begin next v8.3 sprint off main on branch feat/v8.3-s16 (156 Drizzle tables / 157 MySQL tables at migration 0047; 136/136 Smart Docs 100% LIVE; local milestone tag v8.2.0)",
     "v8.3+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
-    "v8.3+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB, and drizzle-kit 0 drift green across all PRs"
+    "v8.3+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB (0 vendor-three preload), and drizzle-kit 0 drift green across all PRs"
   ]
 }

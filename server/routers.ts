@@ -155,6 +155,7 @@ import { specialistDeepRouter } from "./v8-behavior-iep-router";
 import { activityCultureRouter } from "./v8-activity-culture-router";
 import { sersPlayRouter } from "./v8-sers-play-router";
 import { platformInfraRouter } from "./v8-platform-infra-router";
+import { lab3dRouter } from "./v8-s15-3d-lab-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2110,6 +2111,9 @@ export const appRouter = router({
   // ─── v8.2-S14: SERS-PLAY (6 Games, SERS-Cards, PhET, QR Whiteboard C-04, Flipbook & Nafis KS-15, Dual PPTX, D007, Family/Student Portals) + Platform Infra (Sovereign S3, PDF Queue, BYOG) ───
   sersPlay: sersPlayRouter,
   platformInfra: platformInfraRouter,
+
+  // ─── v8.3-S15: 3D Interactive Classroom Lab (8 Saudi K-12 Models, 4-Tier Adaptive Quality, GLB <=4MB Budget Gate, D007 Classroom Proof & Commercial PDF Guide) ───
+  lab3d: lab3dRouter,
 });
 
 export type AppRouter = typeof appRouter;
