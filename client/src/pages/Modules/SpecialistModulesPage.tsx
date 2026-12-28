@@ -688,6 +688,46 @@ export default function SpecialistModulesPage() {
             </section>
           )}
 
+          {/* S13 Deepening CTA Banner -> /support/specialists-v2 & /support/activity-culture */}
+          <section
+            aria-label="الترقية إلى منظومة التخصصات المتقدمة والنشاط وسفير الثقافة"
+            data-testid="specialist-modules-s13-cta-banner"
+            className="rounded-2xl border border-[#C8A24B]/45 bg-gradient-to-l from-[#0D5C46] to-[#0A4A38] p-4 text-white shadow-xs"
+          >
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="min-w-0 space-y-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-extrabold text-[#F3DFA2]">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  منظومة التخصصات المتقدمة والوثائق الذكية الـ 136 (100%)
+                </span>
+                <h2 className="text-sm font-black sm:text-base" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+                  انتقل إلى الواجهات التخصصية المتعمّقة للإنذار المبكر وبنك أهداف SPED-IEP والنشاط وسفير الثقافة
+                </h2>
+                <p className="text-xs leading-6 text-emerald-50/90">
+                  تشمل حراسة 100+100 للتعويض والغياب، خريطة الظواهر السلوكية المجهولة، نقل ملف IEP بين المعلمين، سقف 10% للنشاط، 40 ساعة تطوع، الإذاعة PDF، ونماذج الشراكة الـ 13 «حيّاك / نهتم بك».
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 md:shrink-0">
+                <Link
+                  href="/support/specialists-v2"
+                  data-testid="cta-link-specialists-v2"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#F3DFA2] px-4 py-2 text-xs font-black text-[#0A4A38] shadow-xs transition hover:bg-[#f7e8b9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                  التخصصات المتقدمة (136/136)
+                </Link>
+                <Link
+                  href="/support/activity-culture"
+                  data-testid="cta-link-activity-culture"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-4 py-2 text-xs font-black text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F3DFA2]"
+                >
+                  <Sparkles className="h-4 w-4 text-[#F3DFA2]" aria-hidden="true" />
+                  النشاط والتطوع وسفير الثقافة
+                </Link>
+              </div>
+            </div>
+          </section>
+
           {/* PDPL Confidentiality Banner */}
           <div
             role="note"

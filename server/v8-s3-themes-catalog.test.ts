@@ -175,15 +175,15 @@ describe("v8.0-S3 Track A — Visual Themes (8), Layout Masters (5), Certificate
   });
 });
 
-describe("v8.0-S3 + v8.1-S7 + v8.1-S8 + v8.1-S9 — Smart Documents Catalog (114 Live / 136 Total Roadmap)", () => {
-  it("contains exact 114 live blueprints (incl. 14 SERS-HLT, 10 SERS-SUP, 10 ADM-15..24, 5 SAF-06..10 & 6 TIM-01..06) with exact per-domain counts and 136 total roadmap sum", () => {
-    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(114);
-    expect(listLiveSmartDocuments()).toHaveLength(114);
+describe("v8.0-S3 + v8.1-S7..S9 + v8.2-S13 — Smart Documents Catalog (136/136 = 100% Live!)", () => {
+  it("contains exact 136/136 live blueprints (incl. final 22 ACT/CNS/KG/SPG docs) with exact per-domain counts and 136 total roadmap sum", () => {
+    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(136);
+    expect(listLiveSmartDocuments()).toHaveLength(136);
 
     expect(SMART_DOCUMENTS_ROADMAP_COUNTS).toEqual({
-      batch1Live: 114,
+      batch1Live: 136,
       batch2V81: 0,
-      batch3V82: 22,
+      batch3V82: 0,
       totalTarget: 136,
     });
     expect(
@@ -194,15 +194,15 @@ describe("v8.0-S3 + v8.1-S7 + v8.1-S8 + v8.1-S9 — Smart Documents Catalog (114
 
     const expectedDomainCounts: Record<string, number> = {
       covers_letters: 4,
-      teacher_classroom: 14,
+      teacher_classroom: 19,
       admin_leadership: 30,
       etec_quality: 8,
       certificates: 10,
       diagnostics_nafs: 8,
       safety_emergency: 10,
       health_core: 14,
-      counseling_guidance: 6,
-      pe_sports_support: 10,
+      counseling_guidance: 17,
+      pe_sports_support: 16,
     };
 
     expect(SMART_DOCUMENT_DOMAINS).toHaveLength(10);
@@ -215,7 +215,7 @@ describe("v8.0-S3 + v8.1-S7 + v8.1-S8 + v8.1-S9 — Smart Documents Catalog (114
 
   it("enforces unique codes, valid roles (covering all 18 Saudi roles), valid themes/layouts/cert structures, and parametric fields", () => {
     const codes = SMART_DOCUMENTS_CATALOG_BATCH1.map(d => d.code);
-    expect(new Set(codes).size).toBe(114);
+    expect(new Set(codes).size).toBe(136);
 
     const validRoles = new Set<string>(CANONICAL_SAUDI_ROLE_IDS_18);
     const coveredRoles = new Set<string>();
@@ -225,8 +225,8 @@ describe("v8.0-S3 + v8.1-S7 + v8.1-S8 + v8.1-S9 — Smart Documents Catalog (114
     const coveredCertStructures = new Set<string>();
 
     for (const doc of SMART_DOCUMENTS_CATALOG_BATCH1) {
-      expect(doc.code).toMatch(/^SERS-[A-Z]{3}-\d{2}$/);
-      expect([1, 2]).toContain(doc.batch);
+      expect(doc.code).toMatch(/^SERS-[A-Z]{2,3}-\d{2}$/);
+      expect([1, 2, 3]).toContain(doc.batch);
       expect(doc.status).toBe("live");
       expect(doc.titleAr.trim().length).toBeGreaterThan(5);
       expect(validThemes.has(doc.defaultThemeId), `${doc.code} theme`).toBe(true);

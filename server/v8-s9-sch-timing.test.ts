@@ -433,8 +433,8 @@ describe.skipIf(!process.env.DATABASE_URL)(
         organizationId: orgAId,
         dateIso: TEST_DATE_ISO,
       });
-      expect(ov.kpis.liveSmartDocsCount).toBe(114);
-      expect(ov.liveSmartDocsCount).toBe(114);
+      expect(ov.kpis.liveSmartDocsCount).toBe(136);
+      expect(ov.liveSmartDocsCount).toBe(136);
       expect(ov.activeBellProfile?.cityId).toBe("makkah");
       expect(ov.kpis.activeFairnessScore).not.toBeNull();
     });

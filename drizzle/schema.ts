@@ -423,6 +423,7 @@ export * from "./launch-ops";
 export * from "./launch-commerce";
 export * from "./timetable-solver";
 export * from "./exam-proctor";
+export * from "./specialist-deepening";
 
 
 
