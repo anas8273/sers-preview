@@ -987,6 +987,20 @@ export default function SchoolTimingPage() {
               المولد الخوارزمي للمسارات الـ {formatTimingNumber(5, numeralMode)}
             </Link>
             <Link
+              href="/support/exam-proctor"
+              data-testid="timing-open-exam-proctor-cta"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#F3DFA2]/45 bg-white/15 px-3.5 text-[#F3DFA2] font-black transition hover:bg-white/25"
+            >
+              لجان الاختبارات والملاحظة ({formatTimingNumber(23, numeralMode)} نموذجًا)
+            </Link>
+            <Link
+              href="/support/year-rollover"
+              data-testid="timing-open-year-rollover-cta"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-emerald-50 font-bold transition hover:bg-white/20"
+            >
+              ترحيل العام الدراسي وحفظ الأرشيف (M-06)
+            </Link>
+            <Link
               href="/modules/support?tab=safe-log"
               className="inline-flex min-h-9 items-center rounded-lg bg-white/10 px-3 text-emerald-50 transition hover:bg-white/20"
             >
