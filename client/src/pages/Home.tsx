@@ -1038,6 +1038,97 @@ export default function Home() {
             </Link>
           </section>
 
+          {/* ═══ S10a Discovery Strip: Paperless School, Visit Readiness, Class Visit & Legacy PDF Audit ═══ */}
+          <section
+            aria-label="حزمة الإطلاق التجاري: مدرسة بلا ورق ومحاكاة الزيارة وفحص PDF والزيارة الصفية"
+            data-testid="home-s10a-launch-ops-strip"
+            className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4"
+          >
+            <Link
+              href="/support/paperless"
+              data-testid="home-paperless-cta"
+              className="group flex min-w-0 items-center justify-between gap-2.5 rounded-2xl border border-[#0D5C46]/30 bg-gradient-to-l from-[#0D5C46]/8 via-white to-white p-3.5 text-right shadow-xs transition hover:border-[#0D5C46] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0D5C46] text-[#F3DFA2]">
+                  <QrCode className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    مدرسة بلا ورق وتوقيع الإصبع
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    10 أدوات توقيع لولي الأمر بلا دخول + أعذار الغياب وإيصالات A4.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+
+            <Link
+              href="/support/visit-readiness"
+              data-testid="home-visit-readiness-cta"
+              className="group flex min-w-0 items-center justify-between gap-2.5 rounded-2xl border border-[#C8A24A]/45 bg-gradient-to-l from-amber-50/70 via-white to-white p-3.5 text-right shadow-xs transition hover:border-[#C8A24A] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8A24A]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8A24A]/15 text-[#8A6110]">
+                  <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    محاكاة يوم الزيارة و11 كتيبًا
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    محاكاة ETEC (49/50/52) + باركود المقوّم وبوابة المشرف المجانية.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+
+            <Link
+              href="/teaching/class-visit"
+              data-testid="home-class-visit-cta"
+              className="group flex min-w-0 items-center justify-between gap-2.5 rounded-2xl border border-emerald-200 bg-white p-3.5 text-right shadow-xs transition hover:border-[#0D5C46] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#0D5C46]">
+                  <ClipboardCheck className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    الزيارة الصفية (25 معيارًا) والتظلّم
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    تقييم 5 مجالات مع تعبئة صوتية وإقرار المعلم وقناة تظلّم نظامية.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+
+            <Link
+              href="/tools/pdf-audit"
+              data-testid="home-pdf-audit-cta"
+              className="group flex min-w-0 items-center justify-between gap-2.5 rounded-2xl border border-teal-200 bg-white p-3.5 text-right shadow-xs transition hover:border-[#0D5C46] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-[#0D5C46]">
+                  <FileText className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    فحص PDF قديم بالذكاء الاصطناعي
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    أداة مجانية بلا تسجيل لكشف الملاحظات والترقية إلى 114 وثيقة حية.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+          </section>
+
           {/* ═══ Focused Quick-Access Strip (Unclipped Full-Wrapping Titles Across 1440 / 768 / 390) ═══ */}
           {!isSearching && (
             <section className="mt-4" data-testid="home-quick-catalog">
