@@ -100,6 +100,8 @@ const PdfAuditPage = lazy(() => import("./pages/PdfAuditPage"));
 const BillingPortalPage = lazy(() => import("./pages/BillingPortalPage"));
 const SchoolSetupWizardPage = lazy(() => import("./pages/SchoolSetupWizardPage"));
 const AiKnowledgeGovernancePage = lazy(() => import("./pages/AiKnowledgeGovernancePage"));
+// v8.2-S11 — 5-Track Saudi HS Timetable Solver (`CSP + 6×1 Kempe-Chain + LNS`), Mid-Term Repair & Care Cards (`/support/timetable-solver`)
+const TimetableSolverPage = lazy(() => import("./pages/TimetableSolverPage"));
 
 function LoadingFallback() {
   return (
@@ -170,6 +172,7 @@ function Router() {
         <Route path={"/tools"} component={PublicViralToolsPage} />
         <Route path={"/p/portfolio/:token"} component={PublicPortfolioSharePage} />
         <Route path={"/support/timing"} component={SchoolTimingPage} />
+        <Route path={"/support/timetable-solver"} component={TimetableSolverPage} />
         <Route path={"/kiosk/:token"} component={KioskDisplayPage} />
         <Route path={"/p/staff-vote/:token"} component={PublicStaffVotePage} />
         <Route path={"/support/paperless"} component={PaperlessSchoolPage} />

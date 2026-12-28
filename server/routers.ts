@@ -148,6 +148,7 @@ import { voiceAuditRouter } from "./v8-voice-pdf-audit-router";
 import { ragKnowledgeRouter } from "./v8-rag-router";
 import { billingRouter } from "./v8-billing-router";
 import { enterpriseOpsRouter } from "./v8-enterprise-ops-router";
+import { timetableSolverRouter } from "./v8-timetable-solver-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2088,6 +2089,9 @@ export const appRouter = router({
   ragKnowledge: ragKnowledgeRouter,
   billing: billingRouter,
   enterpriseOps: enterpriseOpsRouter,
+
+  // ─── v8.2-S11: 5-Track Saudi High School Algorithmic Timetable Solver (CSP + Kempe + LNS + Mid-Term Repair + Care Cards) ───
+  timetableSolver: timetableSolverRouter,
 });
 
 export type AppRouter = typeof appRouter;
