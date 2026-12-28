@@ -78,7 +78,7 @@ describe("v8.1-S8 PE-SPORTS — Catalog Upgrade (83 -> 93) & Pure Contracts", ()
       domain: "pe_sports_support",
     });
     expect(supDocs).toHaveLength(10);
-    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(93);
+    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(114);
 
     for (const code of PE_SMART_DOC_CODES) {
       const doc = getSmartDocumentByCode(code);

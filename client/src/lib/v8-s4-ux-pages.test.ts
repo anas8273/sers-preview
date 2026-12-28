@@ -368,7 +368,7 @@ describe("v8.0-S4 Track D — PeStandardsSummaryBar Coverage Math & PeQuickActio
 describe("v8.0-S4 Track D — Home, ReviewsHub & PerformanceEvidence UX Contracts", () => {
   it("Home module registry has zero truncated or placeholder titles and live Smart Docs count", () => {
     expect(HOME_SMART_DOCS_LIVE_COUNT).toBe(SMART_DOCUMENTS_CATALOG_BATCH1.length);
-    expect(HOME_SMART_DOCS_LIVE_COUNT).toBe(93);
+    expect(HOME_SMART_DOCS_LIVE_COUNT).toBe(114);
     expect(HOME_CORE_MODULE_CARDS.length).toBeGreaterThanOrEqual(10);
     expect(HOME_PRIMARY_ENTRY_ACTIONS).toHaveLength(3);
 

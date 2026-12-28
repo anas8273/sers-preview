@@ -85,6 +85,10 @@ const PeSportsPage = lazy(() => import("./pages/PeSportsPage"));
 const TeacherToolkitPage = lazy(() => import("./pages/TeacherToolkitPage"));
 const PublicViralToolsPage = lazy(() => import("./pages/PublicViralToolsPage"));
 const PublicPortfolioSharePage = lazy(() => import("./pages/PublicPortfolioSharePage"));
+// v8.1-S9 — School Timing (`SCH-TIMING`), Offline Kiosk TV Display (`/kiosk/:token`) & Public Staff QR Vote (`/p/staff-vote/:token`)
+const SchoolTimingPage = lazy(() => import("./pages/SchoolTimingPage"));
+const KioskDisplayPage = lazy(() => import("./pages/KioskDisplayPage"));
+const PublicStaffVotePage = lazy(() => import("./pages/PublicStaffVotePage"));
 
 function LoadingFallback() {
   return (
@@ -153,6 +157,9 @@ function Router() {
         <Route path={"/teaching/toolkit"} component={TeacherToolkitPage} />
         <Route path={"/tools"} component={PublicViralToolsPage} />
         <Route path={"/p/portfolio/:token"} component={PublicPortfolioSharePage} />
+        <Route path={"/support/timing"} component={SchoolTimingPage} />
+        <Route path={"/kiosk/:token"} component={KioskDisplayPage} />
+        <Route path={"/p/staff-vote/:token"} component={PublicStaffVotePage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />
@@ -223,7 +230,11 @@ function AppChrome() {
     location.startsWith("/exam/") ||
     location.startsWith("/p/health-intake/") ||
     location.startsWith("/p/vaccination/") ||
-    location.startsWith("/p/portfolio/")
+    location.startsWith("/p/portfolio/") ||
+    location === "/kiosk" ||
+    location.startsWith("/kiosk/") ||
+    location === "/p/staff-vote" ||
+    location.startsWith("/p/staff-vote/")
   ) {
     return null;
   }
@@ -240,6 +251,14 @@ function AppChrome() {
 
 function LegalChrome() {
   const [location] = useLocation();
+  if (
+    location === "/kiosk" ||
+    location.startsWith("/kiosk/") ||
+    location === "/p/staff-vote" ||
+    location.startsWith("/p/staff-vote/")
+  ) {
+    return null;
+  }
   if (!shouldShowLegalChrome(location)) return null;
   return (
     <>

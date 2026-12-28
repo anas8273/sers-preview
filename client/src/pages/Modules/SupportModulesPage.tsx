@@ -365,15 +365,11 @@ export default function SupportModulesPage() {
   const [newLrcDate, setNewLrcDate] = useState("2026-10-26");
   const [newLrcPeriod, setNewLrcPeriod] = useState("الحصة 4");
 
-  const [evacDrills, setEvacDrills] = useState<
-    Array<{ id: string; date: string; durationSeconds: number; assemblyPoint: string; participantsCount: number; notes: string; status: "ناجح (≤120ث)" | "يحتاج تحسين" }>
-  >([
-    { id: "DRILL-1", date: "2026-10-10", durationSeconds: 95, assemblyPoint: "الساحة الشمالية (نقطة أ)", participantsCount: 420, notes: "إخلاء منظم مع التزام كامل بمسارات الطوارئ", status: "ناجح (≤120ث)" },
-  ]);
   const [drillDuration, setDrillDuration] = useState("105");
   const [drillAssembly, setDrillAssembly] = useState("الساحة الشمالية (نقطة أ)");
   const [drillParticipants, setDrillParticipants] = useState("410");
   const [drillNotes, setDrillNotes] = useState("");
+  const [drillMessage, setDrillMessage] = useState<string | null>(null);
   const [safetyChecklist, setSafetyChecklist] = useState<Array<{ id: string; label: string; checked: boolean }>>([
     { id: "chk-1", label: "فحص صلاحية وضغط طفايات الحريق في جميع الأدوار والمختبرات", checked: true },
     { id: "chk-2", label: "خلو مخارج الطوارئ والسلالم من أي عوائق مع إضاءة لوحات الخروج", checked: true },
@@ -444,6 +440,10 @@ export default function SupportModulesPage() {
     { organizationId: activeOrgId ?? 0 },
     { enabled: Boolean(activeOrgId) && activeTab === "safe-log", retry: false },
   );
+  const safeDrillsQuery = trpc.schTiming.listSafeDrills.useQuery(
+    { organizationId: activeOrgId },
+    { enabled: Boolean(activeOrgId) && activeTab === "safe-log", retry: false },
+  );
 
   const labTxMutation = trpc.domain.schoolModules.labInventory.recordTx.useMutation();
   const exportLedgerXlsxMutation = trpc.domain.export.xlsx.useMutation();
@@ -458,6 +458,8 @@ export default function SupportModulesPage() {
     trpc.domain.schoolModules.surveyPoll.linkToReport.useMutation();
   const safeCreateMutation = trpc.domain.schoolModules.safetyLog.create.useMutation();
   const safeCloseMutation = trpc.domain.schoolModules.safetyLog.close.useMutation();
+  const triggerSafeDrillMutation = trpc.schTiming.triggerSafeDrill.useMutation();
+  const completeSafeDrillMutation = trpc.schTiming.completeSafeDrill.useMutation();
   const thoughtCreateMutation = trpc.domain.schoolModules.thoughtPlan.create.useMutation();
   const kitCreateMutation = trpc.domain.schoolModules.trainingKit.create.useMutation();
   const kitExportMutation =
@@ -1689,9 +1691,17 @@ export default function SupportModulesPage() {
               )}
 
               <hr className="border-slate-200" />
-              {/* P1-2: Evacuation Drill Log & Periodic Fire/Exit Inspection Checklist */}
+              {/* Live MySQL SAFE-DRILL Log (`trpc.schTiming`) & Link to `/support/timing` */}
               <div className="space-y-3">
-                <h3 className="text-sm font-black text-slate-900">سجل تجارب الإخلاء الوهمي والفحص الدوري للسلامة</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-black text-slate-900">سجل تجارب الإخلاء الوهمي والفحص الدوري للسلامة (MySQL الحي)</h3>
+                  <Link
+                    href="/support/timing?tab=duties-drill"
+                    className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-teal-700 bg-teal-50 px-3 text-[11px] font-black text-teal-900 hover:bg-teal-100"
+                  >
+                    إدارة الإخلاء المباشر وشاشة الكشك (/support/timing)
+                  </Link>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <label className="text-xs font-bold text-slate-700">
                     زمن الإخلاء (بالثواني)
@@ -1712,27 +1722,48 @@ export default function SupportModulesPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    const secs = Math.max(10, Number(drillDuration) || 120);
-                    const participants = Math.max(1, Number(drillParticipants) || 100);
-                    setEvacDrills(prev => [
-                      {
-                        id: `DRILL-${prev.length + 1}`,
-                        date: new Date().toISOString().slice(0, 10),
+                  disabled={!activeOrgId || triggerSafeDrillMutation.isPending || completeSafeDrillMutation.isPending}
+                  onClick={async () => {
+                    if (!activeOrgId) return;
+                    setDrillMessage(null);
+                    try {
+                      const secs = Math.max(10, Number(drillDuration) || 120);
+                      const participants = Math.max(1, Number(drillParticipants) || 100);
+                      const triggered = await triggerSafeDrillMutation.mutateAsync({
+                        organizationId: activeOrgId,
+                        drillType: "fire_evacuation",
+                        assemblyPointAr: drillAssembly.trim() || "الساحة الرئيسية",
+                        instructionsAr: drillNotes.trim() || "تنفيذ خطة الإخلاء الوهمي المعتمدة",
+                      });
+                      const completed = await completeSafeDrillMutation.mutateAsync({
+                        organizationId: activeOrgId,
+                        drillId: triggered.id,
                         durationSeconds: secs,
-                        assemblyPoint: drillAssembly.trim() || "الساحة الرئيسية",
                         participantsCount: participants,
-                        notes: drillNotes.trim() || "تم تنفيذ الإخلاء بنجاح وفق الخطة المعتمدة",
-                        status: secs <= 120 ? "ناجح (≤120ث)" : "يحتاج تحسين",
-                      },
-                      ...prev,
-                    ]);
-                    setDrillNotes("");
+                        notesAr: drillNotes.trim() || "تم تنفيذ الإخلاء بنجاح وفق الخطة المعتمدة",
+                      });
+                      setDrillNotes("");
+                      setDrillMessage(
+                        completed.linkedSafeLogRecordId
+                          ? `تم توثيق تجربة الإخلاء في قاعدة البيانات وربطها بسجل SAFE-LOG #${completed.linkedSafeLogRecordId}.`
+                          : "تم توثيق تجربة الإخلاء في قاعدة البيانات بنجاح.",
+                      );
+                      await Promise.all([safeDrillsQuery.refetch(), safetyListQuery.refetch()]);
+                    } catch (err: unknown) {
+                      setDrillMessage(err instanceof Error ? err.message : "تعذر توثيق تجربة الإخلاء.");
+                    }
                   }}
-                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60"
                 >
-                  توثيق تجربة إخلاء وهمي
+                  {triggerSafeDrillMutation.isPending || completeSafeDrillMutation.isPending
+                    ? "جارٍ التوثيق في قاعدة البيانات..."
+                    : "توثيق تجربة إخلاء وهمي (حفظ فوري في MySQL و SAFE-LOG)"}
                 </button>
+                {drillMessage && (
+                  <p className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-900">
+                    {drillMessage}
+                  </p>
+                )}
 
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
                   <div className="flex items-center justify-between">
@@ -1757,10 +1788,24 @@ export default function SupportModulesPage() {
                 </div>
 
                 <SupportRecordTable
-                  title="سجل تجارب الإخلاء الوهمي المعتمدة"
+                  title="سجل تجارب الإخلاء الوهمي المعتمدة (MySQL)"
                   moduleCode="SAFE-DRILL"
-                  rows={evacDrills}
-                  emptyText="لا توجد تجارب إخلاء مسجلة بعد."
+                  isLoading={safeDrillsQuery.isLoading}
+                  rows={(safeDrillsQuery.data ?? []).map(d => ({
+                    id: d.id,
+                    date: d.startedAtIso.slice(0, 10),
+                    durationSeconds: d.durationSeconds ?? 0,
+                    assemblyPoint: d.assemblyPointAr,
+                    participantsCount: d.participantsCount ?? 0,
+                    notes: d.notesAr ?? d.instructionsAr,
+                    status:
+                      d.status === "active"
+                        ? "نشط الآن"
+                        : (d.durationSeconds ?? 999) <= 120
+                          ? "ناجح (≤120ث)"
+                          : "يحتاج تحسين",
+                  }))}
+                  emptyText="لا توجد تجارب إخلاء مسجلة في قاعدة البيانات بعد."
                   columns={[
                     { key: "date", header: "التاريخ", render: row => row.date },
                     { key: "duration", header: "زمن الإخلاء", render: row => <span className="font-bold text-teal-800">{row.durationSeconds} ثانية</span> },
@@ -1768,7 +1813,13 @@ export default function SupportModulesPage() {
                     { key: "participants", header: "المشاركون", render: row => row.participantsCount },
                   ]}
                   getSearchText={row => `${row.assemblyPoint} ${row.notes} ${row.date}`}
-                  getStatus={row => (row.durationSeconds <= 120 ? { label: row.status, tone: "emerald" } : { label: row.status, tone: "amber" })}
+                  getStatus={row =>
+                    row.status === "نشط الآن"
+                      ? { label: row.status, tone: "rose" }
+                      : row.durationSeconds <= 120
+                        ? { label: row.status, tone: "emerald" }
+                        : { label: row.status, tone: "amber" }
+                  }
                   onPrintRow={row =>
                     openSupportA4PrintCard({
                       moduleCode: "SAFE-LOG",

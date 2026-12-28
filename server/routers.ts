@@ -141,6 +141,7 @@ import { teachingToolsRouter } from "./v8-teaching-tools-router";
 import { schoolHealthRouter } from "./v8-school-health-router";
 import { peSportsRouter } from "./v8-pe-sports-router";
 import { teacherToolkitRouter } from "./v8-teacher-toolkit-router";
+import { schTimingRouter } from "./v8-sch-timing-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2068,6 +2069,9 @@ export const appRouter = router({
   // ─── v8.1-S8: PE & School Sports (PE-SPORTS / PE-INV) + Daily Teacher Toolkit & Viral Free Tools ───
   peSports: peSportsRouter,
   teacherToolkit: teacherToolkitRouter,
+
+  // ─── v8.1-S9: School Timing & Daily Operations (SCH-TIMING Mode A — Importers, Fairness /100, 25-Period Waiting, Kiosk, SAFE-DRILL, Iqamas, Staff QR Polls) ───
+  schTiming: schTimingRouter,
 });
 
 export type AppRouter = typeof appRouter;

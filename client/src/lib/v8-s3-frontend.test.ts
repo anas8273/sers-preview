@@ -356,8 +356,8 @@ describe("v8.0-S3 Track D: CertificateBuilder S1..S6, SERS-CRT-01, Nafis Family,
 });
 
 describe("v8.0-S3 Track D: OfficialFormsStudioPage Live Smart Docs, 8×5 Switcher, Named Drafts & Auto-TOC", () => {
-  it("searches and filters all 93 live parametric Smart Documents with Arabic normalization", () => {
-    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(93);
+  it("searches and filters all 114 live parametric Smart Documents with Arabic normalization", () => {
+    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(114);
     expect(SMART_DOCUMENT_DOMAINS).toHaveLength(10);
     expect(CANONICAL_VISUAL_THEMES_8).toHaveLength(8);
     expect(LAYOUT_MASTERS_5).toHaveLength(5);
