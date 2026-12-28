@@ -23,8 +23,9 @@
 | `JWT_SECRET` | سر توقيع الجلسات (**`>= 32` بايت UTF-8 و`>= 12` حرفاً مختلفاً** — وليس `SESSION_SECRET`) |
 | `VITE_APP_ID` | معرّف التطبيق المطابق لـ `^[A-Za-z0-9._:-]{1,64}$` (مطلوب وقت البناء والتشغيل) |
 | `APP_PUBLIC_ORIGIN` | النطاق العام الكامل بصيغة `https://...` بدون مسار فرعي أو شرطات زائدة (يُستخدم لـ Secure Cookies وحماية CSRF `Origin`) |
-| `OAUTH_SERVER_URL` | رابط `https://` صالح (مطلوب حالياً عند الإقلاع في `NODE_ENV=production` عبر `getAuthConfig()`) |
-| `OAUTH_PORTAL_URL` | رابط `https://` صالح (أو `VITE_OAUTH_PORTAL_URL`) |
+| `AUTH_MODE` | اختياري (`standalone` أو `oauth` أو `hybrid`، ويُقرأ أيضاً `SERS_AUTH_MODE`). في وضع `AUTH_MODE=standalone` (أو عند غياب متغيرات OAuth) يقلع الخادم عبر `validateProductionBootAuthConfig()` بالتحقق من `getSessionConfig()` فقط **دون الحاجة إلى `OAUTH_SERVER_URL` أو `OAUTH_PORTAL_URL`** |
+| `OAUTH_SERVER_URL` | مطلوب **فقط** عند تفعيل `AUTH_MODE=oauth` أو `AUTH_MODE=hybrid` (رابط `https://` صالح؛ لا يُطلب في `AUTH_MODE=standalone`، ويرفض الإقلاع عند التهيئة الجزئية أو غير الصالحة) |
+| `OAUTH_PORTAL_URL` | مطلوب **فقط** عند تفعيل `AUTH_MODE=oauth` أو `AUTH_MODE=hybrid` (أو `VITE_OAUTH_PORTAL_URL` بصيغة `https://` صالحة) |
 
 ### ب. متغيرات الذكاء الاصطناعي (`Gemini` — استوديو المعلم وتعبئة النماذج)
 | المتغير | الوصف |

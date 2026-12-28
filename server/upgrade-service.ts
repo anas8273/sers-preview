@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 const execFileAsync = promisify(execFile);
+import { memberships, organizations, workItems } from "../drizzle/domain-core";
 import { upgradeOrders, UPGRADE_ORDERS_CREATE_TABLE_SQL } from "../drizzle/upgrade-orders";
 import { getDb } from "./db";
 import {
@@ -1132,6 +1133,75 @@ export function resolveDefaultUpgradeOrdersFilePath(): string {
 }
 
 /**
+ * Verifies every requested `sourceWorkId` exists, is not soft-deleted, and is owned by `userId`
+ * (personal scope) or belongs to an active organization where `userId` has an active membership.
+ * Rejects cross-user / cross-school / missing work IDs with `UpgradePermissionError` (`FORBIDDEN`, P1-15).
+ */
+export async function assertUpgradeSourceWorksAccessible(
+  userId: number,
+  sourceWorkIds: readonly number[],
+  dbHandle?: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(sourceWorkIds)).filter(
+    id => Number.isSafeInteger(id) && id > 0,
+  );
+  if (uniqueIds.length === 0) {
+    throw new UpgradeValidationError("يجب تحديد عمل واحد على الأقل لطلب الترقية");
+  }
+  const db = dbHandle ?? (await getDb());
+  if (!db) {
+    throw new UpgradePermissionError("يتعذر التحقق من ملكية الأعمال المطلوبة حالياً");
+  }
+
+  const rows = await db
+    .select({
+      id: workItems.id,
+      ownerType: workItems.ownerType,
+      ownerUserId: workItems.ownerUserId,
+      ownerOrganizationId: workItems.ownerOrganizationId,
+    })
+    .from(workItems)
+    .where(and(inArray(workItems.id, uniqueIds), isNull(workItems.deletedAt)));
+
+  if (rows.length !== uniqueIds.length) {
+    throw new UpgradePermissionError("أحد الأعمال المحددة غير موجود أو لا تملك صلاحية الوصول إليه");
+  }
+
+  const requiredOrgIds = Array.from(
+    new Set(
+      rows
+        .filter(r => r.ownerType === "organization" && r.ownerOrganizationId != null)
+        .map(r => r.ownerOrganizationId!),
+    ),
+  );
+
+  let activeOrgIds = new Set<number>();
+  if (requiredOrgIds.length > 0) {
+    const memberRows = await db
+      .select({ organizationId: memberships.organizationId })
+      .from(memberships)
+      .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
+      .where(and(
+        eq(memberships.userId, userId),
+        eq(memberships.status, "active"),
+        eq(organizations.status, "active"),
+        inArray(memberships.organizationId, requiredOrgIds),
+      ));
+    activeOrgIds = new Set(memberRows.map(m => m.organizationId));
+  }
+
+  for (const row of rows) {
+    if (row.ownerType === "personal") {
+      if (row.ownerUserId !== userId) {
+        throw new UpgradePermissionError("لا تملك صلاحية ربط أعمال تخص مستخدمًا آخر بطلب الترقية");
+      }
+    } else if (!row.ownerOrganizationId || !activeOrgIds.has(row.ownerOrganizationId)) {
+      throw new UpgradePermissionError("لا تملك صلاحية ربط أعمال مدرسة لست عضوًا نشطًا فيها بطلب الترقية");
+    }
+  }
+}
+
+/**
  * Durable Upgrade Order Store (P8.2/P8.3 — A34/V12/J6):
  * - Persists into MySQL `upgrade_orders` whenever DATABASE_URL / getDb() is active.
  * - Falls back automatically to atomic JSON file persistence (`storageFilePath`) when isolated/offline.
@@ -1221,6 +1291,22 @@ export class PersistentUpgradeOrderStore {
     const created = svc.createOrder(input);
     await this.upsertOrderInDb(db, created, input.designId ?? null);
     return created;
+  }
+
+  /**
+   * Verifies that every requested `sourceWorkId` exists, is not soft-deleted, and belongs
+   * either personally to `userId` or to an active organization where `userId` holds active
+   * membership (`P1-15` IDOR prevention).
+   */
+  async verifySourceWorksOwnedByUser(userId: number, sourceWorkIds: readonly number[]): Promise<void> {
+    const db = await getDb();
+    if (!db) {
+      if (process.env.NODE_ENV === "production" || Boolean(process.env.DATABASE_URL?.trim())) {
+        throw new UpgradePermissionError("يتعذر التحقق من ملكية الأعمال المطلوبة حالياً");
+      }
+      return;
+    }
+    await assertUpgradeSourceWorksAccessible(userId, sourceWorkIds, db);
   }
 
   async getOrder(orderId: string): Promise<UpgradeOrderRecord | undefined> {

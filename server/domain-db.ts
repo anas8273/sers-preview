@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   assets,
   assetStandardLinks,
@@ -1569,26 +1569,6 @@ export async function verifyWorkAssetLinkForUser(
   });
 }
 
-function snapshotReferencesAsset(snapshot: unknown, assetId: number): boolean {
-  if (!snapshot || typeof snapshot !== "object") return false;
-  const record = snapshot as Record<string, unknown>;
-  if (Array.isArray(record.assets)) {
-    for (const item of record.assets) {
-      if (item && typeof item === "object" && (item as Record<string, unknown>).id === assetId) {
-        return true;
-      }
-    }
-  }
-  const reportDraft = record.reportDraft;
-  if (reportDraft && typeof reportDraft === "object") {
-    const evidenceIds = (reportDraft as Record<string, unknown>).evidenceAssetIds;
-    if (Array.isArray(evidenceIds) && evidenceIds.includes(assetId)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export type AssetUsageSummary = {
   assetId: number;
   activeLinks: Array<{
@@ -1636,23 +1616,28 @@ export async function getAssetUsageForUser(userId: number, assetId: number): Pro
     .where(and(eq(workAssetLinks.assetId, assetId), isNull(workItems.deletedAt), readableWorkScope))
     .orderBy(desc(workItems.updatedAt));
 
-  // Bounded scan (max ASSET_USAGE_VERSION_SCAN_LIMIT = 500 newest readable versions)
-  const versionRows = await db
-    .select({ snapshot: workVersions.snapshot })
+  // Bounded SQL-side scan (max ASSET_USAGE_VERSION_SCAN_LIMIT = 500 newest readable versions).
+  // Evaluates JSON membership inside MySQL so multi-MB `snapshot` blobs are never loaded into Node RAM (P1-19).
+  const assetIdLiteral = String(assetId);
+  const assetObjJson = `{"id":${assetIdLiteral}}`;
+  const matchingVersionRows = await db
+    .select({ id: workVersions.id })
     .from(workVersions)
     .innerJoin(workItems, eq(workVersions.workItemId, workItems.id))
-    .where(and(isNull(workItems.deletedAt), readableWorkScope))
+    .where(and(
+      isNull(workItems.deletedAt),
+      readableWorkScope,
+      sql`(
+        JSON_CONTAINS(${workVersions.snapshot}, ${assetObjJson}, '$.assets') = 1
+        OR JSON_CONTAINS(${workVersions.snapshot}, ${assetIdLiteral}, '$.reportDraft.evidenceAssetIds') = 1
+      )`,
+    ))
     .orderBy(desc(workVersions.id))
     .limit(ASSET_USAGE_VERSION_SCAN_LIMIT);
-
-  let historicalVersionCount = 0;
-  for (const row of versionRows) {
-    if (snapshotReferencesAsset(row.snapshot, assetId)) {
-      historicalVersionCount += 1;
-    }
-  }
+  const historicalVersionCount = matchingVersionRows.length;
 
   // Also include active Self-Evaluation cycles referencing `assetId` inside `self_evaluation_cycle` blocks
+  // Pre-filter in SQL by `INSTR` and bound rows to avoid pulling unrelated large blocks into memory.
   const selfEvalRows = await db
     .select({
       blockId: contentBlocks.id,
@@ -1668,7 +1653,9 @@ export async function getAssetUsageForUser(userId: number, assetId: number): Pro
       eq(contentBlocks.blockType, "self_evaluation_cycle"),
       isNull(workItems.deletedAt),
       readableWorkScope,
-    ));
+      sql`INSTR(CAST(${contentBlocks.data} AS CHAR), ${assetIdLiteral}) > 0`,
+    ))
+    .limit(ASSET_USAGE_VERSION_SCAN_LIMIT);
 
   const selfEvalLinks: AssetUsageSummary["activeLinks"] = [];
   const selfEvalBlockIds: number[] = [];

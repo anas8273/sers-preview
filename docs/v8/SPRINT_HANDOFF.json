@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-28T00:21:00Z",
+  "canonicalRepo": "anas8273/sers-preview",
+  "repoId": 1182003064,
+  "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
+  "databaseEngine": "mysql:8.4",
+  "mysqlContainerName": "sers-qa-mysql",
+  "lastMergedTag": "v7.5.0-baseline",
+  "lastMergedPr": 56,
+  "lastMergedCommit": "88c2a299",
+  "activeSprint": "v8.0-S1",
+  "activeBranch": "feat/v8.0-s1",
+  "activeSprintStatus": "completed",
+  "verificationCheckpoint": {
+    "round": 2,
+    "verifierAgent": "s1-verifier",
+    "verdict": "PASS (0 blockers, 0 majors, 0 minors)",
+    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors with all client blind spots removed; standards-diff historicalCyclePreserved=true; qa:factory PASS: lint:arabic-ux 0 new errors / baselineDebt tightened 60 -> 55, lint:wiring 0 unwired modules / 102/106 reachable; drizzle-kit check+generate 0 drift)",
+    "buildAndTestGates": "PASS (pnpm build; Vitest 173/173 files / 1,729 passed / 0 failed; operations 10/10; release 32/32)",
+    "liveMysqlStandaloneBoot": "PASS (34 migrations, 713 columns, 25 composite MySQL 8.4 indexes in 0033_composite_indexes.sql, dist/index.js standalone boot with zero OAuth vars, Permissions-Policy verified)",
+    "liveBrowserQa": {
+      "targetUrl": "http://localhost:3456",
+      "viewports": ["1440x900 (Desktop)", "768x1024 (Tablet)", "390x844 (Mobile)"],
+      "verdict": "PASS",
+      "jsErrors": 0,
+      "http5xxErrors": 0,
+      "horizontalOverflow": 0,
+      "flowsVerified": [
+        "standalone /register",
+        "/login?returnTo=...",
+        "logout",
+        "/admin non-admin denial"
+      ],
+      "notedForS4": [
+        "vitePluginManusRuntime unload Permissions-Policy warning",
+        "GitHub button icon contrast on /login"
+      ]
+    },
+    "remediationInProgress": []
+  },
+  "latestMigration": {
+    "idx": 33,
+    "tag": "0033_composite_indexes",
+    "sqlFile": "drizzle/0033_composite_indexes.sql",
+    "snapshotFile": "drizzle/meta/0033_snapshot.json",
+    "tablesCount": 62,
+    "indexesAdded": 25
+  },
+  "tracks": {
+    "trackA": {
+      "agent": "s1-db-tsconfig",
+      "scope": [
+        "tsconfig.json blind-spot removal and dead legacy file cleanup",
+        "TypeScript strict fixes in client/src/components/admin/**/* and client/src/pages/UserDashboard.tsx",
+        "P0-05 composite MySQL indexes (drizzle/0033_composite_indexes.sql + canonical snapshot)",
+        "Initialize docs/v8/SPRINT_LEDGER.md, docs/v8/SPRINT_HANDOFF.json, and standalone boot runbook alignment"
+      ],
+      "status": "completed"
+    },
+    "trackB": {
+      "agent": "s1-backend-sec",
+      "scope": [
+        "SEC-P0-5 standalone production boot + UX-P0-8 Permissions-Policy",
+        "Async scrypt + DB-backed auth_rate_limits + S-08 RTL transactional email-service.ts",
+        "P0-01 upload quarantine sweeper + P0-02 25MP raster ceiling & 120s stream timeout",
+        "P1-19 getAssetUsageForUser OOM fix, P1-22 notification-db, assignment-db, P1-15 upgrade IDOR",
+        "Unified 2026 AI router (server/ai-router-2026.ts) + server/v8-s1-security-boot.test.ts"
+      ],
+      "status": "completed"
+    },
+    "trackC": {
+      "agent": "s1-qa-factory",
+      "scope": [
+        "scripts/qa/check-arabic-ux-lint.mjs (pnpm lint:arabic-ux)",
+        "scripts/qa/check-live-wiring.mjs (pnpm lint:wiring)",
+        "scripts/qa/bootstrap-vm-qa-tools.sh",
+        "scripts/qa/qa-factory.test.ts + vitest.config.ts wiring"
+      ],
+      "status": "completed"
+    },
+    "trackD": {
+      "agent": "s1-frontend-p0",
+      "scope": [
+        "P0-04 global 401 redirect to /login?returnTo=... + NET-P0-7 splitLink",
+        "P0-02 client-side <= 6MP image downscale + HEIC guard",
+        "P1-24 AdminDashboard pagination/labels/a11y fixes",
+        "client/src/lib/v8-s1-frontend.test.ts"
+      ],
+      "status": "completed"
+    }
+  },
+  "playbookAlignmentTweaks": [
+    "Option A: keep anas8273/sers-preview (repo ID 1182003064) and all 9 repo-bound release files untouched",
+    "v8.0-S2 ETEC standards: 49 government / 50 early-childhood / 52 private & international (+ 1-5 + Compliance-8) + school-modules-db.ts L1060/1072/1618-1626 fixes + evidence_capture_inbox & evidence_multi_standard_links (final MySQL 8.4 table budget 136-139, 0 Postgres)",
+    "v8.0-S3 visual engine: 8 unified Saudi themes (shared/visual-themes-registry.ts) x 5 Layout Masters x 6 Certificate Structures (S1..S6) + Parametric Blueprint Engine (45 -> 100 -> 136)",
+    "Atomic sub-PR pairs: v8.0-S2 (s2a/s2b) and v8.1-S10 (s10a/s10b)"
+  ],
+  "openDeferredMinors": [
+    "v8.0-S4 (live /browser QA): vitePluginManusRuntime unload Permissions-Policy warning",
+    "v8.0-S4 (live /browser QA): GitHub button icon contrast on /login"
+  ],
+  "nextStep0Contracts": [
+    "v8.0-S2a: Freeze Saudi official standards pack contracts (49 gov / 50 early childhood / 52 private & international + 1-5 + Compliance-8) and verify pnpm check:standards-diff",
+    "v8.0-S2a: Fix server/school-modules-db.ts L1060/L1072 (UTC/teacher-general) and L1618-1626 (calendar shift)",
+    "v8.0-S2b: Add evidence_capture_inbox and evidence_multi_standard_links migrations (0034+), wire server/certificate-lifecycle.ts and remove it from live-wiring allowlist",
+    "v8.0-S2b: Resolve Wave 4 P1 portfolio/PDF/QR/Saudi retirement/calendar defects (P1-01..P1-14, P1-16..P1-18, P1-28)"
+  ]
+}

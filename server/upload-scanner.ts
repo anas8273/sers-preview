@@ -85,28 +85,34 @@ function detectMime(bytes: Buffer, fileName: string): string | undefined {
   return undefined;
 }
 
+export const UPLOAD_SCANNER_MAX_IMAGE_MP = 25;
+export const UPLOAD_SCANNER_MAX_IMAGE_PIXELS = UPLOAD_SCANNER_MAX_IMAGE_MP * 1_000_000;
+
 // Decode off the request thread, with fixed libraries and bounded raster/memory.
 // PNG interlacing is deliberately rejected: pngjs' interlaced inflate is not bounded.
+// Pixel ceiling is 25 MP to accept modern smartphone photos while staying strictly bounded.
 const IMAGE_WORKER = `
 const { parentPort, workerData } = require('node:worker_threads');
 try {
   const bytes = Buffer.from(workerData.bytes);
+  const maxPixels = ${UPLOAD_SCANNER_MAX_IMAGE_PIXELS};
+  const maxMp = ${UPLOAD_SCANNER_MAX_IMAGE_MP};
   let decoded;
   if (workerData.mime === 'image/png') {
-    if (bytes.length < 33 || bytes.toString('ascii',12,16) !== 'IHDR' || bytes.readUInt32BE(8)!==13 || bytes[24]!==8 || bytes[28]!==0) throw Error('unsupported png');
+    if (bytes.length < 33 || bytes.toString('ascii',12,16) !== 'IHDR' || bytes.readUInt32BE(8)!==13 || ![1,2,4,8,16].includes(bytes[24]) || bytes[28]!==0) throw Error('unsupported png');
     const w=bytes.readUInt32BE(16), h=bytes.readUInt32BE(20);
-    if (!w || !h || w*h>8000000 || w>16000 || h>16000) throw Error('raster too large');
+    if (!w || !h || w*h>maxPixels || w>16000 || h>16000) throw Error('raster too large');
     decoded=require('pngjs').PNG.sync.read(bytes,{checkCRC:true});
   } else {
-    decoded=require('jpeg-js').decode(bytes,{useTArray:true,formatAsRGBA:true,tolerantDecoding:false,maxResolutionInMP:8,maxMemoryUsageInMB:128});
+    decoded=require('jpeg-js').decode(bytes,{useTArray:true,formatAsRGBA:true,tolerantDecoding:false,maxResolutionInMP:maxMp,maxMemoryUsageInMB:256});
   }
-  if(!decoded.width || !decoded.height || decoded.width*decoded.height>8000000 || decoded.data.length!==decoded.width*decoded.height*4) throw Error('invalid raster');
+  if(!decoded.width || !decoded.height || decoded.width*decoded.height>maxPixels || decoded.data.length!==decoded.width*decoded.height*4) throw Error('invalid raster');
   parentPort.postMessage({ok:true});
 } catch { parentPort.postMessage({ok:false}); }
 `;
 async function validImage(bytes: Buffer, mime: string, signal: AbortSignal) {
   return new Promise<boolean>((resolve, reject) => {
-    const worker = new Worker(IMAGE_WORKER, { eval: true, workerData: { bytes, mime }, resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 } });
+    const worker = new Worker(IMAGE_WORKER, { eval: true, workerData: { bytes, mime }, resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 } });
     let settled = false;
     const finish = (error?: Error, result = false) => {
       if (settled) return; settled = true;

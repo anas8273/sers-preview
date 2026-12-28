@@ -37,7 +37,10 @@ const aiRecommendations = [
 export default function UserDashboard() {
   const [, navigate] = useLocation();
   const { user, loading: authLoading, logout, isAuthenticated } = useAuth();
-  const statsQuery = trpc.user.stats.useQuery(undefined, { enabled: isAuthenticated });
+  const portfoliosQuery = trpc.portfolio.list.useQuery(undefined, { enabled: isAuthenticated });
+  const assetsQuery = trpc.domain.asset.list.useQuery(undefined, { enabled: isAuthenticated });
+  const templatesQuery = trpc.templates.list.useQuery(undefined, { enabled: isAuthenticated });
+  const statsLoading = portfoliosQuery.isLoading || assetsQuery.isLoading || templatesQuery.isLoading;
 
   if (authLoading) {
     return (
@@ -52,7 +55,11 @@ export default function UserDashboard() {
     return null;
   }
 
-  const stats = statsQuery.data || { portfolios: 0, files: 0, templates: 0 };
+  const stats = {
+    portfolios: portfoliosQuery.data?.length ?? 0,
+    files: assetsQuery.data?.length ?? 0,
+    templates: templatesQuery.data?.length ?? 0,
+  };
   const isAdmin = user?.role === 'admin';
 
   const handleLogout = async () => {
@@ -122,7 +129,7 @@ export default function UserDashboard() {
               <div className={`w-10 h-10 bg-gradient-to-br ${color} rounded-xl flex items-center justify-center mx-auto mb-2 shadow-lg`}>
                 <Icon className="w-5 h-5 text-white" />
               </div>
-              <p className="text-2xl font-black text-gray-900 dark:text-white">{statsQuery.isLoading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-gray-400" /> : value}</p>
+              <p className="text-2xl font-black text-gray-900 dark:text-white">{statsLoading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-gray-400" /> : value}</p>
               <p className="text-[10px] text-gray-500 dark:text-gray-400 mt-0.5 font-medium">{label}</p>
             </div>
           ))}

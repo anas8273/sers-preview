@@ -1,0 +1,25 @@
+CREATE INDEX `assets_personal_owner_idx` ON `assets` (`ownerType`,`ownerUserId`,`deletedAt`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `assets_org_owner_idx` ON `assets` (`ownerType`,`ownerOrganizationId`,`deletedAt`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `audit_logs_actor_action_created_idx` ON `audit_logs` (`actorUserId`,`action`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `audit_logs_actor_created_idx` ON `audit_logs` (`actorUserId`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `audit_logs_portfolio_created_idx` ON `audit_logs` (`portfolioId`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `content_blocks_work_type_sort_idx` ON `content_blocks` (`workItemId`,`blockType`,`sortOrder`);--> statement-breakpoint
+CREATE INDEX `evidence_comments_lookup_idx` ON `evidence_comments` (`portfolioId`,`criterionId`,`evidenceId`);--> statement-breakpoint
+CREATE INDEX `memberships_user_status_idx` ON `memberships` (`userId`,`status`,`organizationId`);--> statement-breakpoint
+CREATE INDEX `notif_runtime_user_cat_idx` ON `notification_runtime_states` (`userId`,`category`);--> statement-breakpoint
+CREATE INDEX `notifications_user_created_id_idx` ON `notifications` (`userId`,`createdAt`,`id`);--> statement-breakpoint
+CREATE INDEX `notifications_target_read_idx` ON `notifications` (`targetType`,`targetId`,`readAt`);--> statement-breakpoint
+CREATE INDEX `outputs_creator_revoked_created_idx` ON `outputs` (`createdByUserId`,`revokedAt`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `outputs_version_revoked_idx` ON `outputs` (`workVersionId`,`revokedAt`);--> statement-breakpoint
+CREATE INDEX `portfolios_user_updated_idx` ON `portfolios` (`userId`,`updatedAt`);--> statement-breakpoint
+CREATE INDEX `portfolios_status_updated_idx` ON `portfolios` (`status`,`updatedAt`);--> statement-breakpoint
+CREATE INDEX `reviews_reviewer_status_created_idx` ON `reviews` (`reviewerUserId`,`status`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `share_links_portfolio_idx` ON `share_links` (`portfolioId`);--> statement-breakpoint
+CREATE INDEX `upgrade_orders_customer_status_created_idx` ON `upgrade_orders` (`customerId`,`status`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `upgrade_orders_status_updated_idx` ON `upgrade_orders` (`status`,`updatedAt`);--> statement-breakpoint
+CREATE INDEX `uploaded_files_portfolio_idx` ON `uploaded_files` (`portfolioId`);--> statement-breakpoint
+CREATE INDEX `uploaded_files_user_created_idx` ON `uploaded_files` (`userId`,`createdAt`);--> statement-breakpoint
+CREATE INDEX `user_themes_user_idx` ON `user_themes` (`userId`);--> statement-breakpoint
+CREATE INDEX `users_email_idx` ON `users` (`email`);--> statement-breakpoint
+CREATE INDEX `work_items_personal_owner_idx` ON `work_items` (`ownerType`,`ownerUserId`,`deletedAt`,`updatedAt`);--> statement-breakpoint
+CREATE INDEX `work_items_org_owner_idx` ON `work_items` (`ownerType`,`ownerOrganizationId`,`deletedAt`,`updatedAt`);

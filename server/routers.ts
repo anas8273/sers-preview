@@ -2,7 +2,11 @@ import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { AUTH_SESSION_TTL_MS, isOAuthConfigured } from "./_core/env";
 import { sdk } from "./_core/sdk";
-import { authenticateStandaloneUser, registerStandaloneUser } from "./auth-standalone";
+import {
+  authenticateStandaloneUser,
+  enforceStandaloneAuthRateLimit,
+  registerStandaloneUser,
+} from "./auth-standalone";
 import {
   consumePasswordReset,
   FORGOT_PASSWORD_GENERIC_MESSAGE_AR,
@@ -126,6 +130,15 @@ export const appRouter = router({
         password: z.string().min(6).max(128),
       }))
       .mutation(async ({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        const rate = await enforceStandaloneAuthRateLimit({
+          action: "register",
+          ip: clientIp,
+          email: input.email,
+        });
+        if (!rate.allowed) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: rate.message });
+        }
         const result = await registerStandaloneUser(input);
         if (!result.success) return result;
         const token = await sdk.createSessionToken(result.user.openId, {
@@ -154,6 +167,15 @@ export const appRouter = router({
         rememberMe: z.boolean().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        const rate = await enforceStandaloneAuthRateLimit({
+          action: "login",
+          ip: clientIp,
+          email: input.email,
+        });
+        if (!rate.allowed) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: rate.message });
+        }
         const result = await authenticateStandaloneUser(input);
         if (!result.success) return result;
         const ttl = input.rememberMe ? AUTH_SESSION_TTL_MS : 24 * 60 * 60 * 1000;
@@ -179,6 +201,15 @@ export const appRouter = router({
     forgotPassword: publicProcedure
       .input(z.object({ email: z.string().trim().email().max(320) }))
       .mutation(async ({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        const rate = await enforceStandaloneAuthRateLimit({
+          action: "forgot_password",
+          ip: clientIp,
+          email: input.email,
+        });
+        if (!rate.allowed) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: rate.message });
+        }
         const originHeader =
           typeof ctx.req?.headers?.origin === "string" ? ctx.req.headers.origin : undefined;
         const hostHeader =
@@ -206,7 +237,15 @@ export const appRouter = router({
         token: z.string().trim().min(16).max(256),
         newPassword: z.string().min(6).max(128),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ ctx, input }) => {
+        const clientIp = ctx.req?.ip || ctx.req?.socket?.remoteAddress || "unknown";
+        const rate = await enforceStandaloneAuthRateLimit({
+          action: "reset_password",
+          ip: clientIp,
+        });
+        if (!rate.allowed) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: rate.message });
+        }
         const result = await consumePasswordReset({
           token: input.token,
           newPassword: input.newPassword,
@@ -621,8 +660,8 @@ export const appRouter = router({
   admin: router({
     portfolios: adminProcedure
       .input(z.object({
-        page: z.number().default(1),
-        limit: z.number().default(20),
+        page: z.number().int().min(1).max(10_000).default(1),
+        limit: z.number().int().min(1).max(100).default(20),
         status: z.string().optional(),
       }))
       .query(async ({ input }) => {

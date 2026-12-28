@@ -19,7 +19,7 @@ export function registerHttpSecurity(app: Express, options: { proxies?: string; 
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
-    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
     if (options.secure) res.setHeader("Strict-Transport-Security", "max-age=31536000");
     // Cache neither API responses nor navigations containing private UI. Static
     // hashed assets can retain the existing asset caching policy.

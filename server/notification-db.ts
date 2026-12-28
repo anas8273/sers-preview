@@ -16,6 +16,7 @@ export type NotificationTargetType =
   | "work_assignment"
   | "review"
   | "asset"
+  | "share_grant"
   | "membership"
   | "organization"
   | string;
@@ -74,14 +75,26 @@ const DEFAULT_PREFERENCES: NotificationPreferences = {
 };
 
 // Durable runtime state layer for notification preferences, snoozes, contextual reminders,
-// and cancelled target tombstones (P8.1).
-// Backed by MySQL `notification_runtime_states` when DB is active, AND an atomic disk JSON
-// fallback store so preferences/snoozes/cancellations survive process restarts even without MySQL.
+// and cancelled target tombstones (P8.1 / P1-22).
+// Backed by MySQL `notification_runtime_states` when DB is active, with bounded in-memory
+// caches (FIFO eviction) and disk fallback ONLY when DB is inactive (eliminates event-loop
+// blocking `writeFileSync` on every read/mutation in production).
+const MAX_NOTIFICATION_CACHE_ENTRIES = 2_000;
 const preferencesByUser = new Map<number, NotificationPreferences>();
 const snoozeByUserAndNotif = new Map<string, Date>();
 const reminderByUserAndDedupe = new Map<string, ContextualReminderRecord>();
 const reminderByNotifId = new Map<number, ContextualReminderRecord>();
 const cancelledTargets = new Map<string, { reason: ReminderCancelReason; cancelledAt: Date }>();
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize = MAX_NOTIFICATION_CACHE_ENTRIES): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
 
 let diskHydrated = false;
 let dbTableEnsured = false;
@@ -383,6 +396,9 @@ export function resolveNotificationTargetPath(
   if (targetType === "asset") {
     return hasNumericId ? `/evidence?assetId=${cleanId}` : "/evidence";
   }
+  if (targetType === "share_grant") {
+    return hasNumericId ? `/evidence?shareGrantId=${cleanId}` : "/evidence";
+  }
   if (targetType === "work") {
     return hasNumericId ? `/work/${cleanId}` : undefined;
   }
@@ -471,7 +487,6 @@ export function getNotificationPreferencesForUser(userId: number): NotificationP
 export async function loadNotificationPreferencesForUser(
   userId: number,
 ): Promise<NotificationPreferences> {
-  hydrateFromDiskIfNeeded();
   const db = await getDb();
   if (db) {
     const row = await loadDbRuntimeStateRow(db, `pref:${userId}`);
@@ -498,20 +513,18 @@ export async function loadNotificationPreferencesForUser(
           ? row.mutedTypes.filter((t): t is string => typeof t === "string")
           : [],
       };
-      preferencesByUser.set(userId, hydrated);
-      persistToDiskBestEffort();
+      // Read path NEVER performs synchronous writeFileSync (P1-22)
+      setBoundedMapEntry(preferencesByUser, userId, hydrated);
       return { ...hydrated, mutedTypes: [...hydrated.mutedTypes] };
     }
   }
   return getNotificationPreferencesForUser(userId);
 }
 
-export function updateNotificationPreferencesForUser(
-  userId: number,
+function buildUpdatedPreferences(
+  current: NotificationPreferences,
   patch: Partial<Omit<NotificationPreferences, "timezone">>,
 ): NotificationPreferences {
-  hydrateFromDiskIfNeeded();
-  const current = getNotificationPreferencesForUser(userId);
   const nextStart = patch.quietHoursStart !== undefined ? patch.quietHoursStart.trim() : current.quietHoursStart;
   const nextEnd = patch.quietHoursEnd !== undefined ? patch.quietHoursEnd.trim() : current.quietHoursEnd;
   if (!isValidClockTime(nextStart) || !isValidClockTime(nextEnd)) {
@@ -522,7 +535,7 @@ export function updateNotificationPreferencesForUser(
     ? Array.from(new Set(patch.mutedTypes.map(v => v.trim()).filter(Boolean))).slice(0, 30)
     : current.mutedTypes;
 
-  const updated: NotificationPreferences = {
+  return {
     remindersEnabled: patch.remindersEnabled ?? current.remindersEnabled,
     quietHoursEnabled: patch.quietHoursEnabled ?? current.quietHoursEnabled,
     quietHoursStart: nextStart,
@@ -530,7 +543,16 @@ export function updateNotificationPreferencesForUser(
     timezone: NOTIFICATION_RIYADH_TIMEZONE,
     mutedTypes: nextMuted,
   };
-  preferencesByUser.set(userId, updated);
+}
+
+export function updateNotificationPreferencesForUser(
+  userId: number,
+  patch: Partial<Omit<NotificationPreferences, "timezone">>,
+): NotificationPreferences {
+  hydrateFromDiskIfNeeded();
+  const current = getNotificationPreferencesForUser(userId);
+  const updated = buildUpdatedPreferences(current, patch);
+  setBoundedMapEntry(preferencesByUser, userId, updated);
   persistToDiskBestEffort();
   return { ...updated, mutedTypes: [...updated.mutedTypes] };
 }
@@ -539,8 +561,9 @@ export async function saveNotificationPreferencesForUser(
   userId: number,
   patch: Partial<Omit<NotificationPreferences, "timezone">>,
 ): Promise<NotificationPreferences> {
-  await loadNotificationPreferencesForUser(userId);
-  const updated = updateNotificationPreferencesForUser(userId, patch);
+  const current = await loadNotificationPreferencesForUser(userId);
+  const updated = buildUpdatedPreferences(current, patch);
+  setBoundedMapEntry(preferencesByUser, userId, updated);
   const db = await getDb();
   if (db) {
     await upsertDbRuntimeState(db, {
@@ -549,8 +572,10 @@ export async function saveNotificationPreferencesForUser(
       userId,
       payloadJson: updated as unknown as Record<string, unknown>,
     });
+  } else {
+    persistToDiskBestEffort();
   }
-  return updated;
+  return { ...updated, mutedTypes: [...updated.mutedTypes] };
 }
 
 export async function snoozeNotificationForUser(
@@ -585,8 +610,7 @@ export async function snoozeNotificationForUser(
   }
 
   const sKey = snoozeKey(userId, input.id);
-  snoozeByUserAndNotif.set(sKey, snoozedUntil);
-  persistToDiskBestEffort();
+  setBoundedMapEntry(snoozeByUserAndNotif, sKey, snoozedUntil);
   if (db) {
     await upsertDbRuntimeState(db, {
       stateKey: `snooze:${sKey}`,
@@ -594,6 +618,8 @@ export async function snoozeNotificationForUser(
       userId,
       payloadJson: { notificationId: input.id, snoozedUntil: snoozedUntil.toISOString() },
     });
+  } else {
+    persistToDiskBestEffort();
   }
   return {
     success: true,
@@ -606,13 +632,15 @@ export async function unsnoozeNotificationForUser(
   userId: number,
   notificationId: number,
 ): Promise<{ success: true; id: number }> {
-  hydrateFromDiskIfNeeded();
   const sKey = snoozeKey(userId, notificationId);
   snoozeByUserAndNotif.delete(sKey);
-  persistToDiskBestEffort();
   const db = await getDb();
   if (db) {
     await deleteDbRuntimeState(db, `snooze:${sKey}`);
+  } else {
+    hydrateFromDiskIfNeeded();
+    snoozeByUserAndNotif.delete(sKey);
+    persistToDiskBestEffort();
   }
   return { success: true, id: notificationId };
 }
@@ -738,8 +766,7 @@ export async function scheduleContextualReminderForUser(input: {
       cancelledAt: null,
       cancelReason: null,
     };
-    reminderByUserAndDedupe.set(dKey, deferred);
-    persistToDiskBestEffort();
+    setBoundedMapEntry(reminderByUserAndDedupe, dKey, deferred);
     if (dbCheckHandle) {
       await upsertDbRuntimeState(dbCheckHandle, {
         stateKey: `rem:${dKey}`,
@@ -753,6 +780,8 @@ export async function scheduleContextualReminderForUser(input: {
           cancelledAt: null,
         },
       });
+    } else {
+      persistToDiskBestEffort();
     }
     return {
       status: "deferred_quiet_hours",
@@ -799,8 +828,8 @@ export async function scheduleContextualReminderForUser(input: {
         cancelledAt: null,
         cancelReason: null,
       };
-      reminderByUserAndDedupe.set(dKey, record);
-      reminderByNotifId.set(notificationId, record);
+      setBoundedMapEntry(reminderByUserAndDedupe, dKey, record);
+      setBoundedMapEntry(reminderByNotifId, notificationId, record);
       return {
         status: "deduplicated",
         delivered: false,
@@ -842,11 +871,10 @@ export async function scheduleContextualReminderForUser(input: {
     cancelledAt: null,
     cancelReason: null,
   };
-  reminderByUserAndDedupe.set(dKey, record);
+  setBoundedMapEntry(reminderByUserAndDedupe, dKey, record);
   if (notificationId !== null) {
-    reminderByNotifId.set(notificationId, record);
+    setBoundedMapEntry(reminderByNotifId, notificationId, record);
   }
-  persistToDiskBestEffort();
   if (dbHandle) {
     await upsertDbRuntimeState(dbHandle, {
       stateKey: `rem:${dKey}`,
@@ -860,6 +888,8 @@ export async function scheduleContextualReminderForUser(input: {
         cancelledAt: null,
       },
     });
+  } else {
+    persistToDiskBestEffort();
   }
 
   return {
@@ -890,11 +920,12 @@ export async function cancelContextualRemindersForTarget(input: {
   targetType: string;
   targetId: string;
 }> {
-  hydrateFromDiskIfNeeded();
+  const dbHandle = input.tx ?? (await getDb());
+  if (!dbHandle) hydrateFromDiskIfNeeded();
   const now = input.now ?? new Date();
   const targetId = String(input.targetId).trim();
   const cKey = targetCancelKey(input.targetType, targetId, input.userId);
-  cancelledTargets.set(cKey, {
+  setBoundedMapEntry(cancelledTargets, cKey, {
     reason: input.reason,
     cancelledAt: now,
   });
@@ -913,9 +944,7 @@ export async function cancelContextualRemindersForTarget(input: {
     }
     cancelledCount += 1;
   }
-  persistToDiskBestEffort();
 
-  const dbHandle = input.tx ?? (await getDb());
   if (dbHandle) {
     await upsertDbRuntimeState(dbHandle, {
       stateKey: `cancel:${cKey}`,
@@ -928,6 +957,8 @@ export async function cancelContextualRemindersForTarget(input: {
         cancelledAt: now.toISOString(),
       },
     });
+  } else {
+    persistToDiskBestEffort();
   }
   if (dbHandle && typeof dbHandle.update === "function") {
     const conditions = [
@@ -964,17 +995,116 @@ export async function cancelContextualRemindersForTarget(input: {
   };
 }
 
+/**
+ * Promotes quiet-hours deferred reminders whose `deliverAfter <= now` into durable
+ * `notifications` rows so reminders created overnight are never black-holed (P1-22).
+ */
+export async function flushDueDeferredRemindersForUser(
+  userId: number,
+  options?: { now?: Date; dbHandle?: any },
+): Promise<{ promoted: number }> {
+  const now = options?.now ?? new Date();
+  const db = options?.dbHandle ?? (await getDb());
+  let promoted = 0;
+
+  const dueReminders: ContextualReminderRecord[] = [];
+  for (const rec of Array.from(reminderByUserAndDedupe.values())) {
+    if (rec.userId !== userId) continue;
+    if (rec.status !== "deferred_quiet_hours") continue;
+    if (!rec.deliverAfter || rec.deliverAfter.getTime() > now.getTime()) continue;
+    const userCancelKey = targetCancelKey(rec.targetType, rec.targetId, userId);
+    const globalCancelKey = targetCancelKey(rec.targetType, rec.targetId);
+    if (cancelledTargets.has(userCancelKey) || cancelledTargets.has(globalCancelKey)) {
+      rec.status = "cancelled";
+      rec.cancelledAt = now;
+      continue;
+    }
+    dueReminders.push(rec);
+  }
+
+  if (dueReminders.length === 0) return { promoted: 0 };
+
+  const prefs = db
+    ? await loadNotificationPreferencesForUser(userId)
+    : getNotificationPreferencesForUser(userId);
+
+  for (const rec of dueReminders) {
+    if (!prefs.remindersEnabled || prefs.mutedTypes.includes(rec.type)) continue;
+    const formattedBody = rec.body?.trim()
+      ? (rec.body.includes("مصدر الموعد:") ? rec.body : `${rec.body.trim()} — مصدر الموعد: ${rec.dueDateSourceLabel}`)
+      : `مصدر الموعد: ${rec.dueDateSourceLabel}`;
+
+    let notificationId: number | null = rec.notificationId;
+    if (db && typeof db.select === "function" && typeof db.insert === "function") {
+      try {
+        const [existingRow] = await db
+          .select({ id: notifications.id })
+          .from(notifications)
+          .where(and(eq(notifications.userId, userId), eq(notifications.dedupeKey, rec.dedupeKey)))
+          .limit(1);
+        if (existingRow) {
+          notificationId = Number(existingRow.id);
+        } else {
+          const [inserted] = await db.insert(notifications).values({
+            userId,
+            type: rec.type,
+            dedupeKey: rec.dedupeKey,
+            title: rec.title,
+            body: formattedBody,
+            targetType: rec.targetType,
+            targetId: rec.targetId,
+          });
+          notificationId = Number(inserted?.insertId ?? 0) || null;
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    rec.status = "delivered";
+    rec.notificationId = notificationId;
+    rec.body = formattedBody;
+    rec.deliverAfter = null;
+    const dKey = dedupeStoreKey(userId, rec.dedupeKey);
+    setBoundedMapEntry(reminderByUserAndDedupe, dKey, rec);
+    if (notificationId !== null) {
+      setBoundedMapEntry(reminderByNotifId, notificationId, rec);
+    }
+    if (db) {
+      await upsertDbRuntimeState(db, {
+        stateKey: `rem:${dKey}`,
+        category: "reminder",
+        userId,
+        payloadJson: {
+          ...rec,
+          dueAt: rec.dueAt ? rec.dueAt.toISOString() : null,
+          deliverAfter: null,
+          createdAt: rec.createdAt.toISOString(),
+          cancelledAt: null,
+        },
+      });
+    } else {
+      persistToDiskBestEffort();
+    }
+    promoted += 1;
+  }
+
+  return { promoted };
+}
+
 export async function listNotificationsForUser(
   userId: number,
-  options?: { includeSnoozed?: boolean; now?: Date },
+  options?: { includeSnoozed?: boolean; unreadOnly?: boolean; limit?: number; now?: Date },
 ) {
-  hydrateFromDiskIfNeeded();
   const db = await getDb();
   if (!db) throw new Error("Database unavailable");
   const now = options?.now ?? new Date();
   const includeSnoozed = options?.includeSnoozed ?? true;
+  const unreadOnly = options?.unreadOnly ?? false;
+  const requestedLimit = Math.min(Math.max(1, Math.trunc(options?.limit ?? 100)), 200);
+  const fetchLimit = Math.min(Math.max(requestedLimit * 2, 100), 250);
 
-  // Hydrate durable user snoozes & reminders from DB when present
+  // Hydrate durable user snoozes & reminders from DB (indexed on userId)
   if (await ensureNotificationRuntimeTable(db)) {
     try {
       const stateRows = await db
@@ -992,7 +1122,7 @@ export async function listNotificationsForUser(
           const notifId = Number(payload.notificationId);
           const until = new Date(payload.snoozedUntil);
           if (Number.isInteger(notifId) && !Number.isNaN(until.getTime())) {
-            snoozeByUserAndNotif.set(snoozeKey(userId, notifId), until);
+            setBoundedMapEntry(snoozeByUserAndNotif, snoozeKey(userId, notifId), until);
           }
         } else if (s.category === "reminder" && typeof payload.dedupeKey === "string") {
           const rec: ContextualReminderRecord = {
@@ -1017,15 +1147,23 @@ export async function listNotificationsForUser(
               typeof payload.cancelledAt === "string" ? new Date(payload.cancelledAt) : null,
             cancelReason: (payload.cancelReason as ReminderCancelReason | null) ?? null,
           };
-          reminderByUserAndDedupe.set(dedupeStoreKey(userId, rec.dedupeKey), rec);
+          setBoundedMapEntry(reminderByUserAndDedupe, dedupeStoreKey(userId, rec.dedupeKey), rec);
           if (rec.notificationId !== null) {
-            reminderByNotifId.set(rec.notificationId, rec);
+            setBoundedMapEntry(reminderByNotifId, rec.notificationId, rec);
           }
         }
       }
     } catch {
-      // Fall back to in-memory/disk state
+      // Fall back to in-memory state
     }
+  }
+
+  // Promote any quiet-hours deferred reminders that have become due (P1-22)
+  await flushDueDeferredRemindersForUser(userId, { now, dbHandle: db });
+
+  const whereConditions = [eq(notifications.userId, userId)];
+  if (unreadOnly) {
+    whereConditions.push(isNull(notifications.readAt));
   }
 
   const rows = await db
@@ -1040,9 +1178,9 @@ export async function listNotificationsForUser(
       createdAt: notifications.createdAt,
     })
     .from(notifications)
-    .where(eq(notifications.userId, userId))
+    .where(and(...whereConditions))
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
-    .limit(100);
+    .limit(fetchLimit);
 
   const enriched = rows
     .map(row => {
@@ -1073,7 +1211,8 @@ export async function listNotificationsForUser(
       if (item.reminderStatus === "cancelled") return false;
       if (!includeSnoozed && item.isSnoozed) return false;
       return true;
-    });
+    })
+    .slice(0, requestedLimit);
 
   return enriched;
 }
@@ -1093,7 +1232,20 @@ export async function markNotificationReadForUser(userId: number, id: number) {
     );
   const sKey = snoozeKey(userId, id);
   snoozeByUserAndNotif.delete(sKey);
-  persistToDiskBestEffort();
   await deleteDbRuntimeState(db, `snooze:${sKey}`);
+  return { success: true as const };
+}
+
+export async function markAllNotificationsReadForUser(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database unavailable");
+  await db
+    .update(notifications)
+    .set({ readAt: sql`CURRENT_TIMESTAMP` })
+    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)));
+  const prefix = `${userId}:`;
+  for (const key of Array.from(snoozeByUserAndNotif.keys())) {
+    if (key.startsWith(prefix)) snoozeByUserAndNotif.delete(key);
+  }
   return { success: true as const };
 }

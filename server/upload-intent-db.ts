@@ -127,9 +127,97 @@ async function expireIfDue(tx: Transaction, row: Intent, budget: Budget | undefi
   if (current.state === "expired") { await release(tx, current, budget); current.reservationHeld = false; }
   return current;
 }
+type OpportunisticSweepHandler = (scopeKey: string) => void;
+let opportunisticQuarantineSweepHandler: OpportunisticSweepHandler | null = null;
+
+/**
+ * Registers an optional background quarantine sweeper callback (wired by server startup
+ * or upload-reception-service) so rejected/expired quarantined files are asynchronously
+ * cleaned up whenever a scope opens a new upload intent or rejects a scan.
+ */
+export function registerOpportunisticQuarantineSweep(handler: OpportunisticSweepHandler | null): void {
+  opportunisticQuarantineSweepHandler = handler;
+}
+
+function notifyOpportunisticQuarantineSweep(scopeKey: string): void {
+  if (!opportunisticQuarantineSweepHandler) return;
+  try {
+    opportunisticQuarantineSweepHandler(scopeKey);
+  } catch {
+    // Opportunistic sweep must never disrupt request handling
+  }
+}
+
+async function opportunisticReclaimScopeInTx(tx: Transaction, scopeKey: string, budget: Budget | undefined, limit = 25): Promise<number> {
+  if (!validBudget(budget)) return 0;
+  let reclaimed = 0;
+
+  // 1. Expire any due pre-storage / active intents in this scope to release reservedBytes & activeIntents
+  const dueRows = await tx
+    .select()
+    .from(uploadIntents)
+    .where(and(
+      eq(uploadIntents.scopeKey, scopeKey),
+      inArray(uploadIntents.state, ["issued", "receiving", "quarantined", "validating"]),
+      lte(uploadIntents.expiresAt, sql`CURRENT_TIMESTAMP`),
+    ))
+    .orderBy(uploadIntents.expiresAt, uploadIntents.id)
+    .limit(limit)
+    .for("update");
+
+  for (const row of dueRows) {
+    const expired = await expireIfDue(tx, row, budget);
+    if (expired.state === "expired") reclaimed += 1;
+  }
+
+  // 2. Reclaim terminal intents that never committed a prepared sha256 (no blob could have been put)
+  const preStorageTerminal = await tx
+    .select()
+    .from(uploadIntents)
+    .where(and(
+      eq(uploadIntents.scopeKey, scopeKey),
+      inArray(uploadIntents.state, ["cancelled", "expired", "rejected"]),
+      eq(uploadIntents.storageChargeHeld, true),
+      eq(uploadIntents.legalHold, false),
+      isNull(uploadIntents.assetId),
+      isNull(uploadIntents.sha256),
+    ))
+    .orderBy(uploadIntents.createdAt, uploadIntents.id)
+    .limit(limit)
+    .for("update");
+
+  for (const row of preStorageTerminal) {
+    if (row.cleanupState === "blocked") continue;
+    if (budget.retainedBytes >= row.expectedBytes && budget.activeIntents >= 1) {
+      await tx
+        .update(uploadQuotaBudgets)
+        .set({
+          retainedBytes: budget.retainedBytes - row.expectedBytes,
+          activeIntents: budget.activeIntents - 1,
+        })
+        .where(eq(uploadQuotaBudgets.scopeKey, row.scopeKey));
+      await tx
+        .update(uploadIntents)
+        .set({
+          storageChargeHeld: false,
+          cleanupState: "complete",
+          tombstonedAt: sql`COALESCE(${uploadIntents.tombstonedAt}, CURRENT_TIMESTAMP)`,
+          cleanupToken: null,
+          cleanupLeaseUntil: null,
+        })
+        .where(eq(uploadIntents.id, row.id));
+      budget.retainedBytes -= row.expectedBytes;
+      budget.activeIntents -= 1;
+      reclaimed += 1;
+    }
+  }
+
+  return reclaimed;
+}
+
 export async function beginUploadIntentForUser(userId: number, input: BeginUploadIntentInput) {
   assertActor(userId); const value = validated(userId, input); const db = await database();
-  return db.transaction(async tx => {
+  const created = await db.transaction(async tx => {
     if (!await authorize(tx, userId, value, { requireActiveAssignment: true })) throw new UploadIntentAccessError();
     const budget = await lockBudget(tx, value.scopeKey);
     const [existing] = await tx.select().from(uploadIntents).where(and(eq(uploadIntents.actorUserId, userId), eq(uploadIntents.scopeKey, value.scopeKey), eq(uploadIntents.idempotencyKeyHash, value.idempotencyKeyHash))).limit(1).for("update");
@@ -137,13 +225,23 @@ export async function beginUploadIntentForUser(userId: number, input: BeginUploa
       if (existing.requestFingerprint !== value.requestFingerprint) throw new UploadIntentConflictError();
       return project(await expireIfDue(tx, existing, budget));
     }
-    if (!validBudget(budget) || value.expectedBytes > budget.limitBytes - budget.reservedBytes - budget.retainedBytes - budget.storedBytes || budget.activeIntents >= budget.maxActiveIntents) throw new UploadIntentQuotaError();
+    // Opportunistically expire due intents & release unstored terminal reservations before enforcing quota (P0-01)
+    if (validBudget(budget)) {
+      await opportunisticReclaimScopeInTx(tx, value.scopeKey, budget, 25);
+    }
+    if (!validBudget(budget) || value.expectedBytes > budget.limitBytes - budget.reservedBytes - budget.retainedBytes - budget.storedBytes || budget.activeIntents >= budget.maxActiveIntents) {
+      notifyOpportunisticQuarantineSweep(value.scopeKey);
+      throw new UploadIntentQuotaError();
+    }
     const id = randomUUID();
     await tx.insert(uploadIntents).values({ id, actorUserId: userId, ...value, reservationHeld: true, expiresAt: sql`DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)` });
     await tx.update(uploadQuotaBudgets).set({ reservedBytes: budget.reservedBytes + value.expectedBytes, activeIntents: budget.activeIntents + 1 }).where(eq(uploadQuotaBudgets.scopeKey, value.scopeKey));
     const [row] = await tx.select().from(uploadIntents).where(eq(uploadIntents.id, id)).limit(1);
     return project(row);
   });
+  // Trigger non-blocking opportunistic cleanup of any previously rejected/expired quarantine files in this scope
+  notifyOpportunisticQuarantineSweep(value.scopeKey);
+  return created;
 }
 async function ownedTransaction<T>(userId: number, id: string, operation: (tx: Transaction, row: Intent, budget: Budget | undefined) => Promise<T>) {
   assertActor(userId); const db = await database();
@@ -208,6 +306,9 @@ async function leaseIsLive(tx: Transaction, row: Intent, lease: UploadReceptionL
   return Number(clock?.live) === 1;
 }
 
+/** Lease duration (150s) exceeds UPLOAD_RECEPTION_TIMEOUT_MS (120s) + 30s safety margin so slow mobile uploads are never prematurely fenced. */
+export const UPLOAD_RECEPTION_LEASE_SECONDS = 150;
+
 export async function claimUploadReceptionForUser(userId: number, id: string, expectedRevision: number) {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error("Invalid upload revision");
   return ownedTransaction(userId, id, async (tx, found, budget) => {
@@ -223,7 +324,7 @@ export async function claimUploadReceptionForUser(userId: number, id: string, ex
     }).where(eq(uploadQuotaBudgets.scopeKey, row.scopeKey));
     await tx.update(uploadIntents).set({ state: "receiving", revision: row.revision + 1,
       reservationHeld: false, storageChargeHeld: true, objectKey: key,
-      leaseToken: token, leaseUntil: sql`DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 60 SECOND)`, attempts: 1,
+      leaseToken: token, leaseUntil: sql`DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 150 SECOND)`, attempts: 1,
     }).where(eq(uploadIntents.id, row.id));
     return leaseFor({ ...row, objectKey: key, leaseToken: token }, userId);
   });
@@ -370,6 +471,7 @@ export async function finishUploadValidation(lease: UploadValidationLease, resul
       }).where(eq(uploadIntents.id, row.id));
       await tx.insert(auditLogs).values({ actorUserId: lease.userId, action: "evidence.scan_rejected", resourceType: "upload_intent", resourceId: row.id,
         metadata: { scopeKey: row.scopeKey, policyVersion: lease.policyVersion, reason: result.reason, attempt: row.validationAttempts } });
+      queueMicrotask(() => notifyOpportunisticQuarantineSweep(row.scopeKey));
       return project({ ...row, state: "rejected", revision: row.revision + 1 });
     }
     if (result.sha256 !== row.sha256 || result.bytes !== row.expectedBytes || !/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(result.mimeType) || result.mimeType.length > 128 || !result.engineVersion || result.engineVersion.length > 255) throw new UploadIntentConflictError();
@@ -519,4 +621,38 @@ export async function listUploadLifecycleCandidates(scopeKey: string, kind: "val
       ? and(inArray(uploadIntents.state, ["quarantined", "validating"]), sql`${uploadIntents.validationAttempts} < 8`, sql`(${uploadIntents.leaseUntil} IS NULL OR ${uploadIntents.leaseUntil} <= CURRENT_TIMESTAMP)`, sql`(${uploadIntents.nextValidationAt} IS NULL OR ${uploadIntents.nextValidationAt} <= CURRENT_TIMESTAMP)`)
       : and(inArray(uploadIntents.state, ["cancelled", "expired", "rejected"]), eq(uploadIntents.storageChargeHeld, true), eq(uploadIntents.legalHold, false), inArray(uploadIntents.cleanupState, ["pending", "deleting"]), sql`${uploadIntents.cleanupAttempts} < 8`, sql`(${uploadIntents.cleanupLeaseUntil} IS NULL OR ${uploadIntents.cleanupLeaseUntil} <= CURRENT_TIMESTAMP)`, sql`(${uploadIntents.nextCleanupAt} IS NULL OR ${uploadIntents.nextCleanupAt} <= CURRENT_TIMESTAMP)`)))
     .orderBy(uploadIntents.createdAt, uploadIntents.id).limit(limit);
+}
+
+/**
+ * Discovers distinct upload scopes that currently have expired intents, stalled receptions,
+ * or terminal (`cancelled`/`expired`/`rejected`) quarantine objects holding retained quota.
+ */
+export async function listUploadScopesPendingMaintenance(limit = 50): Promise<string[]> {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
+    throw new Error("Invalid upload maintenance scope limit");
+  }
+  const db = await database();
+  const rows = await db
+    .selectDistinct({ scopeKey: uploadIntents.scopeKey })
+    .from(uploadIntents)
+    .where(sql`(
+      (${uploadIntents.state} IN ('issued', 'receiving', 'quarantined', 'validating') AND ${uploadIntents.expiresAt} <= CURRENT_TIMESTAMP)
+      OR (
+        ${uploadIntents.state} = 'receiving'
+        AND ${uploadIntents.attempts} < 8
+        AND (${uploadIntents.leaseUntil} IS NULL OR ${uploadIntents.leaseUntil} <= CURRENT_TIMESTAMP)
+        AND (${uploadIntents.nextAttemptAt} IS NULL OR ${uploadIntents.nextAttemptAt} <= CURRENT_TIMESTAMP)
+      )
+      OR (
+        ${uploadIntents.state} IN ('cancelled', 'expired', 'rejected')
+        AND ${uploadIntents.storageChargeHeld} = true
+        AND ${uploadIntents.legalHold} = false
+        AND ${uploadIntents.cleanupState} IN ('pending', 'deleting')
+        AND ${uploadIntents.cleanupAttempts} < 8
+        AND (${uploadIntents.cleanupLeaseUntil} IS NULL OR ${uploadIntents.cleanupLeaseUntil} <= CURRENT_TIMESTAMP)
+        AND (${uploadIntents.nextCleanupAt} IS NULL OR ${uploadIntents.nextCleanupAt} <= CURRENT_TIMESTAMP)
+      )
+    )`)
+    .limit(limit);
+  return rows.map(row => row.scopeKey).filter(key => /^(personal|organization):[1-9][0-9]*$/.test(key));
 }

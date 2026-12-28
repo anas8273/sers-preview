@@ -20,6 +20,7 @@ import {
 import { captureAcademicContext } from "./account-db";
 import { getDb } from "./db";
 import { cancelContextualRemindersForTarget } from "./notification-db";
+import { hashProtectedOutputPassword } from "./output-password";
 import { renderHtmlToPdf } from "./pdf-renderer";
 import { renderReportWorkVersionDocx } from "./work-version-docx-renderer";
 import { renderReportWorkVersionHtml } from "./work-version-report-renderer";
@@ -1457,6 +1458,27 @@ export async function approveAssignmentLetterForUser(
   });
 }
 
+const PREHASHED_OUTPUT_PASSWORD_RE = /^(?:scrypt-v1\$[a-f0-9]{32}\$[a-f0-9]{64}|[a-f0-9]{64})$/i;
+
+export function resolveProtectedAssignmentPasswordHash(input: {
+  visibility: "protected" | "public";
+  password?: string;
+  passwordHash?: string;
+}): string | null {
+  if (input.visibility !== "protected") return null;
+  const rawCandidate = (input.password ?? input.passwordHash ?? "").trim();
+  if (!rawCandidate) {
+    throw new AssignmentValidationError("المشاركة المحمية تتطلب رمز حماية صالحًا (6 أحرف على الأقل)");
+  }
+  if (!input.password && PREHASHED_OUTPUT_PASSWORD_RE.test(rawCandidate)) {
+    return rawCandidate;
+  }
+  if (rawCandidate.length < 6 || rawCandidate.length > 128) {
+    throw new AssignmentValidationError("رمز الحماية يجب أن يتكون من 6 إلى 128 حرفًا");
+  }
+  return hashProtectedOutputPassword(rawCandidate);
+}
+
 /**
  * Separate authorized publication/sharing for an already independently approved
  * assignment letter (`A13`, `X007`). Uses canonical `APP_PUBLIC_ORIGIN` (never `sers.local`).
@@ -1466,14 +1488,13 @@ export async function publishAssignmentLetterShareForUser(
   input: {
     workVersionId: number;
     visibility: "protected" | "public";
+    password?: string;
     passwordHash?: string;
     expiresAt?: Date;
   },
   env: NodeJS.ProcessEnv = process.env,
 ) {
-  if (input.visibility === "protected" && !input.passwordHash?.trim()) {
-    throw new AssignmentValidationError("المشاركة المحمية تتطلب رمز حماية صالحًا");
-  }
+  const resolvedPasswordHash = resolveProtectedAssignmentPasswordHash(input);
   const canonicalOrigin = resolveCanonicalPublicOrigin(env);
   if (!canonicalOrigin) {
     throw new AssignmentValidationError(
@@ -1520,7 +1541,7 @@ export async function publishAssignmentLetterShareForUser(
       type: "qr",
       visibility: input.visibility,
       token,
-      passwordHash: input.visibility === "protected" ? input.passwordHash!.trim() : null,
+      passwordHash: resolvedPasswordHash,
       expiresAt: input.expiresAt ?? null,
     });
     const outputId = Number(inserted.insertId);

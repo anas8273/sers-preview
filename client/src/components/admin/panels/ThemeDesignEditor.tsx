@@ -8,7 +8,7 @@
  * ✅ مرتبط مع الموقع — التعديلات تنعكس فوراً
  */
 import { useState, useRef } from "react";
-import { trpc } from "@/lib/trpc";
+import { useLocalSectionConfigs } from "./useLocalSectionConfigs";
 import ReportPreviewRenderer from "@/components/shared/ReportPreviewRenderer";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -114,10 +114,11 @@ export default function ThemeDesignEditor({ sectionDbKey, sectionColor, sectionN
   const [activePanel, setActivePanel] = useState<"structure"|"colors"|"texts"|"advanced">("structure");
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
 
-  const { data: dbConfigs, refetch } = trpc.sectionConfigs.list.useQuery({ sectionId: sectionDbKey }, { enabled: !!sectionDbKey });
-  const createMut = trpc.sectionConfigs.create.useMutation({ onSuccess: () => { refetch(); toast.success("تم الحفظ ✨ — التعديلات تظهر للمستخدمين فوراً"); closeEdit(); } });
-  const updateMut = trpc.sectionConfigs.update.useMutation({ onSuccess: () => { refetch(); toast.success("تم التحديث ✅ — التعديلات تظهر للمستخدمين فوراً"); closeEdit(); } });
-  const deleteMut = trpc.sectionConfigs.delete.useMutation({ onSuccess: () => { refetch(); toast.success("تم الحذف 🗑️"); } });
+  const { data: dbConfigs, createMut, updateMut, deleteMut } = useLocalSectionConfigs(sectionDbKey, {
+    onCreate: () => { toast.success("تم الحفظ ✨ — تم حفظ التعديلات"); closeEdit(); },
+    onUpdate: () => { toast.success("تم التحديث ✅ — تم حفظ التعديلات"); closeEdit(); },
+    onDelete: () => { toast.success("تم الحذف 🗑️"); },
+  });
 
   const customThemes = (dbConfigs?.filter((c: any) => c.configType === "theme") || []) as any[];
   const deletedIds = (dbConfigs?.filter((c: any) => c.configType === "theme-deleted") || []).map((c: any) => c.data?.deletedId);

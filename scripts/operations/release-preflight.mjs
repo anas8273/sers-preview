@@ -5,7 +5,7 @@ import mysql from 'mysql2/promise';
 import { tsImport } from 'tsx/esm/api';
 import { verifyReleaseContract, assertSupportedSchema } from './release-contract.mjs';
 const { trustedProxyAddresses } = await tsImport('../../server/_core/http-security.ts', import.meta.url);
-const { getAuthConfig } = await tsImport('../../server/_core/env.ts', import.meta.url);
+const { validateProductionBootAuthConfig } = await tsImport('../../server/_core/env.ts', import.meta.url);
 
 export function validateReleaseConfiguration(env) {
   if (!['production', 'development'].includes(env.NODE_ENV)) throw new Error('Unsupported runtime mode');
@@ -14,9 +14,17 @@ export function validateReleaseConfiguration(env) {
   if (database.protocol !== 'mysql:' || !/^\/sers_(staging|demo)$/.test(database.pathname)) throw new Error('Unsupported release database');
   if (env.NODE_ENV === 'production') {
     // Use the exact server validator, including secret diversity, app identity,
-    // provider URL rules and callback bounds. A separate approximation can drift.
+    // standalone vs OAuth mode, provider URL rules and callback bounds.
     trustedProxyAddresses(env.SERS_TRUSTED_PROXY_IPS ?? '');
-    getAuthConfig({ appId: env.VITE_APP_ID ?? '', cookieSecret: env.JWT_SECRET ?? '', appPublicOrigin: env.APP_PUBLIC_ORIGIN ?? '', oAuthServerUrl: env.OAUTH_SERVER_URL ?? '', oAuthPortalUrl: env.OAUTH_PORTAL_URL ?? env.VITE_OAUTH_PORTAL_URL ?? '', isProduction: true });
+    validateProductionBootAuthConfig({
+      authMode: env.AUTH_MODE ?? env.SERS_AUTH_MODE ?? '',
+      appId: env.VITE_APP_ID ?? '',
+      cookieSecret: env.JWT_SECRET ?? '',
+      appPublicOrigin: env.APP_PUBLIC_ORIGIN ?? '',
+      oAuthServerUrl: env.OAUTH_SERVER_URL ?? '',
+      oAuthPortalUrl: env.OAUTH_PORTAL_URL ?? env.VITE_OAUTH_PORTAL_URL ?? '',
+      isProduction: true,
+    });
     if (env.SERS_DEMO_MODE) throw new Error('Invalid production identity configuration');
   }
   for (const name of ['SERS_UPLOAD_PERSONAL_LIMIT_BYTES', 'SERS_UPLOAD_SCHOOL_LIMIT_BYTES', 'SERS_UPLOAD_MAX_ACTIVE_INTENTS', 'SERS_CLAMAV_PORT']) {

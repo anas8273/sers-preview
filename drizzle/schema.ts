@@ -10,7 +10,9 @@ export const users = mysqlTable("users", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
-});
+}, table => ({
+  emailIdx: index("users_email_idx").on(table.email),
+}));
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
@@ -26,7 +28,11 @@ export const auditLogs = mysqlTable("audit_logs", {
   portfolioId: int("portfolioId"),
   metadata: json("metadata").$type<Record<string, string | number | boolean | null>>(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, table => ({
+  actorActionCreatedIdx: index("audit_logs_actor_action_created_idx").on(table.actorUserId, table.action, table.createdAt),
+  actorCreatedIdx: index("audit_logs_actor_created_idx").on(table.actorUserId, table.createdAt),
+  portfolioCreatedIdx: index("audit_logs_portfolio_created_idx").on(table.portfolioId, table.createdAt),
+}));
 
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = typeof auditLogs.$inferInsert;
@@ -47,7 +53,10 @@ export const portfolios = mysqlTable("portfolios", {
   reviewedAt: timestamp("reviewedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, table => ({
+  userUpdatedIdx: index("portfolios_user_updated_idx").on(table.userId, table.updatedAt),
+  statusUpdatedIdx: index("portfolios_status_updated_idx").on(table.status, table.updatedAt),
+}));
 
 export type Portfolio = typeof portfolios.$inferSelect;
 export type InsertPortfolio = typeof portfolios.$inferInsert;
@@ -64,7 +73,10 @@ export const uploadedFiles = mysqlTable("uploaded_files", {
   criterionId: varchar("criterionId", { length: 128 }),
   subEvidenceId: varchar("subEvidenceId", { length: 128 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, table => ({
+  portfolioIdx: index("uploaded_files_portfolio_idx").on(table.portfolioId),
+  userCreatedIdx: index("uploaded_files_user_created_idx").on(table.userId, table.createdAt),
+}));
 
 export type UploadedFile = typeof uploadedFiles.$inferSelect;
 export type InsertUploadedFile = typeof uploadedFiles.$inferInsert;
@@ -79,7 +91,9 @@ export const evidenceComments = mysqlTable("evidence_comments", {
   content: text("content").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, table => ({
+  portfolioCriterionEvidenceIdx: index("evidence_comments_lookup_idx").on(table.portfolioId, table.criterionId, table.evidenceId),
+}));
 
 export type EvidenceComment = typeof evidenceComments.$inferSelect;
 export type InsertEvidenceComment = typeof evidenceComments.$inferInsert;
@@ -137,7 +151,9 @@ export const shareLinks = mysqlTable("share_links", {
   maxViews: int("maxViews").default(0),
   isActive: boolean("isActive").default(true),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, table => ({
+  portfolioIdx: index("share_links_portfolio_idx").on(table.portfolioId),
+}));
 
 export type ShareLink = typeof shareLinks.$inferSelect;
 export type InsertShareLink = typeof shareLinks.$inferInsert;
@@ -237,7 +253,9 @@ export const userThemes = mysqlTable("user_themes", {
   isDefault: boolean("isDefault").default(false),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, table => ({
+  userIdx: index("user_themes_user_idx").on(table.userId),
+}));
 
 export type UserTheme = typeof userThemes.$inferSelect;
 export type InsertUserTheme = typeof userThemes.$inferInsert;
@@ -259,6 +277,7 @@ export const notificationRuntimeStates = mysqlTable(
   },
   table => [
     index("notif_runtime_cat_user_idx").on(table.category, table.userId),
+    index("notif_runtime_user_cat_idx").on(table.userId, table.category),
   ],
 );
 
