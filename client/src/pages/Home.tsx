@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import AcademicWeekWidget from "@/components/AcademicWeekWidget";
 import FreePerformanceCalculator from "@/components/FreePerformanceCalculator";
 import FreeGradeAnalyzerWidget from "@/components/FreeGradeAnalyzerWidget";
@@ -873,6 +873,48 @@ export default function Home() {
                     </button>
                   </div>
                 )}
+              </div>
+            </div>
+          </section>
+
+          {/* ═══ S5 Commercial & Live Demo Discovery Strip (/demo, /pricing, /school-quote) ═══ */}
+          <section
+            aria-label="التجربة الحية والباقات وعروض المدارس"
+            data-testid="home-s5-discovery-strip"
+            className="mt-3 rounded-2xl border border-[#C8A24A]/35 bg-gradient-to-l from-[#063330]/[0.04] via-white to-amber-50/45 px-4 py-3 shadow-xs"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#0D5C46]">استكشف المنصة قبل الاشتراك</p>
+                <p className="mt-0.5 text-xs leading-5 text-slate-600">
+                  تجرِبة حيّة معزولة بلا تسجيل، وباقات شفافة شاملة ضريبة القيمة المضافة، وعرض سعر رسمي فوري للمدارس.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href="/demo"
+                  data-testid="home-demo-cta"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#0D5C46] px-3.5 py-2 text-xs font-black text-white shadow-xs transition hover:bg-[#094736] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] focus-visible:ring-offset-2"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#E5C97B]" aria-hidden="true" />
+                  جرّب المنصة بلا تسجيل
+                </Link>
+                <Link
+                  href="/pricing"
+                  data-testid="home-pricing-cta"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#C8A24A]/60 bg-white px-3.5 py-2 text-xs font-bold text-[#063330] transition hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8A24A]"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5 shrink-0 text-[#9A7422]" aria-hidden="true" />
+                  الباقات والأسعار
+                </Link>
+                <Link
+                  href="/school-quote"
+                  data-testid="home-school-quote-cta"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 transition hover:border-[#0D5C46]/40 hover:text-[#0D5C46] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-[#0D5C46]" aria-hidden="true" />
+                  عرض سعر فوري للمدارس
+                </Link>
               </div>
             </div>
           </section>

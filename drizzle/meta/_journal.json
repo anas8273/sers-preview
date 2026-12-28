@@ -253,6 +253,13 @@
       "when": 1798422594430,
       "tag": "0035_v8_s3_branding_letterhead",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "5",
+      "when": 1798431360608,
+      "tag": "0036_v8_s5_privacy_quotes",
+      "breakpoints": true
     }
   ]
 }

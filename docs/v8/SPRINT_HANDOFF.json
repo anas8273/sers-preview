@@ -1,77 +1,76 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T03:38:00Z",
+  "updatedAt": "2026-12-28T06:28:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
   "databaseEngine": "mysql:8.4",
   "mysqlContainerName": "sers-qa-mysql",
   "lastMergedTag": "v8.0.0-alpha.1",
-  "milestoneTag": "v8.0.0-alpha.1",
-  "lastMergedPr": 59,
-  "lastMergedCommit": "0970b2ae",
-  "activeSprint": "v8.0-S4",
-  "activeBranch": "feat/v8.0-s4",
+  "milestoneTag": "v8.0.0",
+  "lastMergedPr": 60,
+  "lastMergedCommit": "ced7c9c",
+  "activeSprint": "v8.0-S5",
+  "activeBranch": "feat/v8.0-s5",
   "activeSprintStatus": "completed",
   "verificationCheckpoint": {
     "round": 2,
-    "verifierAgent": "s4-verifier",
+    "verifierAgent": "s5-verifier",
     "verdict": "PASS (0 blockers, 0 majors, 0 minors)",
-    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux files=363 / newErrors=0 / baselineDebt ratcheted 48 -> 44 / paidDown=0, lint:wiring 105/108 live-wired / orphaned=0 / scheduledFuture=3)",
-    "buildAndTestGates": "PASS (pnpm build dist/index.js 4.3mb + dist/public/index.html = 2,981 bytes < 4 KB with 0 manus-runtime/debug-collector/unload strings & 108 PWA precache entries; Vitest 185 passed files / 1,885 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa server/v8-s4-ops-search.test.ts 8/8; operations 10/10; release 32/32; browser/public-output 9/9; browser/platform-modules 8/8)",
-    "databaseSchemaMigration": "PASS (no new schema migration in v8.0-S4; live MySQL 8.4 sers_qa verified against 0034 tables support_tickets, feature_flags, saas_announcements; 75 cumulative tables within 136-table ceiling, 36 migrations, 881 columns)",
-    "liveBrowserAndUxAudit": "PASS (live /browser QA + Chromium adversarial re-audit on 1440/768/390 & 1280/360: 0 console/page errors, 0 unload Permissions-Policy warnings, 0 horizontal overflow, HTTP 200 on all 6 PWA/OG assets, 7+3 <WorkspaceShell> with single #sers-sidebar, Ctrl+K Arabic-normalized search blocked on /exam/* /shared-exam/* /online-exam/* /verify /output/*, /status + /super-admin live, ReviewsHub RTL split workbench with concurrent-safe Approve & Next, PrivateWorkspace preserved across /official-forms & /status, Home.tsx Arabic grammar polished to 75 نموذجًا & 49–52 مؤشرًا, /login GitHub button high-contrast white icon)",
+    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, 8 MoE Ed.2 models / 123 criteria; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 110/113 live-wired / orphaned=0)",
+    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB with 0 manus-runtime/debug-collector/unload strings; Vitest 193 passed files / 1,981 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa 15/15 files / 149/149 tests PASS)",
+    "databaseSchemaMigration": "PASS (migration 0036_v8_s5_privacy_quotes added 2 tables: data_lifecycle_requests & school_quotes -> 77 Drizzle schema tables / 78 total MySQL tables incl. __drizzle_migrations, 59 remaining to 136-table ceiling, 0 Drizzle drift)",
+    "liveBrowserAndUxAudit": "PASS (live /browser QA across all 6 areas on 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, sers-quote-*.pdf downloaded 76,788 bytes, commercial quote PDF 1-page A4 visually verified with zero MoE insignia, post-QA polish applied for numeral formatting, inline privacy link, and <lg mobile top clearance)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 35,
-    "tag": "0035_v8_s3_branding_letterhead",
-    "sqlFile": "drizzle/0035_v8_s3_branding_letterhead.sql",
-    "snapshotFile": "drizzle/meta/0035_snapshot.json",
-    "tablesCount": 75,
-    "tablesAdded": 0,
-    "columnsAdded": 8,
-    "remainingBudgetTo136": 61
+    "idx": 36,
+    "tag": "0036_v8_s5_privacy_quotes",
+    "sqlFile": "drizzle/0036_v8_s5_privacy_quotes.sql",
+    "snapshotFile": "drizzle/meta/0036_snapshot.json",
+    "tablesCount": 77,
+    "mysqlTablesInclMigrations": 78,
+    "tablesAdded": 2,
+    "columnsAdded": 0,
+    "remainingBudgetTo136": 59
   },
   "tracks": {
     "trackA": {
-      "agent": "s4-vite-pwa-brand",
+      "agent": "s5-legal-pages",
       "scope": [
-        "vite.config.ts & client/index.html: eliminated 366 KB vite-plugin-manus-runtime & unload Permissions-Policy warning from production builds (dist/public/index.html = 2,981 bytes < 4 KB), added Rollup vendor manualChunks, upgraded Arabic RTL VitePWA manifest (#0D5C46) with 108 precached assets & full Arabic OpenGraph WhatsApp share card metadata",
-        "Brand & PWA assets: client/public/sers-logo.svg (3,180 B), icon-192.png (192x192, 33,010 B), icon-512.png (512x512, 161,600 B), og-card.png (1200x630, 128,310 B)",
-        "client/src/lib/pwa-recovery.ts & client/src/components/ErrorBoundary.tsx (P0-03): single-shot cooldown-guarded vite:preloadError / ChunkLoadError auto-recovery + accessible Arabic RTL fallback card",
-        "client/src/lib/v8-s4-pwa-build.test.ts"
+        "Saudi legal suite: /legal/privacy (PDPL), /legal/terms, /legal/refund (7d cooling-off + 14d processing + 10% AI / 3 paid exports digital exception), /legal/cookies, /legal/dpa, /faq, /contact via shared LegalPageLayout.tsx with owner CR/VAT placeholders",
+        "PDPL CookieConsentBanner.tsx + LegalFooterLinks.tsx wired into App.tsx, Home.tsx, LoginPage.tsx, AccountHub.tsx",
+        "client/src/pages/legal/v8-s5-legal-pages.test.ts (22/22 PASS)"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s4-search-ops-server",
+      "agent": "s5-pricing-store",
       "scope": [
-        "server/v8-ops-router.ts live-wired into server/routers.ts (105/108 live-wired, 0 orphaned)",
-        "M-07 search.global: Arabic-normalized global search (أ/إ/آ->ا, ة->ه, ى->ي, tashkeel/tatweel, ١٢٣->123) across 75 Smart Docs, Official MoE Forms, core workspaces, and strictly owner-scoped work_items (zero PII leakage)",
-        "S-07 status.healthSummary (public DB-ping health summary with zero secret leak) + supportTickets.{create,listMine,adminList,adminUpdateStatus} backed by support_tickets (strict owner/admin guards)",
-        "S-01 announcements.active (SQL limit 100 superset before role filter -> top 20) + superAdmin.{overview,listFeatureFlags,upsertFeatureFlag,listAnnouncements,upsertAnnouncement} backed by feature_flags & saas_announcements (partial-update targeting preservation + strict admin FORBIDDEN guard)",
-        "server/v8-s4-ops-search.test.ts (verified in memory & live MySQL 8.4 sers_qa 8/8)"
+        "shared/pricing-plans-2026.ts: single source of truth for 7 VAT-inclusive 2026 Saudi plans (0-3,450 SAR), integer-halala splitVatInclusive, top-up packs, refund eligibility, and 3 mandatory checkout consents",
+        "server/v8-commerce-plans.ts wired into server/routers.ts (commercePlans.catalog & confirmCheckout with feature-flag gating for topUps and persisted consent audit)",
+        "client/src/pages/Pricing.tsx (/pricing), upgraded client/src/pages/Store.tsx (/store), client/src/components/store/{PricingPlansSection,PricingPlanCard,CheckoutConsentDialog,NumeralModeToggle,pricing-format,checkout-consent-state} with ١٢٣ ⇄ 123 numeral toggle",
+        "server/v8-s5-pricing-store.test.ts (17/17 PASS) & client/src/components/store/pricing-store.test.ts"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s4-workspace-shell-nav",
+      "agent": "s5-privacy-quote",
       "scope": [
-        "client/src/components/WorkspaceShell.tsx: luxury Saudi RTL 7+3 workspace navigation (WORKSPACE_PRIMARY_NAV_7 + WORKSPACE_UTILITY_NAV_3) mapping 46+ sub-routes, Ctrl+K quick-search trigger, responsive mobile drawer/bar, and scoped MutationObserver deduplicating hidden legacy #sers-sidebar IDs while preserving SersCopilotDrawer",
-        "client/src/components/CommandPalette.tsx (M-07): trpc.search.global with 200ms debounce, keyboard combobox navigation, and strict suppression on /exam/*, /shared-exam/*, /online-exam/*, /verify, /output/*",
-        "client/src/pages/StatusSupportPage.tsx (/status, S-07) & client/src/pages/SuperAdminConsolePage.tsx (/super-admin, S-01) with full targeting preservation on edit/toggle, accurate toggle toasts, and Arabic non-admin denial card",
-        "client/src/App.tsx, client/src/components/PrivateWorkspace.tsx, client/public/manus-routes.json & client/src/pages/LoginPage.tsx: wired WorkspaceShell/CommandPalette/installPwaChunkRecovery, preserved PrivateWorkspace lifecycle across /official-forms & /status, fixed /login GitHub button high-contrast icon, client/src/lib/v8-s4-shell.test.ts"
+        "drizzle/privacy-quotes.ts + migration 0036_v8_s5_privacy_quotes.sql (data_lifecycle_requests & school_quotes -> 77 Drizzle schema / 78 MySQL tables)",
+        "server/v8-privacy-router.ts: PDPL Privacy Center data export JSON, 30-day re-authenticated account deletion schedule/cancel, and processDueAccountDeletions purging passwordResetTokens atomically",
+        "server/school-quote.ts + server/pdf-renderer.ts (headerMode: 'commercial' + commercialIssuer + nowrapColumns): instant 1-page A4 commercial School Quote PDF with zero MoE insignia, 12-char verify code, LTR /legal/refund link, and public /school-quote/verify",
+        "client/src/pages/account/PrivacyCenterPage.tsx (/account/privacy), client/src/pages/SchoolQuotePage.tsx (/school-quote), client/src/pages/SchoolQuoteVerifyPage.tsx (/school-quote/verify), server/v8-s5-privacy-quote.test.ts (23/23 PASS) & privacy-quote-helpers.test.ts"
       ],
       "status": "completed"
     },
     "trackD": {
-      "agent": "s4-home-reviews-pe-ux",
+      "agent": "s5-demo-tours",
       "scope": [
-        "client/src/pages/Home.tsx: fixed truncated 2-line module card titles across 1440/768/390, added ETEC 2026 /100 readiness card with skeleton & honest empty state (49–52 مؤشرًا), Quick Verify (/verify) & Smart Docs (75 نموذجًا) entry cards",
-        "client/src/pages/ReviewsHub.tsx: responsive RTL master-detail split workbench with 1-click «اعتماد والتالي» (selectNextPendingReviewId, fresh post-decision staleTime:0 fetch, decisionInFlightRef lock, selectionGenRef manual-selection precedence verified via live Chromium concurrent-approval test)",
-        "client/src/pages/PerformanceEvidence.tsx + client/src/components/performance-evidence/{PeStandardsSummaryBar.tsx,PeQuickActionsPanel.tsx}: modular 11-standard coverage summary bar & quick export/sync panel preserving cloud-save toast & browser test contracts",
-        "scripts/qa/check-arabic-ux-lint.mjs (baselineDebt ratcheted 48 -> 44) & client/src/lib/v8-s4-ux-pages.test.ts"
+        "server/v8-demo-data.ts & server/v8-demo-router.ts: strictly isolated ephemeral 30-minute sandbox sessions across 4 Saudi roles (teacher/principal/deputy/counselor) with zero DB writes",
+        "client/src/pages/LiveDemoPage.tsx (/demo): no-signup role picker, ephemeral tasks/notes sandbox, and M-08 30-second GuidedTour",
+        "client/src/components/tours/{GuidedTour.tsx,role-tours.ts,tour-engine.ts}: encrypted privateLocalStorage vault persistence (0 raw localStorage), mounted for signed-in users in WorkspaceShell.tsx with sidebar & mobile replay triggers",
+        "server/v8-demo-isolation.test.ts (13/13), client/src/components/tours/tour-engine.test.ts (11/11), client/src/lib/v8-s5-demo-tours.test.ts (8/8)"
       ],
       "status": "completed"
     }
@@ -80,15 +79,16 @@
     "Option A: keep anas8273/sers-preview (repo ID 1182003064) and all 9 repo-bound release files untouched",
     "v8.0-S2 merged via PR #58 at 54ed78f9: 13 new MySQL 8.4 tables in 0034 (-> 75 tables), ETEC 2026 Ed.2 49/50/52 + 1-5 + Compliance-8 preserving 1447 v1, M-09/M-10, live-wired certificate-lifecycle, and frontend P1 fixes",
     "v8.0-S3 (v8.0.0-alpha.1 milestone) merged via PR #59 at 0970b2ae (local tag v8.0.0-alpha.1): 8 unified Saudi themes x 5 Layout Masters x 6 Certificate Structures (S1..S6) + 75 live Batch 1 Smart Docs (136 roadmap), migration 0035 (+8 branding columns), arabic-plural + 18x3 grammar + [[SLOT]] 409 + M-12 «سري» + /verify 12-char, M-01 LetterheadStampPad, and all 4 RTL exporters visually verified",
-    "v8.0-S4 completed on feat/v8.0-s4: 7+3 <WorkspaceShell>, Ctrl+K Arabic-normalized search, P0-03 PWA chunk recovery + <4 KB dist/public/index.html (2,981 B, 0 unload warnings), /status & /super-admin live-wired on 0034 tables, ReviewsHub RTL split workbench, Home ETEC readiness & PerformanceEvidence decomposition (baselineDebt 48 -> 44, 105/108 live-wired)",
+    "v8.0-S4 merged via PR #60 at ced7c9c: 7+3 <WorkspaceShell>, Ctrl+K Arabic-normalized search, P0-03 PWA chunk recovery + <4 KB dist/public/index.html (2,981 B, 0 unload warnings), /status & /super-admin live-wired on 0034 tables, ReviewsHub RTL split workbench, Home ETEC readiness & PerformanceEvidence decomposition (baselineDebt 48 -> 44, 105/108 live-wired)",
+    "v8.0-S5 (v8.0.0 GA milestone) completed on feat/v8.0-s5 (PR #61): Saudi legal suite, VAT-inclusive 2026 store (0-3,450 SAR), PDPL Privacy Center + commercial School Quote PDF (0036_v8_s5_privacy_quotes -> 77 Drizzle / 78 MySQL tables), and isolated /demo + M-08 30s tours (1,981 Vitest passed, 149/149 live MySQL 8.4 tests, dist/public/index.html = 3,082 B, live /browser QA PASS)",
     "Atomic sub-PR pair reserved for v8.1-S10 (s10a/s10b)"
   ],
   "openDeferredMinors": [
-    "v8.0-S5+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
+    "v8.1+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
   ],
   "nextStep0Contracts": [
-    "v8.0-S5: Continue v8.0 milestone execution off main (feat/v8.0-s5) building on v8.0-S4 <WorkspaceShell>, v8-ops-router, and <4 KB PWA shell",
-    "v8.0-S5+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
-    "v8.0-S5+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB, and drizzle-kit 0 drift green across all PRs"
+    "v8.1-S6: Begin Commercial SaaS Launch 1.0 off main on branch feat/v8.1-s6 building on v8.0.0 GA foundation",
+    "v8.1+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
+    "v8.1+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB, and drizzle-kit 0 drift green across all PRs"
   ]
 }

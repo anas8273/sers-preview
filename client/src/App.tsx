@@ -13,6 +13,8 @@ import SersCopilotDrawer from "./components/SersCopilotDrawer";
 import CommandPalette from "./components/CommandPalette";
 import RoleOnboardingModal from "./components/RoleOnboardingModal";
 import { installPwaChunkRecovery } from "./lib/pwa-recovery";
+import LegalFooterLinks, { shouldShowLegalChrome } from "./components/LegalFooterLinks";
+import CookieConsentBanner from "./components/CookieConsentBanner";
 
 const Home = lazy(() => import("./pages/Home"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
@@ -59,6 +61,18 @@ const OfficialFormsStudioPage = lazy(() => import("./pages/OfficialFormsStudioPa
 const EduToolsHubPage = lazy(() => import("./pages/EduToolsHubPage"));
 const SchoolExecutiveHubPage = lazy(() => import("./pages/SchoolExecutiveHubPage"));
 const VerifyDocumentPage = lazy(() => import("./pages/VerifyDocumentPage"));
+// v8.0-S5 — legal center, contact, FAQ, live demo, pricing, privacy & quotes
+const PrivacyPolicyPage = lazy(() => import("./pages/legal/PrivacyPolicyPage"));
+const TermsPage = lazy(() => import("./pages/legal/TermsPage"));
+const RefundPolicyPage = lazy(() => import("./pages/legal/RefundPolicyPage"));
+const DataProcessingAgreementPage = lazy(() => import("./pages/legal/DataProcessingAgreementPage"));
+const ContactPage = lazy(() => import("./pages/Contact"));
+const FaqPage = lazy(() => import("./pages/Faq"));
+const LiveDemoPage = lazy(() => import("./pages/LiveDemoPage"));
+const PricingPage = lazy(() => import("./pages/Pricing"));
+const PrivacyCenterPage = lazy(() => import("./pages/account/PrivacyCenterPage"));
+const SchoolQuotePage = lazy(() => import("./pages/SchoolQuotePage"));
+const SchoolQuoteVerifyPage = lazy(() => import("./pages/SchoolQuoteVerifyPage"));
 
 function LoadingFallback() {
   return (
@@ -102,9 +116,21 @@ function Router() {
         <Route path={"/modules/support"} component={SupportModulesPage} />
         <Route path={"/reviews"} component={ReviewsHub} />
         <Route path={"/notifications"} component={NotificationsHub} />
+        <Route path={"/account/privacy"} component={PrivacyCenterPage} />
         <Route path={"/account"} component={AccountHub} />
         <Route path={"/status"} component={StatusSupportPage} />
         <Route path={"/catalog"} component={CatalogPage} />
+        <Route path={"/legal/privacy"} component={PrivacyPolicyPage} />
+        <Route path={"/legal/terms"} component={TermsPage} />
+        <Route path={"/legal/refund"} component={RefundPolicyPage} />
+        <Route path={"/legal/dpa"} component={DataProcessingAgreementPage} />
+        <Route path={"/legal"} component={PrivacyPolicyPage} />
+        <Route path={"/contact"} component={ContactPage} />
+        <Route path={"/faq"} component={FaqPage} />
+        <Route path={"/demo"} component={LiveDemoPage} />
+        <Route path={"/pricing"} component={PricingPage} />
+        <Route path={"/school-quote/verify"} component={SchoolQuoteVerifyPage} />
+        <Route path={"/school-quote"} component={SchoolQuotePage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />
@@ -183,6 +209,17 @@ function AppChrome() {
   );
 }
 
+function LegalChrome() {
+  const [location] = useLocation();
+  if (!shouldShowLegalChrome(location)) return null;
+  return (
+    <>
+      <LegalFooterLinks />
+      <CookieConsentBanner />
+    </>
+  );
+}
+
 function AppShell() {
   const [location] = useLocation();
   if (isPublicVerifyRoute(location)) {
@@ -197,6 +234,7 @@ function AppShell() {
       <WorkspaceShell>
         <div id="sers-main-content" tabIndex={-1} className="outline-none min-w-0">
           <Router />
+          <LegalChrome />
         </div>
         <AppChrome />
       </WorkspaceShell>

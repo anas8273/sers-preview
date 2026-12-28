@@ -7,6 +7,7 @@ import {
   BriefcaseBusiness,
   Building2,
   CheckSquare,
+  Compass,
   FileSpreadsheet,
   Home,
   Menu,
@@ -18,6 +19,13 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { useUserStore } from "@/stores/userStore";
+import { GuidedTour, useRememberedTour } from "@/components/tours/GuidedTour";
+import {
+  isWorkspaceTourAutoEligibleRoute,
+  resolveWorkspaceTourRole,
+  WORKSPACE_ROLE_TOURS,
+} from "@/components/tours/role-tours";
 
 export type WorkspacePrimaryNavId =
   | "home"
@@ -137,7 +145,7 @@ export const WORKSPACE_PRIMARY_NAV_7: readonly WorkspaceNavItem<WorkspacePrimary
     shortLabel: "المتجر",
     path: "/store",
     description: "حزم القوالب وباقات المنصة",
-    aliases: ["/store"],
+    aliases: ["/store", "/pricing", "/school-quote"],
     section: "primary",
   },
 ] as const;
@@ -307,6 +315,21 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
   const hidden = shouldHideWorkspaceShell(location);
   const activeNavId = resolveActiveWorkspaceNavId(location);
   const searchBlocked = isCommandPaletteBlockedRoute(location);
+  const jobTitle = useUserStore((s) => s.profile.jobTitle);
+  const workspaceTourRole = resolveWorkspaceTourRole(jobTitle, user?.role);
+  const workspaceTour = WORKSPACE_ROLE_TOURS[workspaceTourRole];
+  const tourAutoEligible =
+    Boolean(user) && !hidden && !searchBlocked && isWorkspaceTourAutoEligibleRoute(location);
+  const {
+    open: workspaceTourOpen,
+    close: closeWorkspaceTour,
+    replay: replayWorkspaceTour,
+  } = useRememberedTour(workspaceTour, user?.id, tourAutoEligible);
+  const startQuickTour = () => {
+    setDrawerOpen(false);
+    setMoreOpen(false);
+    replayWorkspaceTour();
+  };
 
   // Strip duplicate id="sers-sidebar" from hidden legacy per-page <AppSidebar> nodes
   // so exactly ONE #sers-sidebar exists in the DOM (preserving SersCopilotDrawer lookup).
@@ -597,6 +620,24 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
               </kbd>
             </button>
           )}
+
+          {Boolean(user) && !searchBlocked && (
+            <button
+              type="button"
+              onClick={startQuickTour}
+              data-testid="workspace-tour-trigger"
+              aria-label="جولة سريعة في المنصة (٣٠ ثانية)"
+              className="mt-2 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-amber-200/90 bg-amber-50/70 px-3 py-2 text-xs text-amber-950 transition-all hover:border-amber-300 hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Compass className="h-4 w-4 shrink-0 text-[#0D5C46]" aria-hidden="true" />
+                <span className="truncate font-bold">جولة سريعة</span>
+              </span>
+              <span className="shrink-0 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                ٣٠ث
+              </span>
+            </button>
+          )}
         </div>
 
         {/* 7 Primary Workspaces */}
@@ -787,6 +828,22 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
                     Ctrl+K
                   </kbd>
                 </button>
+                {Boolean(user) && (
+                  <button
+                    type="button"
+                    onClick={startQuickTour}
+                    data-testid="workspace-mobile-tour-trigger"
+                    className="mt-2 flex min-h-11 w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Compass className="h-4 w-4 text-[#0D5C46]" aria-hidden="true" />
+                      <span>جولة سريعة في المنصة</span>
+                    </span>
+                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                      ٣٠ث
+                    </span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -869,6 +926,15 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
           </button>
         </div>
       </nav>
+
+      {workspaceTourOpen && Boolean(user) && !hidden && !searchBlocked ? (
+        <GuidedTour
+          key={workspaceTour.id}
+          tour={workspaceTour}
+          userScope={user?.id}
+          onClose={closeWorkspaceTour}
+        />
+      ) : null}
     </div>
   );
 }

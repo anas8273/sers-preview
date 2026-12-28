@@ -109,6 +109,10 @@
       "title": "الإشعارات"
     },
     {
+      "path": "/account/privacy",
+      "title": "خصوصية الحساب وحقوق البيانات"
+    },
+    {
       "path": "/account",
       "title": "الحساب والمدرسة"
     },
@@ -119,6 +123,50 @@
     {
       "path": "/catalog",
       "title": "مكتبة الأدوات والخدمات"
+    },
+    {
+      "path": "/legal/privacy",
+      "title": "سياسة الخصوصية"
+    },
+    {
+      "path": "/legal/terms",
+      "title": "الشروط والأحكام"
+    },
+    {
+      "path": "/legal/refund",
+      "title": "سياسة الإلغاء والاسترجاع"
+    },
+    {
+      "path": "/legal/dpa",
+      "title": "اتفاقية معالجة البيانات للمدارس"
+    },
+    {
+      "path": "/legal",
+      "title": "المركز القانوني"
+    },
+    {
+      "path": "/contact",
+      "title": "تواصل معنا"
+    },
+    {
+      "path": "/faq",
+      "title": "الأسئلة الشائعة"
+    },
+    {
+      "path": "/demo",
+      "title": "النسخة التجريبية الحية"
+    },
+    {
+      "path": "/pricing",
+      "title": "الباقات والأسعار"
+    },
+    {
+      "path": "/school-quote/verify",
+      "title": "التحقق من عرض السعر"
+    },
+    {
+      "path": "/school-quote",
+      "title": "عرض السعر الفوري للمدارس"
     },
     {
       "path": "/performance-evidence"

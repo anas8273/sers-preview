@@ -1,7 +1,9 @@
 /*
- * المتجر الرقمي الموحد - عرض جميع المنتجات الرقمية
- * فلترة حسب الفئة + الوظيفة + البحث
- * بدون دفع حالياً - عرض فقط مع "قريباً" (O001 display-only)
+ * المتجر الرقمي الموحد — SERS v8.0-S5 (المتجر الأخضر/الذهبي)
+ * - باقات 2026 السبع من المصدر الوحيد `shared/pricing-plans-2026.ts` عبر `PricingPlansSection`.
+ * - الاشتراك محمي بثلاث موافقات إلزامية (الشروط + الاسترداد + الاستثناء الرقمي).
+ * - كتالوج المنتجات: فلترة حسب القسم + الوظيفة + البحث، وكل بطاقة تفتح قسمها الحقيقي.
+ * - O001: شراء المنتجات المفردة يبقى للعرض فقط حتى نشر مزود الدفع والتسليم؛ الاشتراك يتم عبر الباقات.
  */
 import { useState, useMemo } from "react";
 import { useLocation } from "wouter";
@@ -9,10 +11,11 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import {
   ArrowLeft, Search, X, ShoppingBag, Filter, Star,
-  Download, FileText, ShoppingCart, Tag, Eye, Clock,
+  FileText, Tag, ExternalLink,
   LayoutGrid, GraduationCap, Building2, HeartHandshake,
-  Trophy, Baby, Accessibility, Sparkles, Check, Crown, ShieldCheck
+  Trophy, Baby, Accessibility, ShieldCheck
 } from "lucide-react";
+import { PricingPlansSection } from "@/components/store/PricingPlansSection";
 import {
   sections, getStoreCategories, USER_ROLES,
   type Section, type Service, type UserRole
@@ -52,93 +55,6 @@ function getAllCategories(): string[] {
 const roleIconMap: Record<string, React.ComponentType<any>> = {
   LayoutGrid, GraduationCap, Building2, HeartHandshake, Trophy, Baby, Accessibility,
 };
-
-interface PricingTierPreview {
-  id: string;
-  name: string;
-  priceLabel: string;
-  billingNote: string;
-  badge?: string;
-  highlight?: boolean;
-  summary: string;
-  features: string[];
-  accentClasses: {
-    border: string;
-    badgeBg: string;
-    iconBg: string;
-    priceText: string;
-    checkText: string;
-  };
-  icon: React.ComponentType<any>;
-}
-
-const PRICING_PREVIEW_TIERS: PricingTierPreview[] = [
-  {
-    id: "free-teacher",
-    name: "المعلم المجاني",
-    priceLabel: "0 ر.س",
-    billingNote: "مجاني بالكامل",
-    summary: "بداية سريعة لأدوات المعلم اليومية وحساب الأداء الوظيفي.",
-    features: [
-      "أدوات أساسية",
-      "حاسبة الأداء",
-      "حفظ سحابي محدود",
-    ],
-    accentClasses: {
-      border: "border-slate-200",
-      badgeBg: "bg-slate-100 text-slate-700",
-      iconBg: "bg-slate-100 text-slate-700",
-      priceText: "text-emerald-700",
-      checkText: "text-emerald-600",
-    },
-    icon: GraduationCap,
-  },
-  {
-    id: "teacher-plus",
-    name: "معلم بلس",
-    priceLabel: "69 ر.س",
-    billingNote: "سنوياً — معاينة",
-    badge: "الأكثر ملاءمة للمعلم",
-    highlight: true,
-    summary: "تجربة متكاملة للتوثيق الذكي وبناء ملف الإنجاز الاحترافي.",
-    features: [
-      "استوديو المعلم الذكي غير محدود",
-      "تصدير عروض PPTX جاهزة",
-      "توثيق صوتي للشواهد والأعمال",
-      "ملف إنجاز ومشاركة عبر QR/PIN",
-    ],
-    accentClasses: {
-      border: "border-pink-300 ring-1 ring-pink-200/70",
-      badgeBg: "bg-pink-600 text-white",
-      iconBg: "bg-pink-50 text-pink-700",
-      priceText: "text-pink-700",
-      checkText: "text-pink-600",
-    },
-    icon: Sparkles,
-  },
-  {
-    id: "school-all-in",
-    name: "المدرسة الشاملة",
-    priceLabel: "299 ر.س",
-    billingNote: "سنوياً — تشمل جميع معلمي المدرسة — معاينة",
-    badge: "للمدارس والقيادة",
-    summary: "منظومة شاملة للتقويم المدرسي وقيادة جميع أدوار المدرسة.",
-    features: [
-      "التقويم الذاتي المدرسي",
-      "استيراد PDF التقويم الخارجي (4 خطط)",
-      "لوحة المدير والمراجعات والاعتماد",
-      "وحدات الأدوار الـ 14 كاملة",
-    ],
-    accentClasses: {
-      border: "border-indigo-200",
-      badgeBg: "bg-indigo-600 text-white",
-      iconBg: "bg-indigo-50 text-indigo-700",
-      priceText: "text-indigo-700",
-      checkText: "text-indigo-600",
-    },
-    icon: Building2,
-  },
-];
 
 export default function Store() {
   const [, navigate] = useLocation();
@@ -235,55 +151,55 @@ export default function Store() {
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-24 lg:pb-10" dir="rtl">
       {/* Header */}
-      <div className="w-full bg-gradient-to-l from-pink-700 via-pink-600 to-pink-500">
+      <div className="w-full bg-gradient-to-l from-[#063330] via-[#0B4F4A] to-[#0E5F57]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-          <button type="button" onClick={() => navigate("/")} className="flex items-center gap-2 text-white/70 hover:text-white mb-4 transition-colors">
-            <ArrowLeft className="w-4 h-4" />
+          <button type="button" onClick={() => navigate("/")} className="flex min-h-11 items-center gap-2 text-white/70 hover:text-white mb-4 transition-colors">
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             <span className="text-sm">العودة للرئيسية</span>
           </button>
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center">
-              <ShoppingBag className="w-8 h-8 text-white" />
+            <div className="w-16 h-16 rounded-2xl border border-[#D4AF37]/40 bg-white/10 backdrop-blur-sm flex items-center justify-center">
+              <ShoppingBag className="w-8 h-8 text-[#D4AF37]" aria-hidden="true" />
             </div>
             <div>
               <h1 className="text-2xl md:text-3xl font-black text-white" style={{ fontFamily: "'Tajawal', sans-serif" }}>
-                المتجر الرقمي
+                متجر سيرس
               </h1>
               <p className="text-white/80 text-sm mt-1">
-                {allItems.length} منتج رقمي تعليمي · {totalFree} مجاني · {totalPaid} مدفوع
+                باقات الاشتراك 2026 · {allItems.length} منتج رقمي تعليمي · {totalFree} مجاني · {totalPaid} مدفوع
               </p>
-              <p className="mt-2 text-xs text-white/70">كتالوج للعرض فقط حالياً؛ الشراء والتنزيل يحتاجان مزود دفع وتسليم منشورين.</p>
             </div>
           </div>
         </div>
       </div>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        <section aria-label="حالة المتجر والصلاحيات" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs leading-6 text-amber-950">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-bold">
-              قريباً — الشراء والدفع الإلكتروني الحقيقي غير مفعلَين في هذه المرحلة (وضع العرض فقط).
-            </p>
-            {isAuthenticated && commerceStatusQuery.data && (
-              <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 border border-amber-200">
-                {commerceStatusQuery.data.sandboxEnabled ? "وضع الاختبار المعزول (Sandbox)" : "وضع العرض فقط"}
-              </span>
-            )}
-          </div>
-          {isAuthenticated && storeError && (
-            <div role="alert" className="mt-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-              <p className="font-bold">تعذر تحميل بيانات المتجر والصلاحيات: {storeError.message}</p>
-              <button
-                type="button"
-                onClick={retryFailedStoreQueries}
-                className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-900 hover:bg-red-100"
-              >
-                إعادة المحاولة
-              </button>
+        {isAuthenticated && (
+          <section aria-label="حالة المتجر والصلاحيات" className="mb-6 rounded-2xl border border-[#B7CEB8] bg-white p-4 text-xs leading-6 text-[#0C1F1D]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 font-bold text-[#063330]">
+                <ShieldCheck className="h-4 w-4 text-[#735208]" aria-hidden="true" />
+                اشتراكاتي وصلاحياتي
+              </p>
+              {commerceStatusQuery.data && (
+                <span className="rounded-full border border-[#D4AF37]/50 bg-[#FFFBEB] px-2.5 py-1 text-[11px] font-bold text-[#3F2E05]">
+                  {commerceStatusQuery.data.sandboxEnabled ? "وضع الاختبار المعزول" : "الدفع الإلكتروني يُفتح قريباً"}
+                </span>
+              )}
             </div>
-          )}
-          {isAuthenticated && (
-            <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-amber-900">
+            {storeError && (
+              <div role="alert" className="mt-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                <p className="font-bold">تعذر تحميل بيانات المتجر والصلاحيات: {storeError.message}</p>
+                <button
+                  type="button"
+                  onClick={retryFailedStoreQueries}
+                  className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-900 hover:bg-red-100"
+                >
+                  إعادة المحاولة
+                </button>
+              </div>
+            )}
+            <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-[#2D4541]">
               {commerceProductsQuery.data !== undefined && !commerceProductsQuery.error && (
                 <span>المنتجات المسجلة في الخادم: <strong>{commerceProductsQuery.data.length}</strong></span>
               )}
@@ -291,112 +207,28 @@ export default function Store() {
                 <span>صلاحياتي النشطة: <strong>{myEntitlementsQuery.data.length}</strong></span>
               )}
             </div>
-          )}
-          {isAuthenticated && (myEntitlementsQuery.data?.length ?? 0) > 0 && (
-            <ul className="mt-2 flex flex-wrap gap-2">
-              {myEntitlementsQuery.data?.map(item => (
-                <li key={item.id} className="rounded-lg border border-amber-200 bg-white px-2.5 py-1 text-[11px] font-semibold">
-                  {item.productName} ({item.productType})
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+            {(myEntitlementsQuery.data?.length ?? 0) > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {myEntitlementsQuery.data?.map(item => (
+                  <li key={item.id} className="rounded-lg border border-[#B7CEB8] bg-[#F6F9F4] px-2.5 py-1 text-[11px] font-semibold">
+                    {item.productName} ({item.productType})
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
 
-        {/* Pricing & Packaging Preview (O001 display-only, live payments disabled) */}
-        <section
-          aria-label="باقات منصة سيرس — معاينة"
-          className="mb-8 rounded-2xl border border-gray-200 bg-white p-5 sm:p-6 shadow-sm"
-        >
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-5">
-            <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-pink-50 px-3 py-1 text-[11px] font-bold text-pink-700 mb-2">
-                <Crown className="w-3.5 h-3.5" />
-                <span>باقات الاشتراك السعودية</span>
-              </div>
-              <h2
-                className="text-xl sm:text-2xl font-black text-gray-900"
-                style={{ fontFamily: "'Tajawal', sans-serif" }}
-              >
-                باقات منصة سيرس — معاينة
-              </h2>
-              <p className="text-xs sm:text-sm text-gray-600 mt-1">
-                مقارنة شفافة للباقات المخطط لها للمعلمين والمدارس داخل المملكة العربية السعودية.
-              </p>
-            </div>
-            <div className="inline-flex items-center gap-2 self-start md:self-center rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900">
-              <ShieldCheck className="w-4 h-4 shrink-0 text-amber-700" />
-              <span>الدفع الإلكتروني الحي غير مفعّل حالياً — معاينة الباقات فقط</span>
-            </div>
-          </div>
+        <div className="mb-8">
+          <PricingPlansSection basePath="/store" />
+        </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {PRICING_PREVIEW_TIERS.map((tier) => {
-              const TierIcon = tier.icon;
-              return (
-                <article
-                  key={tier.id}
-                  className={`relative flex flex-col justify-between rounded-2xl border bg-white p-5 transition-shadow ${tier.accentClasses.border} ${
-                    tier.highlight ? "shadow-md" : "shadow-xs"
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2 mb-3">
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${tier.accentClasses.iconBg}`}>
-                        <TierIcon className="w-5 h-5" />
-                      </div>
-                      {tier.badge && (
-                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${tier.accentClasses.badgeBg}`}>
-                          {tier.badge}
-                        </span>
-                      )}
-                    </div>
-
-                    <h3
-                      className="text-lg font-black text-gray-900"
-                      style={{ fontFamily: "'Tajawal', sans-serif" }}
-                    >
-                      {tier.name}
-                    </h3>
-                    <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                      {tier.summary}
-                    </p>
-
-                    <div className="mt-4 pb-4 border-b border-gray-100">
-                      <div className={`text-2xl font-black ${tier.accentClasses.priceText}`}>
-                        {tier.priceLabel}
-                      </div>
-                      <p className="text-[11px] font-semibold text-gray-500 mt-0.5">
-                        {tier.billingNote}
-                      </p>
-                    </div>
-
-                    <ul className="mt-4 space-y-2.5">
-                      {tier.features.map((feature) => (
-                        <li key={feature} className="flex items-start gap-2 text-xs text-gray-700 leading-5">
-                          <Check className={`w-4 h-4 shrink-0 mt-0.5 ${tier.accentClasses.checkText}`} />
-                          <span>{feature}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="mt-5 pt-4 border-t border-gray-100">
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs font-bold text-amber-900 cursor-not-allowed opacity-90"
-                    >
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>معاينة فقط — الدفع غير مفعّل</span>
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
+        <h2 className="mb-4 text-lg font-black text-[#063330]" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+          كتالوج المنتجات الرقمية
+        </h2>
+        <p className="-mt-2 mb-4 text-xs text-[#2D4541]">
+          كتالوج للعرض فقط حالياً؛ شراء المنتجات المفردة غير منشور بعد، والوصول إليها يتم عبر الأقسام أو الباقات أعلاه.
+        </p>
 
         {/* Search + Sort */}
         <div className="flex flex-col sm:flex-row gap-3 mb-6">
@@ -407,7 +239,7 @@ export default function Store() {
               placeholder="ابحث في المنتجات..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pr-10 pl-4 py-2.5 rounded-xl bg-white border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500/20 focus:border-pink-400 transition-all"
+              className="w-full pr-10 pl-4 py-2.5 rounded-xl bg-white border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#0B4F4A]/20 focus:border-[#0B4F4A] transition-all"
             />
             {searchQuery && (
               <button type="button" aria-label="مسح البحث" onClick={() => setSearchQuery("")} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
@@ -418,7 +250,7 @@ export default function Store() {
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
-            className="px-4 py-2.5 rounded-xl bg-white border border-gray-200 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-pink-500/20"
+            className="px-4 py-2.5 rounded-xl bg-white border border-gray-200 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#0B4F4A]/20"
           >
             <option value="default">الترتيب الافتراضي</option>
             <option value="free-first">المجاني أولاً</option>
@@ -433,24 +265,26 @@ export default function Store() {
             {/* Category filter */}
             <div className="bg-white rounded-xl border border-gray-200 p-4 mb-4">
               <h3 className="font-bold text-gray-800 text-sm mb-3 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
-                <Tag className="w-4 h-4 text-pink-600" />
+                <Tag className="w-4 h-4 text-[#735208]" />
                 الأقسام
               </h3>
               <div className="space-y-1">
                 <button
+                  type="button"
                   onClick={() => setSelectedCategory("all")}
                   className={`w-full text-right px-3 py-2 rounded-lg text-xs font-medium transition-all ${
-                    selectedCategory === "all" ? "bg-pink-50 text-pink-700" : "text-gray-600 hover:bg-gray-50"
+                    selectedCategory === "all" ? "bg-[#0B4F4A]/10 text-[#063330]" : "text-gray-600 hover:bg-gray-50"
                   }`}
                 >
                   الكل ({allItems.length})
                 </button>
                 {sectionCategories.map((cat) => (
                   <button
+                    type="button"
                     key={cat.id}
                     onClick={() => setSelectedCategory(cat.id)}
                     className={`w-full text-right px-3 py-2 rounded-lg text-xs font-medium transition-all ${
-                      selectedCategory === cat.id ? "bg-pink-50 text-pink-700" : "text-gray-600 hover:bg-gray-50"
+                      selectedCategory === cat.id ? "bg-[#0B4F4A]/10 text-[#063330]" : "text-gray-600 hover:bg-gray-50"
                     }`}
                   >
                     {cat.label} ({cat.count})
@@ -463,16 +297,17 @@ export default function Store() {
             {subCategories.length > 0 && (
               <div className="bg-white rounded-xl border border-gray-200 p-4 mb-4">
                 <h3 className="font-bold text-gray-800 text-sm mb-3 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
-                  <FileText className="w-4 h-4 text-pink-600" />
+                  <FileText className="w-4 h-4 text-[#735208]" />
                   فئات المتجر الرقمي
                 </h3>
                 <div className="space-y-1">
                   {subCategories.map((cat) => (
                     <button
+                      type="button"
                       key={cat}
                       onClick={() => setSelectedCategory(`sub:${cat}`)}
                       className={`w-full text-right px-3 py-2 rounded-lg text-xs font-medium transition-all ${
-                        selectedCategory === `sub:${cat}` ? "bg-pink-50 text-pink-700" : "text-gray-600 hover:bg-gray-50"
+                        selectedCategory === `sub:${cat}` ? "bg-[#0B4F4A]/10 text-[#063330]" : "text-gray-600 hover:bg-gray-50"
                       }`}
                     >
                       {cat}
@@ -485,7 +320,7 @@ export default function Store() {
             {/* Role filter */}
             <div className="bg-white rounded-xl border border-gray-200 p-4">
               <h3 className="font-bold text-gray-800 text-sm mb-3 flex items-center gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
-                <Filter className="w-4 h-4 text-pink-600" />
+                <Filter className="w-4 h-4 text-[#735208]" />
                 الوظيفة
               </h3>
               <div className="space-y-1">
@@ -493,10 +328,11 @@ export default function Store() {
                   const Icon = roleIconMap[role.icon] || LayoutGrid;
                   return (
                     <button
+                      type="button"
                       key={role.id}
                       onClick={() => setSelectedRole(role.id)}
                       className={`w-full text-right px-3 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-2 ${
-                        selectedRole === role.id ? "bg-pink-50 text-pink-700" : "text-gray-600 hover:bg-gray-50"
+                        selectedRole === role.id ? "bg-[#0B4F4A]/10 text-[#063330]" : "text-gray-600 hover:bg-gray-50"
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5" />
@@ -514,8 +350,9 @@ export default function Store() {
               <p className="text-sm text-gray-500">{filteredItems.length} منتج</p>
               {(selectedCategory !== "all" || selectedRole !== "all" || searchQuery) && (
                 <button
+                  type="button"
                   onClick={() => { setSelectedCategory("all"); setSelectedRole("all"); setSearchQuery(""); }}
-                  className="text-xs text-pink-600 hover:text-pink-700 font-medium"
+                  className="text-xs text-[#735208] hover:text-[#063330] font-medium"
                 >
                   إزالة الفلاتر
                 </button>
@@ -531,7 +368,7 @@ export default function Store() {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                 <>
-                  {filteredItems.map(({ section, service }, index) => (
+                  {filteredItems.map(({ section, service }) => (
                     <div
                       key={service.id}
                       className="bg-white rounded-xl border border-gray-100 overflow-hidden transition-all group"
@@ -575,17 +412,28 @@ export default function Store() {
                         {/* Price + CTA */}
                         <div className="flex items-center justify-between pt-3 border-t border-gray-50">
                           {service.price > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-sm font-black text-orange-600">
+                            <span className="inline-flex items-center gap-1 text-sm font-black text-[#063330]">
                               {service.price} ر.س
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-sm font-black text-green-600">
+                            <span className="inline-flex items-center gap-1 text-sm font-black text-[#0B4F4A]">
                               <Star className="w-3.5 h-3.5" /> مجاني
                             </span>
                           )}
-                          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200" aria-label="الشراء والتنزيل غير منشورين">
-                            <Clock className="w-3 h-3" /> قريباً — للعرض فقط
-                          </span>
+                          {section.comingSoon ? (
+                            <span className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F6F9F4] text-[#2D4541]">
+                              القسم قيد الإعداد
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => navigate(section.route ?? `/section/${section.slug}`)}
+                              aria-label={`فتح قسم ${section.title} لاستخدام ${service.title}`}
+                              className="inline-flex min-h-9 items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#063330] text-white hover:bg-[#0B4F4A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
+                            >
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" /> فتح القسم
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>

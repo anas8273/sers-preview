@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
+import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
-import { toast } from "sonner";
 import { Loader2, Search, Users, ShieldCheck, Trash2, BarChart3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -82,9 +82,8 @@ export default function UsersPanel() {
                     <ShieldCheck className="w-3 h-3 ml-1" />
                     {user.role === "admin" ? "مدير" : "مستخدم"}
                   </Badge>
-                  <Button variant="outline" size="sm" className="text-xs h-8"
-                    onClick={() => toast.info("تعديل صلاحيات المدارس يتم من صفحة الحساب وإدارة الأعضاء")}>
-                    إدارة الصلاحية
+                  <Button asChild variant="outline" size="sm" className="text-xs h-8">
+                    <Link href="/account" title="تعديل صلاحيات المدارس يتم من صفحة الحساب وإدارة الأعضاء">إدارة الصلاحية</Link>
                   </Button>
                   <Button variant="outline" size="sm" className="text-xs h-8 text-red-500 hover:text-red-700"
                     onClick={() => setDeleteDialog(user.id)}>
