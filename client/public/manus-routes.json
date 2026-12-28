@@ -169,6 +169,18 @@
       "title": "عرض السعر الفوري للمدارس"
     },
     {
+      "path": "/teaching/omr",
+      "title": "استوديو التصحيح الآلي بالكاميرا (SERS-OMR)"
+    },
+    {
+      "path": "/teaching/qudrat",
+      "title": "استوديو خطط القدرات والتحصيلي"
+    },
+    {
+      "path": "/teaching/class-tools",
+      "title": "أدوات الحصة التفاعلية"
+    },
+    {
       "path": "/performance-evidence"
     },
     {

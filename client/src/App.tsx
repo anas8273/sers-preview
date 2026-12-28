@@ -73,6 +73,10 @@ const PricingPage = lazy(() => import("./pages/Pricing"));
 const PrivacyCenterPage = lazy(() => import("./pages/account/PrivacyCenterPage"));
 const SchoolQuotePage = lazy(() => import("./pages/SchoolQuotePage"));
 const SchoolQuoteVerifyPage = lazy(() => import("./pages/SchoolQuoteVerifyPage"));
+// v8.1-S6 — SERS-OMR, Qudrat & Tahsili planner (M-11), and Classroom Toolkit (M-14)
+const OmrStudioPage = lazy(() => import("./pages/OmrStudioPage"));
+const QudratTahsiliPage = lazy(() => import("./pages/QudratTahsiliPage"));
+const ClassToolsPage = lazy(() => import("./pages/ClassToolsPage"));
 
 function LoadingFallback() {
   return (
@@ -131,6 +135,9 @@ function Router() {
         <Route path={"/pricing"} component={PricingPage} />
         <Route path={"/school-quote/verify"} component={SchoolQuoteVerifyPage} />
         <Route path={"/school-quote"} component={SchoolQuotePage} />
+        <Route path={"/teaching/omr"} component={OmrStudioPage} />
+        <Route path={"/teaching/qudrat"} component={QudratTahsiliPage} />
+        <Route path={"/teaching/class-tools"} component={ClassToolsPage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />

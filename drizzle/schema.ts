@@ -396,3 +396,23 @@ export {
   type SchoolQuote,
   type InsertSchoolQuote,
 } from "./privacy-quotes";
+
+export {
+  OMR_ESSAY_SOURCES,
+  omrAssessments,
+  omrScanSubmissions,
+  omrEssayDrafts,
+  qudratStudyPlans,
+  classToolPresets,
+  type OmrAssessment,
+  type InsertOmrAssessment,
+  type OmrScanSubmission,
+  type InsertOmrScanSubmission,
+  type OmrEssayDraft,
+  type InsertOmrEssayDraft,
+  type QudratStudyPlan,
+  type InsertQudratStudyPlan,
+  type ClassToolPreset,
+  type InsertClassToolPreset,
+} from "./omr";
+

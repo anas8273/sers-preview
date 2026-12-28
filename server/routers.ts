@@ -136,6 +136,8 @@ import { demoRouter } from "./v8-demo-router";
 import { commercePlansRouter } from "./v8-commerce-plans";
 import { privacyRouter } from "./v8-privacy-router";
 import { schoolQuoteRouter } from "./school-quote";
+import { omrRouter } from "./v8-omr-router";
+import { teachingToolsRouter } from "./v8-teaching-tools-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2052,6 +2054,10 @@ export const appRouter = router({
   schoolQuote: schoolQuoteRouter,
   demo: demoRouter,
   commercePlans: commercePlansRouter,
+
+  // ─── v8.1-S6: SERS-OMR (Local CV + KS-10 Item Analysis + C-12 Essay Assist) & Qudrat/Class Tools (M-11/M-14) ───
+  omr: omrRouter,
+  teachingTools: teachingToolsRouter,
 });
 
 export type AppRouter = typeof appRouter;
