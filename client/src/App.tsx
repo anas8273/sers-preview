@@ -96,6 +96,10 @@ const VisitReadinessPage = lazy(() => import("./pages/VisitReadinessPage"));
 const PublicReviewerPortalPage = lazy(() => import("./pages/PublicReviewerPortalPage"));
 const ClassVisitPage = lazy(() => import("./pages/ClassVisitPage"));
 const PdfAuditPage = lazy(() => import("./pages/PdfAuditPage"));
+// v8.1-S10b — Billing & ZATCA Portal (`/billing`), 30-Min School Setup Wizard (`/account/setup-wizard`), Drive RAG & PDPL Governance (`/support/ai-knowledge`)
+const BillingPortalPage = lazy(() => import("./pages/BillingPortalPage"));
+const SchoolSetupWizardPage = lazy(() => import("./pages/SchoolSetupWizardPage"));
+const AiKnowledgeGovernancePage = lazy(() => import("./pages/AiKnowledgeGovernancePage"));
 
 function LoadingFallback() {
   return (
@@ -140,6 +144,7 @@ function Router() {
         <Route path={"/reviews"} component={ReviewsHub} />
         <Route path={"/notifications"} component={NotificationsHub} />
         <Route path={"/account/privacy"} component={PrivacyCenterPage} />
+        <Route path={"/account/setup-wizard"} component={SchoolSetupWizardPage} />
         <Route path={"/account"} component={AccountHub} />
         <Route path={"/status"} component={StatusSupportPage} />
         <Route path={"/catalog"} component={CatalogPage} />
@@ -174,6 +179,8 @@ function Router() {
         <Route path={"/p/supervisor/:token"} component={PublicReviewerPortalPage} />
         <Route path={"/teaching/class-visit"} component={ClassVisitPage} />
         <Route path={"/tools/pdf-audit"} component={PdfAuditPage} />
+        <Route path={"/billing"} component={BillingPortalPage} />
+        <Route path={"/support/ai-knowledge"} component={AiKnowledgeGovernancePage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />

@@ -757,6 +757,74 @@ export default function AccountHub() {
           </Link>
         </div>
       </section>
+      <section
+        data-testid="account-s10b-launch-hub"
+        aria-label="بوابة الفوترة وتأسيس المدرسة وحوكمة الذكاء الاصطناعي"
+        className="grid gap-4 md:grid-cols-3"
+      >
+        <article className="flex flex-col justify-between rounded-2xl border border-[#C8A24B]/50 bg-gradient-to-l from-[#FFFDF7] to-white p-5 shadow-xs">
+          <div>
+            <span className="inline-flex rounded-full bg-[#063330] px-2.5 py-0.5 text-[10px] font-extrabold text-[#F3DFA2]">
+              الفوترة و ZATCA · أرشيف فارس
+            </span>
+            <h2 className="mt-2 text-sm font-black text-[#063330]">
+              الاشتراكات والفواتير الضريبية
+            </h2>
+            <p className="mt-1 text-xs leading-6 text-slate-600">
+              إدارة اشتراكك، مهلة السماح 21 يومًا، أرشيف شواهد فارس الدائم، الدفع عبر ميسّر وتمارا وأمر الشراء، وتنزيل فواتير ZATCA PDF.
+            </p>
+          </div>
+          <Link
+            href="/billing"
+            data-testid="account-billing-card-link"
+            className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#0D5C46] px-4 py-2 text-xs font-extrabold text-white transition hover:bg-[#094736]"
+          >
+            فتح بوابة الفوترة
+          </Link>
+        </article>
+
+        <article className="flex flex-col justify-between rounded-2xl border border-[#B7CEB8]/80 bg-white p-5 shadow-xs">
+          <div>
+            <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
+              6 خطوات · 30 دقيقة
+            </span>
+            <h2 className="mt-2 text-sm font-black text-[#063330]">
+              معالج تأسيس المدرسة في 30 دقيقة
+            </h2>
+            <p className="mt-1 text-xs leading-6 text-slate-600">
+              خطوات مرشدة لتفعيل ملف المدرسة، الأدوار الـ 18، التوقيت والأذان، حملة الصحة QR، سياسة PDPL، وخط الأساس ETEC.
+            </p>
+          </div>
+          <Link
+            href="/account/setup-wizard"
+            data-testid="account-setup-wizard-card-link"
+            className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl border border-[#0D5C46] bg-[#F4FBF7] px-4 py-2 text-xs font-extrabold text-[#063330] transition hover:bg-emerald-50"
+          >
+            بدء معالج التأسيس
+          </Link>
+        </article>
+
+        <article className="flex flex-col justify-between rounded-2xl border border-[#B7CEB8]/80 bg-white p-5 shadow-xs">
+          <div>
+            <span className="inline-flex rounded-full border border-[#C8A24B]/50 bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-extrabold text-[#3F2E05]">
+              Drive RAG · PDPL · S-03..S-06
+            </span>
+            <h2 className="mt-2 text-sm font-black text-[#063330]">
+              المعرفة الذكية وحوكمة البيانات
+            </h2>
+            <p className="mt-1 text-xs leading-6 text-slate-600">
+              مخازن المعرفة الأربعة، فحص التنقيح المحلي وطمس الوجوه، خيار AI Opt-Out ووضع الإجازة، والتصدير الكامل والإتلاف التشفيري.
+            </p>
+          </div>
+          <Link
+            href="/support/ai-knowledge"
+            data-testid="account-ai-knowledge-card-link"
+            className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl border border-[#C8A24B] bg-[#FFFBEB] px-4 py-2 text-xs font-extrabold text-[#3F2E05] transition hover:bg-[#FEF3C7]"
+          >
+            فتح المعرفة والحوكمة
+          </Link>
+        </article>
+      </section>
       <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-label="تفضيلات الصياغة والتعبئة الافتراضية">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
