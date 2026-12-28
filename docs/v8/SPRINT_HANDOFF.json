@@ -1,76 +1,76 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T06:28:00Z",
+  "updatedAt": "2026-12-28T07:42:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
   "databaseEngine": "mysql:8.4",
   "mysqlContainerName": "sers-qa-mysql",
-  "lastMergedTag": "v8.0.0-alpha.1",
-  "milestoneTag": "v8.0.0",
-  "lastMergedPr": 60,
-  "lastMergedCommit": "ced7c9c",
-  "activeSprint": "v8.0-S5",
-  "activeBranch": "feat/v8.0-s5",
+  "lastMergedTag": "v8.0.0",
+  "milestoneTag": "v8.1-s6",
+  "lastMergedPr": 61,
+  "lastMergedCommit": "e825243",
+  "activeSprint": "v8.1-S6",
+  "activeBranch": "feat/v8.1-s6",
   "activeSprintStatus": "completed",
   "verificationCheckpoint": {
     "round": 2,
-    "verifierAgent": "s5-verifier",
+    "verifierAgent": "s6-verifier",
     "verdict": "PASS (0 blockers, 0 majors, 0 minors)",
-    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, 8 MoE Ed.2 models / 123 criteria; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 110/113 live-wired / orphaned=0)",
-    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB with 0 manus-runtime/debug-collector/unload strings; Vitest 193 passed files / 1,981 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa 15/15 files / 149/149 tests PASS)",
-    "databaseSchemaMigration": "PASS (migration 0036_v8_s5_privacy_quotes added 2 tables: data_lifecycle_requests & school_quotes -> 77 Drizzle schema tables / 78 total MySQL tables incl. __drizzle_migrations, 59 remaining to 136-table ceiling, 0 Drizzle drift)",
-    "liveBrowserAndUxAudit": "PASS (live /browser QA across all 6 areas on 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, sers-quote-*.pdf downloaded 76,788 bytes, commercial quote PDF 1-page A4 visually verified with zero MoE insignia, post-QA polish applied for numeral formatting, inline privacy link, and <lg mobile top clearance)",
+    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 114/117 live-wired / orphaned=0)",
+    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB & dist/index.js = 4.6 MB; Vitest 198 passed files / 2,024 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S6 suites 5/5 files / 48/48 tests PASS)",
+    "omrLocalCvStressGate": "PASS (LOG-19: 100.00% overall accuracy on 100 degraded synthetic sheets / 2,625 questions / 11,875 bubbles / 100/100 4-of-4 fiducials / 139/139 double-mark / 145/145 X-strikeout / 160/160 blank / 180-deg orientation 20/20 / 0 WASM Mat leaks across 30 scans / ~115 ms/sheet)",
+    "databaseSchemaMigration": "PASS (migration 0037_v8_s6_omr_teaching added 5 tables: omr_assessments, omr_scan_submissions, omr_essay_drafts, qudrat_study_plans, class_tool_presets -> 82 Drizzle schema tables / 83 total MySQL tables incl. __drizzle_migrations, 54 remaining to 136-table ceiling, 0 Drizzle drift)",
+    "liveBrowserAndUxAudit": "PASS (live /browser QA across /teaching/omr 5 tabs, /teaching/qudrat live commercial PDF 80,104 bytes, /teaching/class-tools 5 interactive tools: 0 console errors, 0 horizontal overflow, plus 390x844 mobile hero stacked-flex fix verified across ClassToolsPage, QudratTahsiliPage & OmrStudioPage)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 36,
-    "tag": "0036_v8_s5_privacy_quotes",
-    "sqlFile": "drizzle/0036_v8_s5_privacy_quotes.sql",
-    "snapshotFile": "drizzle/meta/0036_snapshot.json",
-    "tablesCount": 77,
-    "mysqlTablesInclMigrations": 78,
-    "tablesAdded": 2,
+    "idx": 37,
+    "tag": "0037_v8_s6_omr_teaching",
+    "sqlFile": "drizzle/0037_v8_s6_omr_teaching.sql",
+    "snapshotFile": "drizzle/meta/0037_snapshot.json",
+    "tablesCount": 82,
+    "mysqlTablesInclMigrations": 83,
+    "tablesAdded": 5,
     "columnsAdded": 0,
-    "remainingBudgetTo136": 59
+    "remainingBudgetTo136": 54
   },
   "tracks": {
     "trackA": {
-      "agent": "s5-legal-pages",
+      "agent": "s6-omr-schema-api",
       "scope": [
-        "Saudi legal suite: /legal/privacy (PDPL), /legal/terms, /legal/refund (7d cooling-off + 14d processing + 10% AI / 3 paid exports digital exception), /legal/cookies, /legal/dpa, /faq, /contact via shared LegalPageLayout.tsx with owner CR/VAT placeholders",
-        "PDPL CookieConsentBanner.tsx + LegalFooterLinks.tsx wired into App.tsx, Home.tsx, LoginPage.tsx, AccountHub.tsx",
-        "client/src/pages/legal/v8-s5-legal-pages.test.ts (22/22 PASS)"
+        "shared/omr-contracts.ts, drizzle/omr.ts + migration 0037_v8_s6_omr_teaching.sql (+5 tables -> 82 Drizzle schema / 83 MySQL tables, 0 drift)",
+        "server/v8-omr-analytics.ts: KS-10 psychometric Item Analysis (Difficulty P, upper/lower 27% Discrimination D, distractor distribution, KR-20 reliability, Arabic recommendations) & C-12 Essay Assist via ai-router-2026 + deterministic fallback with mandatory teacherConfirmed gate",
+        "server/v8-omr-router.ts wired in server/routers.ts: hard 403 FORBIDDEN on official_final_exam (2025 Exam Guide), omrZeroImageProcedure across all 11/11 OMR mutations, diagnostic_pairs creator ownership check on createAssessment, <100ms atomic key re-grade, DIAG-PAIR linkage",
+        "server/v8-s6-omr-api.test.ts (9/9 PASS on live MySQL 8.4)"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s5-pricing-store",
+      "agent": "s6-omr-sheet-cv",
       "scope": [
-        "shared/pricing-plans-2026.ts: single source of truth for 7 VAT-inclusive 2026 Saudi plans (0-3,450 SAR), integer-halala splitVatInclusive, top-up packs, refund eligibility, and 3 mandatory checkout consents",
-        "server/v8-commerce-plans.ts wired into server/routers.ts (commercePlans.catalog & confirmCheckout with feature-flag gating for topUps and persisted consent audit)",
-        "client/src/pages/Pricing.tsx (/pricing), upgraded client/src/pages/Store.tsx (/store), client/src/components/store/{PricingPlansSection,PricingPlanCard,CheckoutConsentDialog,NumeralModeToggle,pricing-format,checkout-consent-state} with ١٢٣ ⇄ 123 numeral toggle",
-        "server/v8-s5-pricing-store.test.ts (17/17 PASS) & client/src/components/store/pricing-store.test.ts"
+        "shared/omr-cv-core.ts: single-source RTL A4/A5 bubble sheet geometry & 100% local deterministic RGBA CV pipeline (illumination normalization, 4-corner fiducials & 0/90/180/270 orientation, 3x3 homography, solid-fill vs X-strikeout discriminator, double-mark/blank HITL flags, optional OpenCV.js WASM scope)",
+        "server/omr-pdf-renderer.ts: crisp 1-page RTL A4 & A5 bubble sheet PDF generator with inline UTF-8 SVG QR, 2025 Exam Guide non-summative header, and 403 hard lock on official_final_exam",
+        "client/src/workers/omr-opencv.worker.ts: strictly offline zero-network Browser WebWorker with bundled jsQR & zero-leak Mat disposal",
+        "server/v8-s6-omr-cv-stress.test.ts (5/5 LOG-19 PASS: 100.00% on 100 degraded sheets / 2,625 Qs / 11,875 bubbles / 0 WASM Mat leaks)"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s5-privacy-quote",
+      "agent": "s6-omr-ui",
       "scope": [
-        "drizzle/privacy-quotes.ts + migration 0036_v8_s5_privacy_quotes.sql (data_lifecycle_requests & school_quotes -> 77 Drizzle schema / 78 MySQL tables)",
-        "server/v8-privacy-router.ts: PDPL Privacy Center data export JSON, 30-day re-authenticated account deletion schedule/cancel, and processDueAccountDeletions purging passwordResetTokens atomically",
-        "server/school-quote.ts + server/pdf-renderer.ts (headerMode: 'commercial' + commercialIssuer + nowrapColumns): instant 1-page A4 commercial School Quote PDF with zero MoE insignia, 12-char verify code, LTR /legal/refund link, and public /school-quote/verify",
-        "client/src/pages/account/PrivacyCenterPage.tsx (/account/privacy), client/src/pages/SchoolQuotePage.tsx (/school-quote), client/src/pages/SchoolQuoteVerifyPage.tsx (/school-quote/verify), server/v8-s5-privacy-quote.test.ts (23/23 PASS) & privacy-quote-helpers.test.ts"
+        "client/src/pages/OmrStudioPage.tsx (/teaching/omr) & client/src/components/omr/*: 5-tab luxury RTL studio (SheetBuilderTab, LocalScannerTab, HitlReviewTab, ItemAnalysisTab, EssayAssistTab), PdplLocalShieldBanner, IndexedDB offline queue (sers-omr-offline-v1) with JSON-only sync, ١٢٣ ⇄ 123 toggle",
+        "client/src/App.tsx, PrivateWorkspace.tsx, WorkspaceShell.tsx ('/teaching' alias under 'official-forms' preserving 7+3 nav), client/public/manus-routes.json, TeacherStudioPage.tsx discovery cards",
+        "client/src/components/omr/v8-s6-omr-ui.test.ts (16/16 PASS)"
       ],
       "status": "completed"
     },
     "trackD": {
-      "agent": "s5-demo-tours",
+      "agent": "s6-qudrat-classtools",
       "scope": [
-        "server/v8-demo-data.ts & server/v8-demo-router.ts: strictly isolated ephemeral 30-minute sandbox sessions across 4 Saudi roles (teacher/principal/deputy/counselor) with zero DB writes",
-        "client/src/pages/LiveDemoPage.tsx (/demo): no-signup role picker, ephemeral tasks/notes sandbox, and M-08 30-second GuidedTour",
-        "client/src/components/tours/{GuidedTour.tsx,role-tours.ts,tour-engine.ts}: encrypted privateLocalStorage vault persistence (0 raw localStorage), mounted for signed-in users in WorkspaceShell.tsx with sidebar & mobile replay triggers",
-        "server/v8-demo-isolation.test.ts (13/13), client/src/components/tours/tour-engine.test.ts (11/11), client/src/lib/v8-s5-demo-tours.test.ts (8/8)"
+        "shared/qudrat-tahsili-bank.ts & server/v8-teaching-tools-router.ts: M-11 Saudi Qiyas Qudrat/Tahsili study plans, readiness & skill gaps, commercial A4 RTL PDF export (headerMode: 'commercial', showMinistryLogo: false, zero Ministry header), per-IP rate limiter (6/10m) on unauthenticated PDF export, M-14 class tools preset persistence",
+        "client/src/pages/QudratTahsiliPage.tsx (/teaching/qudrat) & QudratSkillHeatmap.tsx; client/src/pages/ClassToolsPage.tsx (/teaching/class-tools) & 5 offline smartboard tools (FairPicker, ClassTimer, GroupSplitter, Scoreboard, ExitTicket) with Projector Fullscreen & mobile 390x844 stacked hero fix",
+        "server/v8-s6-teaching-tools.test.ts (9/9 PASS on live MySQL 8.4) & client/src/components/teaching-tools/class-tools.test.ts (9/9 PASS)"
       ],
       "status": "completed"
     }
@@ -80,14 +80,15 @@
     "v8.0-S2 merged via PR #58 at 54ed78f9: 13 new MySQL 8.4 tables in 0034 (-> 75 tables), ETEC 2026 Ed.2 49/50/52 + 1-5 + Compliance-8 preserving 1447 v1, M-09/M-10, live-wired certificate-lifecycle, and frontend P1 fixes",
     "v8.0-S3 (v8.0.0-alpha.1 milestone) merged via PR #59 at 0970b2ae (local tag v8.0.0-alpha.1): 8 unified Saudi themes x 5 Layout Masters x 6 Certificate Structures (S1..S6) + 75 live Batch 1 Smart Docs (136 roadmap), migration 0035 (+8 branding columns), arabic-plural + 18x3 grammar + [[SLOT]] 409 + M-12 «سري» + /verify 12-char, M-01 LetterheadStampPad, and all 4 RTL exporters visually verified",
     "v8.0-S4 merged via PR #60 at ced7c9c: 7+3 <WorkspaceShell>, Ctrl+K Arabic-normalized search, P0-03 PWA chunk recovery + <4 KB dist/public/index.html (2,981 B, 0 unload warnings), /status & /super-admin live-wired on 0034 tables, ReviewsHub RTL split workbench, Home ETEC readiness & PerformanceEvidence decomposition (baselineDebt 48 -> 44, 105/108 live-wired)",
-    "v8.0-S5 (v8.0.0 GA milestone) completed on feat/v8.0-s5 (PR #61): Saudi legal suite, VAT-inclusive 2026 store (0-3,450 SAR), PDPL Privacy Center + commercial School Quote PDF (0036_v8_s5_privacy_quotes -> 77 Drizzle / 78 MySQL tables), and isolated /demo + M-08 30s tours (1,981 Vitest passed, 149/149 live MySQL 8.4 tests, dist/public/index.html = 3,082 B, live /browser QA PASS)",
+    "v8.0-S5 (v8.0.0 GA milestone) merged via PR #61 at e825243 (local tag v8.0.0): Saudi legal suite, VAT-inclusive 2026 store (0-3,450 SAR), PDPL Privacy Center + commercial School Quote PDF (0036_v8_s5_privacy_quotes -> 77 Drizzle / 78 MySQL tables), and isolated /demo + M-08 30s tours (1,981 Vitest passed, 149/149 live MySQL 8.4 tests, dist/public/index.html = 3,082 B, 6/6 CI GREEN)",
+    "v8.1-S6 completed on feat/v8.1-s6 (PR #62): SERS-OMR 100% local CV scanner (LOG-19 100.00% on 100 degraded sheets / 2,625 Qs / 11,875 bubbles / 0 WASM Mat leaks), KS-10 Item Analysis + DIAG-PAIR, C-12 Essay Assist with mandatory teacher confirmation, M-11 Qudrat/Tahsili + commercial PDF, M-14 offline Class Tools, migration 0037_v8_s6_omr_teaching (+5 tables -> 82 Drizzle / 83 MySQL tables, 2,024 Vitest passed, 48/48 live MySQL 8.4 S6 tests, live /browser QA PASS + mobile hero fix)",
     "Atomic sub-PR pair reserved for v8.1-S10 (s10a/s10b)"
   ],
   "openDeferredMinors": [
     "v8.1+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
   ],
   "nextStep0Contracts": [
-    "v8.1-S6: Begin Commercial SaaS Launch 1.0 off main on branch feat/v8.1-s6 building on v8.0.0 GA foundation",
+    "v8.1-S7: Begin next v8.1 sprint off main on branch feat/v8.1-s7 building on v8.1-S6 SERS-OMR & teaching tools foundation",
     "v8.1+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
     "v8.1+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB, and drizzle-kit 0 drift green across all PRs"
   ]

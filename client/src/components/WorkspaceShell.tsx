@@ -90,6 +90,7 @@ export const WORKSPACE_PRIMARY_NAV_7: readonly WorkspaceNavItem<WorkspacePrimary
       "/official-forms",
       "/forms",
       "/studio",
+      "/teaching",
       "/edu-tools",
       "/catalog",
       "/certificates",

@@ -591,7 +591,7 @@ export default function TeacherStudioPage() {
   ];
 
   return (
-    <main dir="rtl" className="min-h-screen bg-slate-50 pb-24">
+    <main dir="rtl" className="min-h-screen min-w-0 overflow-x-clip bg-slate-50 pt-14 pb-24 lg:pt-0">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -651,6 +651,97 @@ export default function TeacherStudioPage() {
       </header>
 
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+        {/* v8.1-S6 Teaching Suite Discovery Cards */}
+        <section
+          data-testid="studio-s6-teaching-discovery"
+          aria-label="أدوات التدريس والتصحيح التفاعلية"
+          className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3 print:hidden"
+        >
+          <a
+            href="/teaching/omr"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/teaching/omr");
+            }}
+            className="group flex min-w-0 flex-col justify-between rounded-2xl border border-[#0B4F4A]/25 bg-gradient-to-l from-[#063330] to-[#0B4F4A] p-4 text-white shadow-sm transition hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full border border-[#D4AF37]/45 bg-[#D4AF37]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#F7E39C]">
+                  SERS-OMR · محلي 100%
+                </span>
+                <QrCode className="h-4 w-4 text-[#D4AF37]" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-sm font-black text-white">
+                التصحيح الآلي بالكاميرا وتحليل الفقرات
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-emerald-50/90">
+                أوراق تظليل RTL مع مسح محلي بلا رفع صور، مراجعة HITL، تحليل KS-10، ومساعد المقالي.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#F7E39C] group-hover:underline">
+              فتح استوديو التصحيح
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </a>
+
+          <a
+            href="/teaching/qudrat"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/teaching/qudrat");
+            }}
+            className="group flex min-w-0 flex-col justify-between rounded-2xl border border-[#B7CEB8] bg-white p-4 shadow-sm transition hover:border-[#0B4F4A] hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900">
+                  قياس · M-11
+                </span>
+                <GraduationCap className="h-4 w-4 text-[#0B4F4A]" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-sm font-black text-[#063330]">
+                خطط القدرات والتحصيلي الذكية
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#2D4541]">
+                خريطة فجوات المهارات الكمية واللفظية والتحصيلية وخطة أسبوعية تفاعلية قابلة للطباعة PDF.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#0B4F4A] group-hover:underline">
+              فتح خطط القدرات والتحصيلي
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </a>
+
+          <a
+            href="/teaching/class-tools"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/teaching/class-tools");
+            }}
+            className="group flex min-w-0 flex-col justify-between rounded-2xl border border-[#D4AF37]/40 bg-[#FFFDF7] p-4 shadow-sm transition hover:border-[#735208] hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full border border-[#D4AF37]/40 bg-[#FDF8E7] px-2.5 py-0.5 text-[11px] font-bold text-[#735208]">
+                  بلا إنترنت · M-14
+                </span>
+                <Sparkles className="h-4 w-4 text-[#735208]" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-sm font-black text-[#063330]">
+                أدوات الحصة للسبورة الذكية
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#2D4541]">
+                عجلة الاختيار العادل، مؤقّت الحصة، موزّع المجموعات التعاونية، لوحة النقاط وبطاقة الخروج.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#735208] group-hover:underline">
+              فتح أدوات الحصة التفاعلية
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </a>
+        </section>
+
         <aside className="mb-5 flex items-start gap-3 rounded-2xl border border-teal-200 bg-teal-50/80 p-3.5 text-xs text-teal-950 print:hidden">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
           <div className="space-y-1">
