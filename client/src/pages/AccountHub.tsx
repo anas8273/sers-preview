@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Building2, CalendarDays, Download, Loader2, LogOut, Plus, UserRound } from "lucide-react";
-import { useLocation } from "wouter";
+import { Building2, CalendarDays, Download, Loader2, LogOut, Plus, ShieldCheck, UserRound } from "lucide-react";
+import { Link, useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
 import SharedDeviceSessionBanner from "@/components/SharedDeviceSessionBanner";
 import {
@@ -728,6 +728,35 @@ export default function AccountHub() {
           {exportMyData.error && <p role="alert" className="mt-2 text-xs text-red-700">{exportMyData.error.message}</p>}
         </section>
       )}
+      <section
+        data-testid="account-privacy-center-card"
+        aria-labelledby="account-privacy-center-heading"
+        className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0D5C46] text-white">
+              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="account-privacy-center-heading" className="font-bold text-slate-950">
+                مركز الخصوصية وحقوق البيانات (PDPL)
+              </h2>
+              <p className="mt-1 text-xs leading-6 text-slate-600">
+                تصدير بياناتك الشخصية بصيغة JSON أو ZIP، وإدارة طلب حذف الحساب بمهلة تراجع 30 يومًا، ومراجعة حقوقك النظامية.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/account/privacy"
+            data-testid="account-privacy-center-link"
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#0D5C46] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#094736] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D5C46]"
+          >
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            إدارة الخصوصية وحقوق بياناتي
+          </Link>
+        </div>
+      </section>
       <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-label="تفضيلات الصياغة والتعبئة الافتراضية">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>

@@ -71,6 +71,12 @@ vi.mock("@/components/ui/dialog", () => ({
 
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    commercePlans: {
+      catalog: { useQuery: () => makeQuery({ data: undefined }) },
+      confirmCheckout: {
+        useMutation: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, data: undefined, error: null }),
+      },
+    },
     useUtils: () => ({
       domain: {
         asset: { list: { invalidate: vi.fn() } },

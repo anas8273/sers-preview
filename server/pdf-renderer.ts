@@ -845,13 +845,20 @@ export interface SmartDocumentHtmlInput {
   metaFields?: Array<{ label: string; value: string }>;
   kpis?: Array<{ label: string; value: string }>;
   sections?: Array<{ title: string; body: string }>;
-  table?: { headers: string[]; rows: string[][] };
+  table?: { headers: string[]; rows: string[][]; nowrapColumns?: number[] };
   photos?: Array<{ dataUrl: string; caption?: string }>;
   signers?: Array<{ roleTitle: string; name: string }>;
   stampSignature?: PdfStampSignatureBlock;
   verifyUrl?: string;
   verifyCode12?: string;
   showMinistryLogo?: boolean;
+  /** `"ministry"` (default) prints the Saudi MoE letterhead; `"commercial"` prints an independent commercial issuer header with zero Ministry branding. */
+  headerMode?: "ministry" | "commercial";
+  commercialIssuer?: {
+    titleAr: string;
+    subtitleAr?: string;
+    linesAr?: string[];
+  };
 }
 
 /**
@@ -876,9 +883,11 @@ export function renderSmartDocumentHtml(input: SmartDocumentHtmlInput): string {
       ? formatNumeralString(raw, "arabic_indic", { smartPreserve: true })
       : raw;
 
-  const logos = input.showMinistryLogo !== false
-    ? reportInstitutionLogos({ ministryLogo: true, schoolLogo: "" })
-    : [];
+  const isCommercialHeader = input.headerMode === "commercial";
+  const logos =
+    !isCommercialHeader && input.showMinistryLogo !== false
+      ? reportInstitutionLogos({ ministryLogo: true, schoolLogo: "" })
+      : [];
   const ministryLogoDataUrl = logos[0]
     ? `data:image/png;base64,${logos[0].bytes.toString("base64")}`
     : "";
@@ -924,6 +933,7 @@ export function renderSmartDocumentHtml(input: SmartDocumentHtmlInput): string {
     )
     .join("");
 
+  const nowrapColSet = new Set(input.table?.nowrapColumns ?? []);
   const tableHtml =
     input.table && input.table.headers.length > 0
       ? `<table class="sers-data-table"><thead><tr>${input.table.headers
@@ -932,7 +942,10 @@ export function renderSmartDocumentHtml(input: SmartDocumentHtmlInput): string {
           .map(
             r =>
               `<tr>${input.table!.headers
-                .map((_, idx) => `<td>${escapeHtmlBasic(fmt(r[idx] ?? "—"))}</td>`)
+                .map((_, idx) => {
+                  const cls = nowrapColSet.has(idx) ? ' class="sers-nowrap"' : "";
+                  return `<td${cls}>${escapeHtmlBasic(fmt(r[idx] ?? "—"))}</td>`;
+                })
                 .join("")}</tr>`,
           )
           .join("")}</tbody></table>`
@@ -1074,20 +1087,37 @@ ${cssVars}
       break-inside: avoid;
     }
     .sers-qr-inline { display: flex; align-items: center; gap: 2mm; border: 1px dashed var(--sers-primary); padding: 1.5mm; border-radius: 4px; background: var(--sers-surface-muted); }
+    .sers-nowrap { white-space: nowrap; }
+    .sers-commercial-issuer-title { font-size: 10pt; font-weight: 800; color: var(--sers-primary-dark); }
+    .sers-commercial-issuer-sub { font-size: 7.6pt; font-weight: 600; color: var(--sers-text-secondary); }
+    .sers-commercial-issuer-meta { font-size: 7.4pt; font-weight: 500; color: var(--sers-text-secondary); }
+    .sers-commercial-badge { display: inline-block; border: 1.5px solid var(--sers-primary); border-radius: 6px; padding: 1.5mm 3.5mm; font-weight: 800; font-size: 10.5pt; letter-spacing: 0.08em; color: var(--sers-primary-dark); background: var(--sers-surface-muted); }
     ${buildThemeAndMasterCss({ themeId: theme.id, layoutMasterId: layout.id })}
   </style>
 </head>
 <body>
   <article class="sheet ${layout.cssClass}" data-sers-theme="${theme.id}" data-sers-layout="${layout.id}" data-sers-safe-height-mm="${safeHeightMm}" dir="rtl">
-    <header class="moe-header">
+    <header class="moe-header" data-sers-header-mode="${isCommercialHeader ? "commercial" : "ministry"}">
       <div class="moe-right">
-        <div>المملكة العربية السعودية</div>
+        ${
+          isCommercialHeader
+            ? `<div class="sers-commercial-issuer-title">${escapeHtmlBasic(fmt(input.commercialIssuer?.titleAr || "منصة سيرس SERS"))}</div>
+        ${input.commercialIssuer?.subtitleAr ? `<div class="sers-commercial-issuer-sub">${escapeHtmlBasic(fmt(input.commercialIssuer.subtitleAr))}</div>` : ""}
+        ${(input.commercialIssuer?.linesAr ?? []).map(line => `<div class="sers-commercial-issuer-meta">${escapeHtmlBasic(fmt(line))}</div>`).join("\n        ")}`
+            : `<div>المملكة العربية السعودية</div>
         <div>وزارة التعليم</div>
         ${input.educationDepartment ? `<div>${escapeHtmlBasic(fmt(input.educationDepartment))}</div>` : ""}
-        <div>${escapeHtmlBasic(fmt(input.schoolName))}</div>
+        <div>${escapeHtmlBasic(fmt(input.schoolName))}</div>`
+        }
       </div>
       <div class="moe-center">
-        ${ministryLogoDataUrl ? `<img src="${ministryLogoDataUrl}" alt="شعار وزارة التعليم" />` : ""}
+        ${
+          isCommercialHeader
+            ? `<span class="sers-commercial-badge" dir="ltr">SERS</span>`
+            : ministryLogoDataUrl
+              ? `<img src="${ministryLogoDataUrl}" alt="شعار وزارة التعليم" />`
+              : ""
+        }
       </div>
       <div class="moe-left">
         ${input.code ? `<div><strong>الرمز:</strong> <bdi dir="ltr">${escapeHtmlBasic(input.code)}</bdi></div>` : ""}

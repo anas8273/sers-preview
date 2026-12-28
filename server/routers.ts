@@ -132,6 +132,10 @@ import {
   superAdminRouter,
   supportTicketsRouter,
 } from "./v8-ops-router";
+import { demoRouter } from "./v8-demo-router";
+import { commercePlansRouter } from "./v8-commerce-plans";
+import { privacyRouter } from "./v8-privacy-router";
+import { schoolQuoteRouter } from "./school-quote";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2042,6 +2046,12 @@ export const appRouter = router({
   supportTickets: supportTicketsRouter,
   announcements: announcementsRouter,
   superAdmin: superAdminRouter,
+
+  // ─── v8.0-S5: PDPL Data Rights (S-06), Instant School Quote (KS-05/C-10), Live Demo (M-08) & Winning Pricing ───
+  privacy: privacyRouter,
+  schoolQuote: schoolQuoteRouter,
+  demo: demoRouter,
+  commercePlans: commercePlansRouter,
 });
 
 export type AppRouter = typeof appRouter;

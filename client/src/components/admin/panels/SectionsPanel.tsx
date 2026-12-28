@@ -257,7 +257,6 @@ export default function SectionsPanel() {
                     {isOpen ? <ChevronDown className="w-4 h-4 text-gray-400 shrink-0" /> : <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />}
                   </button>
                   <Button variant="outline" size="sm" className="h-7 px-2 text-xs gap-1 shrink-0" onClick={() => openDialog("item", item.text, item.suggestedEvidence.join("\n"))}><Edit3 className="w-3 h-3" />تعديل</Button>
-                  <Button variant="outline" size="sm" className="h-7 px-2 text-xs gap-1 text-red-500 shrink-0" onClick={() => toast.info("حذف البند المدمج غير متاح — أضف بنود مخصصة")}><Trash2 className="w-3 h-3" /></Button>
                 </div>
                 {isOpen && (
                   <div className="border-t border-gray-100">
@@ -270,7 +269,6 @@ export default function SectionsPanel() {
                         </div>
                         <div className="flex gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
                           <Button variant="outline" size="sm" className="h-6 px-1.5 text-[10px] gap-0.5" onClick={() => openDialog("subitem", sub.title, sub.suggestedEvidence.join("\n"))}><Edit3 className="w-2.5 h-2.5" />تعديل</Button>
-                          <Button variant="outline" size="sm" className="h-6 px-1.5 text-[10px] text-red-500" onClick={() => toast.info("حذف البند المدمج غير متاح")}><Trash2 className="w-2.5 h-2.5" /></Button>
                         </div>
                       </div>
                     ))}
@@ -314,7 +312,6 @@ export default function SectionsPanel() {
             <div className="w-11 h-11 rounded-xl flex items-center justify-center" style={{ backgroundColor: (selType.color||sel.color)+"12" }}><TypeIcon className="w-5 h-5" style={{ color: selType.color||sel.color }} /></div>
             <div className="flex-1 min-w-0"><h2 className="text-lg font-bold text-gray-900">{selType.title}</h2><p className="text-xs text-gray-500">{selType.desc}</p></div>
             <Button size="sm" variant="outline" className="text-xs gap-1" onClick={() => openDialog("type", selType.title, selType.desc||"")}><Edit3 className="w-3 h-3" />تعديل</Button>
-            <Button size="sm" variant="outline" className="text-xs gap-1 text-red-500" onClick={() => toast.info("حذف نوع مدمج غير متاح — أضف أنواع مخصصة")}><Trash2 className="w-3 h-3" />حذف</Button>
           </div>
 
           {/* Standards */}

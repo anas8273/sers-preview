@@ -48,6 +48,9 @@ export default function LoginPage() {
 
   // tRPC mutations
   const loginMutation = trpc.auth.login.useMutation();
+  // v8.0-S5 dead-button sweep: social buttons render only when OAuth is really configured.
+  const providersQuery = trpc.auth.providers.useQuery(undefined, { retry: false, staleTime: 5 * 60_000 });
+  const oauthAvailable = providersQuery.data?.oauth === true;
   const forgotMutation = trpc.auth.forgotPassword.useMutation();
 
   // Redirect if already authenticated (preserving validated returnTo — A36)
@@ -70,15 +73,8 @@ export default function LoginPage() {
   if (isAuthenticated && view !== 'admin-choice') return null;
 
   // ─── Social Login Handler ─────────────────────────────
-  const handleSocialLogin = (provider: string) => {
-    const loginUrl = getLoginUrl(returnTo);
-    if (loginUrl && loginUrl !== '/') {
-      window.location.href = loginUrl;
-    } else {
-      toast.info(`تسجيل الدخول عبر ${provider} غير مفعّل حالياً`, {
-        description: 'يرجى التواصل مع مدير النظام لتفعيل هذه الخدمة',
-      });
-    }
+  const handleSocialLogin = () => {
+    window.location.href = getLoginUrl(returnTo);
   };
 
   // ─── Email Login Handler (REAL tRPC call) ─────────────
@@ -245,6 +241,7 @@ export default function LoginPage() {
                 </Button>
               </form>
 
+              {oauthAvailable ? (<>
               {/* Divider */}
               <div className="flex items-center gap-3 mb-4">
                 <div className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
@@ -265,7 +262,7 @@ export default function LoginPage() {
                     <svg viewBox="0 0 24 24" aria-hidden="true" className="w-5 h-5"><rect x="1" y="1" width="10" height="10" fill="#F25022"/><rect x="13" y="1" width="10" height="10" fill="#7FBA00"/><rect x="1" y="13" width="10" height="10" fill="#00A4EF"/><rect x="13" y="13" width="10" height="10" fill="#FFB900"/></svg>
                   ), bg: 'bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 border border-gray-200 dark:border-gray-600' },
                 ].map(({ name, icon, bg }) => (
-                  <button key={name} type="button" onClick={() => handleSocialLogin(name)} disabled={loading}
+                  <button key={name} type="button" onClick={handleSocialLogin} disabled={loading}
                     aria-label={`تسجيل الدخول عبر ${name}`}
                     className={`min-h-11 flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-medium transition-all active:scale-95 ${bg}`}
                     title={`تسجيل الدخول عبر ${name}`}>
@@ -274,11 +271,16 @@ export default function LoginPage() {
                   </button>
                 ))}
               </div>
+              </>) : null}
 
               {/* Register & Guest */}
               <p className="text-center text-xs text-gray-600 dark:text-gray-400 mt-4" style={{ fontFamily: "'Tajawal', sans-serif" }}>
                 ليس لديك حساب؟{' '}
                 <button type="button" onClick={() => navigate(registerHref)} className="inline-flex min-h-11 items-center px-1 text-teal-700 dark:text-teal-400 hover:text-teal-800 font-bold transition-colors">إنشاء حساب مجاني</button>
+              </p>
+              <p className="text-center text-xs text-gray-600 dark:text-gray-400" style={{ fontFamily: "'Tajawal', sans-serif" }}>
+                تريد الاستكشاف أولًا؟{' '}
+                <button type="button" onClick={() => navigate('/demo')} className="inline-flex min-h-11 items-center px-1 text-amber-700 dark:text-amber-400 hover:text-amber-800 font-bold transition-colors">جرّب النسخة التجريبية بلا تسجيل</button>
               </p>
               <button type="button" onClick={() => navigate('/')} className="min-h-11 flex items-center justify-center gap-1.5 mx-auto mt-1 px-3 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors">
                 <Home className="w-3.5 h-3.5" />

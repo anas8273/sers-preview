@@ -23,6 +23,7 @@ export function isPrivateWorkspacePath(path: string) {
   return !(
     path === "/" ||
     path === "/store" ||
+    path === "/pricing" ||
     path === "/login" ||
     path === "/register" ||
     path === "/reset-password" ||
@@ -35,6 +36,13 @@ export function isPrivateWorkspacePath(path: string) {
     path.startsWith("/status/") ||
     path === "/edu-tools" ||
     path === "/school-hub" ||
+    path === "/legal" ||
+    path.startsWith("/legal/") ||
+    path === "/contact" ||
+    path === "/faq" ||
+    path === "/demo" ||
+    path === "/school-quote" ||
+    path.startsWith("/school-quote/") ||
     /^\/(output|share|exam|shared-template)\//.test(path)
   );
 }

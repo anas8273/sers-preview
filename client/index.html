@@ -41,17 +41,7 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <script type="module">
-      const endpoint = import.meta.env.VITE_ANALYTICS_ENDPOINT?.trim();
-      const websiteId = import.meta.env.VITE_ANALYTICS_WEBSITE_ID?.trim();
-      if (endpoint && websiteId) {
-        const script = document.createElement("script");
-        script.defer = true;
-        script.src = `${endpoint.replace(/\/$/, "")}/umami`;
-        script.dataset.websiteId = websiteId;
-        document.body.appendChild(script);
-      }
-    </script>
+    <!-- Analytics is consent-gated: injected by CookieConsentBanner only after explicit opt-in. -->
   </body>
 
 </html>
