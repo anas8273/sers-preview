@@ -153,6 +153,8 @@ import { examProctorRouter } from "./v8-exam-proctor-router";
 import { seatingRolloverRouter } from "./v8-seating-rollover-router";
 import { specialistDeepRouter } from "./v8-behavior-iep-router";
 import { activityCultureRouter } from "./v8-activity-culture-router";
+import { sersPlayRouter } from "./v8-sers-play-router";
+import { platformInfraRouter } from "./v8-platform-infra-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2104,6 +2106,10 @@ export const appRouter = router({
   // ─── v8.2-S13: Specialist Deepening (BEH-CASE 100+100/KS-13, OBS-CHILD SELS, SPED-IEP Handover, GIFT-NOM) + Activity/Culture (10%, 40h, Radio, KS-12) + 136/136 Smart Docs ───
   specialistDeep: specialistDeepRouter,
   activityCulture: activityCultureRouter,
+
+  // ─── v8.2-S14: SERS-PLAY (6 Games, SERS-Cards, PhET, QR Whiteboard C-04, Flipbook & Nafis KS-15, Dual PPTX, D007, Family/Student Portals) + Platform Infra (Sovereign S3, PDF Queue, BYOG) ───
+  sersPlay: sersPlayRouter,
+  platformInfra: platformInfraRouter,
 });
 
 export type AppRouter = typeof appRouter;

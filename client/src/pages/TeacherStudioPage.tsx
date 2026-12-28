@@ -9,7 +9,7 @@ import { adaptNafsQuestionsWithValidation } from "@shared/nafs-exam-adapter";
 import {
   Sparkles, BookOpen, Layers, Presentation, ClipboardCheck, Mic, Square,
   Copy, Download, Save, Upload, GraduationCap, CheckCircle2, AlertTriangle, Loader2, ArrowRight,
-  FileText, QrCode, ExternalLink, X, Eye, EyeOff, RotateCcw, RefreshCw,
+  FileText, QrCode, ExternalLink, X, Eye, EyeOff, RotateCcw, RefreshCw, Gamepad2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -651,12 +651,41 @@ export default function TeacherStudioPage() {
       </header>
 
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-        {/* v8.1-S6 Teaching Suite Discovery Cards */}
+        {/* v8.1-S6 + v8.2-S14 Teaching Suite Discovery Cards */}
         <section
           data-testid="studio-s6-teaching-discovery"
-          aria-label="أدوات التدريس والتصحيح التفاعلية"
-          className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3 print:hidden"
+          aria-label="أدوات التدريس والتصحيح والألعاب التفاعلية"
+          className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 print:hidden"
         >
+          <a
+            href="/teaching/play"
+            data-testid="studio-open-sers-play-card"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/teaching/play");
+            }}
+            className="group flex min-w-0 flex-col justify-between rounded-2xl border border-[#C8A24B]/60 bg-gradient-to-l from-[#0D5C46] via-[#0A4A38] to-[#063330] p-4 text-white shadow-sm transition hover:border-[#F3DFA2] hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full border border-[#F3DFA2]/50 bg-[#F3DFA2]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#F3DFA2]">
+                  SERS-PLAY · v8.2-S14
+                </span>
+                <Gamepad2 className="h-4 w-4 text-[#F3DFA2]" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-sm font-black text-white">
+                الألعاب التعليمية والسبورة بـ QR ومعامل PhET
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-emerald-50/90">
+                ٦ ألعاب تفاعلية، تحدي نافس والكتاب التفاعلي، سبورة QR بلا دخول، تصدير PPTX مزدوج وتوثيق شاهد D007.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#F3DFA2] group-hover:underline">
+              فتح استوديو SERS-PLAY
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </a>
+
           <a
             href="/teaching/omr"
             onClick={(e) => {
