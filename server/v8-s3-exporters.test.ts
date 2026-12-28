@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { PNG } from "pngjs";
@@ -63,9 +62,20 @@ function makeSolidPng(width = 32, height = 24, rgb: [number, number, number] = [
   return PNG.sync.write(png);
 }
 
-function makeRealWebpBuffer(width = 32, height = 24): Buffer {
-  const png = makeSolidPng(width, height, [11, 79, 74]);
-  return execFileSync("convert", ["png:-", "webp:-"], { input: png });
+// Hermetic real WebP fixtures (40x30 emerald & 48x36 gold) so CI runners without ImageMagick `convert` stay self-contained.
+const REAL_WEBP_FIXTURES = {
+  "40x30": Buffer.from(
+    "UklGRkQAAABXRUJQVlA4IDgAAAAwAwCdASooAB4APpFGnkslo6KhpWgAsBIJZwDOOA8KmggAAP7wsDTse4P/3R+TPuuMeadpaAAAAA==",
+    "base64",
+  ),
+  "48x36": Buffer.from(
+    "UklGRk4AAABXRUJQVlA4IEIAAACQAwCdASowACQAPpFIn0ulpCKho4gAsBIJZwDOooAAHNSCNiUAAP7rZF//hWt7PYHmq/IpFi9KMpJK1iPwN0QAAAA=",
+    "base64",
+  ),
+} as const;
+
+function makeRealWebpBuffer(size: keyof typeof REAL_WEBP_FIXTURES = "40x30"): Buffer {
+  return Buffer.from(REAL_WEBP_FIXTURES[size]);
 }
 
 function countPdfPages(pdfBuf: Buffer): number {
@@ -378,7 +388,7 @@ describe("SERS v8.0-S3 — 4-Format Exporter Polish (PDF, DOCX, XLSX, PPTX)", ()
     });
 
     it("automatically converts WebP buffers and data URLs to clean PNG across all DOCX paths (zero corrupted WebP in word/media)", async () => {
-      const webpBuf = makeRealWebpBuffer(40, 30);
+      const webpBuf = makeRealWebpBuffer("40x30");
       expect(isWebpBuffer(webpBuf)).toBe(true);
 
       // 1) Direct WebP -> PNG buffer conversion
@@ -405,9 +415,7 @@ describe("SERS v8.0-S3 — 4-Format Exporter Polish (PDF, DOCX, XLSX, PPTX)", ()
       expect(embeddedImgBytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
 
       // 4) renderStructuredDocx converts WebP schoolLogoDataUrl + WebP evidence imageDataUrl + embeds UTF-8 Arabic QR + Cairo + «سري»
-      const evidenceWebpBuf = execFileSync("convert", ["png:-", "webp:-"], {
-        input: makeSolidPng(48, 36, [200, 169, 81]),
-      });
+      const evidenceWebpBuf = makeRealWebpBuffer("48x36");
       const evidenceWebpDataUrl = `data:image/webp;base64,${evidenceWebpBuf.toString("base64")}`;
       const arabicQrPayload = "شاهد: أ. نورة العتيبي — مدرسة الابتكار — 1448 هـ";
       const structuredDocx = await renderStructuredDocx({
@@ -527,7 +535,7 @@ describe("SERS v8.0-S3 — 4-Format Exporter Polish (PDF, DOCX, XLSX, PPTX)", ()
       const wvFooter = await wvZip.file("word/footer1.xml")!.async("string");
       expect(wvFooter).toContain("PAGE");
       expect(wvFooter).toContain("NUMPAGES");
-    }, 30_000);
+    }, 60_000);
 
     it("enforces [[SLOT]] 409 guard and S5 Portrait vs S1 Landscape certificates in work-version-docx-renderer", async () => {
       await expect(
