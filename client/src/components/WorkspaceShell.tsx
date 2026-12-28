@@ -128,6 +128,7 @@ export const WORKSPACE_PRIMARY_NAV_7: readonly WorkspaceNavItem<WorkspacePrimary
       "/modules/specialist",
       "/modules/support",
       "/modules",
+      "/support",
     ],
     section: "primary",
   },
@@ -260,6 +261,10 @@ export function shouldHideWorkspaceShell(pathname: string): boolean {
     normalized.startsWith("/share/") ||
     normalized === "/shared-template" ||
     normalized.startsWith("/shared-template/") ||
+    normalized === "/p/health-intake" ||
+    normalized.startsWith("/p/health-intake/") ||
+    normalized === "/p/vaccination" ||
+    normalized.startsWith("/p/vaccination/") ||
     isCommandPaletteBlockedRoute(normalized) ||
     normalized === "/login" ||
     normalized === "/register" ||

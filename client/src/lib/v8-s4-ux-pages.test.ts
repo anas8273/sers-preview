@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SMART_DOCUMENTS_CATALOG_BATCH1 } from "@shared/smart-documents-catalog";
 import {
   deriveHomeEtecReadiness,
   formatEtecReadinessTier,
@@ -365,8 +366,9 @@ describe("v8.0-S4 Track D — PeStandardsSummaryBar Coverage Math & PeQuickActio
 });
 
 describe("v8.0-S4 Track D — Home, ReviewsHub & PerformanceEvidence UX Contracts", () => {
-  it("Home module registry has zero truncated or placeholder titles and live 75 Smart Docs count", () => {
-    expect(HOME_SMART_DOCS_LIVE_COUNT).toBe(75);
+  it("Home module registry has zero truncated or placeholder titles and live Smart Docs count", () => {
+    expect(HOME_SMART_DOCS_LIVE_COUNT).toBe(SMART_DOCUMENTS_CATALOG_BATCH1.length);
+    expect(HOME_SMART_DOCS_LIVE_COUNT).toBe(83);
     expect(HOME_CORE_MODULE_CARDS.length).toBeGreaterThanOrEqual(10);
     expect(HOME_PRIMARY_ENTRY_ACTIONS).toHaveLength(3);
 

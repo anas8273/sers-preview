@@ -175,14 +175,14 @@ describe("v8.0-S3 Track A — Visual Themes (8), Layout Masters (5), Certificate
   });
 });
 
-describe("v8.0-S3 Track A — Smart Documents Catalog (75 Live Batch 1 / 136 Total Roadmap)", () => {
-  it("contains exact 75 live Batch 1 blueprints with exact per-domain counts and 136 total roadmap sum", () => {
-    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(75);
-    expect(listLiveSmartDocuments()).toHaveLength(75);
+describe("v8.0-S3 + v8.1-S7 — Smart Documents Catalog (83 Live / 136 Total Roadmap)", () => {
+  it("contains exact 83 live blueprints (incl. all 14 SERS-HLT) with exact per-domain counts and 136 total roadmap sum", () => {
+    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(83);
+    expect(listLiveSmartDocuments()).toHaveLength(83);
 
     expect(SMART_DOCUMENTS_ROADMAP_COUNTS).toEqual({
-      batch1Live: 75,
-      batch2V81: 39,
+      batch1Live: 83,
+      batch2V81: 31,
       batch3V82: 22,
       totalTarget: 136,
     });
@@ -200,7 +200,7 @@ describe("v8.0-S3 Track A — Smart Documents Catalog (75 Live Batch 1 / 136 Tot
       certificates: 10,
       diagnostics_nafs: 8,
       safety_emergency: 5,
-      health_core: 6,
+      health_core: 14,
       counseling_guidance: 6,
     };
 
@@ -214,7 +214,7 @@ describe("v8.0-S3 Track A — Smart Documents Catalog (75 Live Batch 1 / 136 Tot
 
   it("enforces unique codes, valid roles (covering all 18 Saudi roles), valid themes/layouts/cert structures, and parametric fields", () => {
     const codes = SMART_DOCUMENTS_CATALOG_BATCH1.map(d => d.code);
-    expect(new Set(codes).size).toBe(75);
+    expect(new Set(codes).size).toBe(83);
 
     const validRoles = new Set<string>(CANONICAL_SAUDI_ROLE_IDS_18);
     const coveredRoles = new Set<string>();
@@ -225,7 +225,7 @@ describe("v8.0-S3 Track A — Smart Documents Catalog (75 Live Batch 1 / 136 Tot
 
     for (const doc of SMART_DOCUMENTS_CATALOG_BATCH1) {
       expect(doc.code).toMatch(/^SERS-[A-Z]{3}-\d{2}$/);
-      expect(doc.batch).toBe(1);
+      expect([1, 2]).toContain(doc.batch);
       expect(doc.status).toBe("live");
       expect(doc.titleAr.trim().length).toBeGreaterThan(5);
       expect(validThemes.has(doc.defaultThemeId), `${doc.code} theme`).toBe(true);
