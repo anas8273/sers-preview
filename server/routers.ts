@@ -151,6 +151,8 @@ import { enterpriseOpsRouter } from "./v8-enterprise-ops-router";
 import { timetableSolverRouter } from "./v8-timetable-solver-router";
 import { examProctorRouter } from "./v8-exam-proctor-router";
 import { seatingRolloverRouter } from "./v8-seating-rollover-router";
+import { specialistDeepRouter } from "./v8-behavior-iep-router";
+import { activityCultureRouter } from "./v8-activity-culture-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2098,6 +2100,10 @@ export const appRouter = router({
   // ─── v8.2-S12: Exam Proctoring (2026 Subject/Kinship 409, 23 Official Forms PDF, KS-14 Public Seat Lookup) + M-04/M-06 ───
   examProctor: examProctorRouter,
   seatingRollover: seatingRolloverRouter,
+
+  // ─── v8.2-S13: Specialist Deepening (BEH-CASE 100+100/KS-13, OBS-CHILD SELS, SPED-IEP Handover, GIFT-NOM) + Activity/Culture (10%, 40h, Radio, KS-12) + 136/136 Smart Docs ───
+  specialistDeep: specialistDeepRouter,
+  activityCulture: activityCultureRouter,
 });
 
 export type AppRouter = typeof appRouter;

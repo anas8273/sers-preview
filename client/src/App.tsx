@@ -107,6 +107,9 @@ const ExamProctorPage = lazy(() => import("./pages/ExamProctorPage"));
 const PublicExamSeatLookupPage = lazy(() => import("./pages/PublicExamSeatLookupPage"));
 const ClassroomSeatingPage = lazy(() => import("./pages/ClassroomSeatingPage"));
 const YearRolloverPage = lazy(() => import("./pages/YearRolloverPage"));
+// v8.2-S13 — Specialists Deepening & 136/136 Smart Docs (`/support/specialists-v2`) + Activity, 40h Volunteering, Radio & Cultural Ambassador 13 Forms (`/support/activity-culture`)
+const SpecialistsDeepPage = lazy(() => import("./pages/SpecialistsDeepPage"));
+const ActivityCulturePage = lazy(() => import("./pages/ActivityCulturePage"));
 
 function LoadingFallback() {
   return (
@@ -193,6 +196,8 @@ function Router() {
         <Route path={"/p/exam-seat/:token"} component={PublicExamSeatLookupPage} />
         <Route path={"/teaching/seating"} component={ClassroomSeatingPage} />
         <Route path={"/support/year-rollover"} component={YearRolloverPage} />
+        <Route path={"/support/specialists-v2"} component={SpecialistsDeepPage} />
+        <Route path={"/support/activity-culture"} component={ActivityCulturePage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />

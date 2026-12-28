@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T14:38:00Z",
+  "updatedAt": "2026-12-28T15:43:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
@@ -8,11 +8,18 @@
   "mysqlContainerName": "sers-qa-mysql",
   "lastMergedTag": "v8.1.0",
   "milestoneTag": "v8.1.0",
-  "lastMergedPr": 68,
-  "lastMergedCommit": "eca6c80",
-  "activeSprint": "v8.2-S12",
-  "activeBranch": "feat/v8.2-s12",
+  "lastMergedPr": 69,
+  "lastMergedCommit": "86c0c08",
+  "activeSprint": "v8.2-S13",
+  "activeBranch": "feat/v8.2-s13",
   "activeSprintStatus": "completed",
+  "smartDocsMilestone": {
+    "batch1Live": 136,
+    "batch2V81": 0,
+    "batch3V82": 0,
+    "totalTarget": 136,
+    "completionPercent": 100
+  },
   "commercialLaunchReadiness": {
     "milestoneTag": "v8.1.0",
     "label": "Commercial Launch 1.0",
@@ -20,48 +27,49 @@
   },
   "verificationCheckpoint": {
     "round": 2,
-    "verifierAgent": "s12-verifier",
+    "verifierAgent": "s13-verifier",
     "verdict": "PASS (0 blockers, 0 failed tests)",
-    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 134/137 live-wired / orphaned=0)",
-    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB; Vitest 224 passed files / 2,252 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S12 suites 4/4 files / 39/39 tests PASS: 9 exam-proctor + 8 seating-rollover + 14 UI + 8 shell incl. real Chromium %PDF-)",
-    "examProctorSeatingRolloverGates": "PASS (EXAM-PROCTOR multi-grade interleaved seat allocation, 2026 MoE proctor rules enforcing 409 subject conflict + 409 kinship conflict + 409 double-booking lock, 23 Official Exam Forms PDF EXM-01..EXM-23, zero-login public /p/exam-seat/:token KS-14 normalizing Arabic-Indic/Persian digits with zero cross-student or kinship PII; M-04 Smart Classroom Seating rows/clusters/u_shape with front-row priority, zero separation-pair violations, PDPL medical-leak block, and A4 PDF export; M-06 100% Non-Destructive Academic Year Rollover preserving Faris/ETEC archives with SHA-256 integrity receipt & duplicate 409 lock)",
-    "databaseSchemaMigration": "PASS (migration 0044_v8_s12_exam_proctor_rollover added 7 tables -> 141 Drizzle schema tables / 142 total MySQL tables incl. __drizzle_migrations, 0 Drizzle drift, clean 0000..0044 fresh MySQL 8.4 apply)",
-    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across all 4 routes /support/exam-proctor, /p/exam-seat/:token, /teaching/seating, /support/year-rollover and all 3 viewports 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, EXM-01 PDF 49,170 B & seating chart PDF 60,302 B downloaded, Arabic-Indic ١٠٠١ lookup verified, non-destructive rollover executed cleanly)",
+    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 136/139 live-wired / orphaned=0)",
+    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB; Vitest 227 passed files / 2,275 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S13 + grammar-verify suites 4/4 files / 47/47 tests PASS: 7 behavior-iep + 11 activity-culture + 16 UI + 13 grammar-verify incl. InnoDB .for('update') concurrency races & real Chromium %PDF-)",
+    "specialistAndSmartDocs136Gates": "PASS (136/136 Smart Docs 100% LIVE [batch1Live: 136, batch2V81: 0, batch3V82: 0, totalTarget: 136]; BEH-CASE 100+100 + KS-13 Early Warning & PDPL-anonymized Phenomena Map with transactional .for('update') 409 compensation cap & unclassified absence lock; SPED-IEP 36-goal SMART Arabic bank & active-org Teacher-to-Teacher handover; OBS-CHILD 7 SELS + optimistic revision 409; GIFT-NOM withdrawn_no_show + 409 absent-winner guard; ACT-CLUB 10% ceiling + 40h volunteering 6h/8h/overlap 409 with InnoDB .for('update') locks; School Radio act_radio_episodes commercial PDF; Cultural Ambassador «حيّاك/نهتم بك» & 13 Partnership Forms KS-12 commercial PDFs)",
+    "databaseSchemaMigration": "PASS (migration 0045_v8_s13_specialist_deepening added 8 tables -> 149 Drizzle schema tables / 150 total MySQL tables incl. __drizzle_migrations, 0 Drizzle drift, clean 0000..0045 fresh MySQL 8.4 apply)",
+    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across /, /support/specialists-v2, /support/activity-culture and all 3 viewports 1440/768/390: 0 unexpected console errors, 0 unload warnings, 0 horizontal overflow, School Radio PDF 59,923 B & PRT-01 PDF 51,448 B downloaded, GIFT-NOM 409 absent-winner guard verified live, 136/136 Smart Docs 100% live)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 44,
-    "tag": "0044_v8_s12_exam_proctor_rollover",
-    "sqlFile": "drizzle/0044_v8_s12_exam_proctor_rollover.sql",
-    "snapshotFile": "drizzle/meta/0044_snapshot.json",
-    "tablesCount": 141,
-    "mysqlTablesInclMigrations": 142,
-    "tablesAdded": 7,
+    "idx": 45,
+    "tag": "0045_v8_s13_specialist_deepening",
+    "sqlFile": "drizzle/0045_v8_s13_specialist_deepening.sql",
+    "snapshotFile": "drizzle/meta/0045_snapshot.json",
+    "tablesCount": 149,
+    "mysqlTablesInclMigrations": 150,
+    "tablesAdded": 8,
     "columnsAdded": 0
   },
   "tracks": {
     "trackA": {
-      "agent": "s12-exam-proctor-api",
+      "agent": "s13-behavior-iep-api",
       "scope": [
-        "shared/exam-proctor-contracts.ts: EXAM-PROCTOR contracts, 23 Official Saudi Exam Forms catalog (EXM-01..EXM-23), multi-grade interleaved seat allocator, 2026 subject/kinship/double-booking conflict rules, M-04 classroom seating layout engine (rows/clusters/u_shape + front-row priority + separation pairs), and M-06 year rollover confirmation/snapshot contracts",
-        "drizzle/exam-proctor.ts + drizzle/0044_v8_s12_exam_proctor_rollover.sql + drizzle/meta/{0044_snapshot,_journal}.json + drizzle/schema.ts: +7 MySQL 8.4 tables (exam_sessions, exam_committees, exam_seat_assignments, exam_kinship_declarations, exam_proctor_assignments, classroom_seating_plans, academic_year_rollovers -> 141 Drizzle schema / 142 MySQL tables, 0 drift)",
-        "server/v8-exam-proctor-router.ts + server/routers.ts (examProctor): session/committee CRUD, interleaved seat allocation, proctor assignment & auto-assign enforcing 409 subject/kinship/double-booking rules, committee-only 2026 kinship declarations, 23 official A4 RTL PDF forms (EXM-01..23), and zero-login public /p/exam-seat/:token KS-14 lookup normalizing Arabic-Indic/Persian digits with zero cross-student/kinship PII (9/9 live MySQL 8.4 + Chromium PDF tests PASS)"
+        "shared/specialist-deepening-contracts.ts: canonical S13 error codes, BEH-CASE 100+100 conduct/attendance calculator + degrees 1-5 + KS-13 Early Warning & PDPL-anonymized Phenomena Map, OBS-CHILD 7 SELS domains, SPED-IEP 36-goal SMART Arabic Goal Bank, GIFT-NOM winner guard, ACT-CLUB 10% ceiling + 40h volunteering 6h/8h/overlap checks + PARTNERSHIP_FORMS_13 (PRT-01..PRT-13)",
+        "shared/smart-documents-catalog.ts: final 22 live Smart Documents (SERS-ACT-01..06, SERS-CNS-07..12, SERS-KG-01..05, SERS-SPG-01..05) completing 136/136 Smart Docs 100% LIVE (batch1Live: 136, batch2V81: 0, batch3V82: 0, totalTarget: 136) + updated catalog assertions across test suites",
+        "drizzle/specialist-deepening.ts + drizzle/0045_v8_s13_specialist_deepening.sql + drizzle/meta/{0045_snapshot,_journal}.json + drizzle/schema.ts: +8 MySQL 8.4 tables (beh_case_records, kg_child_observations, sped_iep_plans, sped_iep_handovers, act_club_sessions, act_volunteer_logs, act_radio_episodes, partnership_culture_records -> 149 Drizzle schema / 150 MySQL tables, 0 drift)",
+        "server/v8-behavior-iep-router.ts + server/routers.ts (specialistDeep, activityCulture): BEH-CASE 100+100 (transactional .for('update') 409 compensation cap & unclassified absence lock, KS-13 Early Warning & PDPL Phenomena Map), SPED-IEP 36-goal SMART bank & active-org handover, OBS-CHILD 7 SELS + optimistic revision 409, GIFT-NOM withdrawn_no_show + 409 winner guard (7/7 live MySQL 8.4 tests incl. concurrency race PASS)"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s12-seating-rollover-api",
+      "agent": "s13-activity-culture-api",
       "scope": [
-        "server/v8-seating-rollover-router.ts + server/routers.ts (seatingRollover): M-04 Smart Classroom Seating CRUD + deterministic smart arrangement + PDPL clinical-leak blocker + commercial A4 RTL seating chart PDF, and M-06 Non-Destructive Academic Year Rollover Dry-Run preview + guarded execution preserving 100% Faris/ETEC archives with SHA-256 integrity hash, unique receipt code, and duplicate 409 protection",
-        "server/v8-s12-seating-rollover.test.ts: 8/8 live MySQL 8.4 + Chromium PDF integration tests PASS"
+        "server/v8-activity-culture-router.ts: ACT-CLUB 10% activity ceiling (409 with 2 Arabic alternatives + InnoDB parent/child .for('update') locks), 40h High School Volunteering (6h school-day / 8h holiday cap, same-date mixed dayType bypass guard, zero overlapping windows with InnoDB .for('update') locks, 40h graduation badge), School Radio (act_radio_episodes CRUD + optimistic revision 409 + commercial A4 RTL PDF), Cultural Ambassador «حيّاك/نهتم بك» & 13 Partnership Forms KS-12 (PRT-01..PRT-13 commercial A4 RTL PDFs with HTML escaping)",
+        "server/v8-s13-activity-culture.test.ts: 11/11 live MySQL 8.4 + concurrency race + Chromium PDF integration tests PASS"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s12-exam-seating-ui",
+      "agent": "s13-specialist-hub-ui",
       "scope": [
-        "client/src/pages/{ExamProctorPage,PublicExamSeatLookupPage,ClassroomSeatingPage,YearRolloverPage}.tsx & client/src/components/exam-proctor/*: Diriyah Emerald/Gold RTL UI for /support/exam-proctor (5 tabs), zero-chrome mobile-first public /p/exam-seat/:token (KS-14, hiding zero-count redacted pills), /teaching/seating (M-04 desk grid + separation pairs + PDF), and /support/year-rollover (M-06 Dry-Run KPIs + Faris/ETEC guarantee + native <dialog> confirmation)",
-        "Route wiring across App.tsx, PrivateWorkspace.tsx (/p/exam-seat/* PUBLIC), WorkspaceShell.tsx (exact 7+3 nav preserved, zero chrome on /p/exam-seat/*), manus-routes.json, TeacherStudioPage.tsx, and SchoolTimingPage.tsx; 14/14 v8-s12-ui.test.ts + 8/8 v8-s4-shell.test.ts PASS"
+        "client/src/pages/{SpecialistsDeepPage,ActivityCulturePage}.tsx & client/src/components/specialists-v2/*: Diriyah Emerald/Gold RTL workspaces for /support/specialists-v2 (5 tabs: BEH-CASE 100+100/KS-13, SPED-IEP 36-goal bank & native <dialog> handover, OBS-CHILD 7 SELS + revision 409 recovery, GIFT-NOM withdrawn_no_show + 409 winner guard, 136/136 Smart Docs 100% celebration hub) and /support/activity-culture (4 tabs: ACT-CLUB 10% ceiling + 1-click 409 alternatives, 40h volunteering tracker, School Radio builder + PDF, Cultural Ambassador & 13 KS-12 forms + PDF)",
+        "Route & discovery wiring across App.tsx, PrivateWorkspace.tsx (strictly private), manus-routes.json, Home.tsx, and SpecialistModulesPage.tsx while preserving exact 7+3 WorkspaceShell nav; zero unknown-Record DTO casts; 16/16 v8-s13-ui.test.ts PASS"
       ],
       "status": "completed"
     }
@@ -79,13 +87,14 @@
     "v8.1-S10a merged via PR #66 at fe42775: Paperless 10 finger-signature tools KS-06 + /p/action/:token strict allowlist SVG rebuilder (19/19 XSS blocked) + PDPL National ID privacy wall (8/8 blocked) + atomic revoke-vs-sign lock, AI Visit Day Simulation + 11 Booklets + zero-PII /p/evaluator/:token & /p/supervisor/:token (KS-08/C-13), 25-Criteria Classroom Visit + formal teacher appeal (C-07), 18-Role Voice-to-Form Auto-Fill (C-12), Legacy PDF AI Audit /tools/pdf-audit (C-03) — migration 0041_v8_s10a_launch_ops (+7 tables -> 124 Drizzle / 125 MySQL tables), 2,182 Vitest passed / 0 failed, 45/45 live MySQL 8.4 S10a tests, 6/6 CI GREEN",
     "v8.1-S10b (v8.1.0 Commercial Launch 1.0 milestone) merged via PR #67 at a3e5c1d (local tag v8.1.0): Drive RAG 4 knowledge stores closing O009/GAP013 + local PDPL redaction/face-blur + pdpl-egress-spy 13/13 PASS, ZatcaAdapter Phase 1 TLV QR + Phase 2 UBL 2.1 Sandbox, Moyasar/Tamara/PO billing + constant-time HMAC webhooks + 21-day grace + Permanent Read-Only Faris Archive, S-03 Crypto-Shredding + S-04 AI Opt-Out + S-05 Vacation Mode + S-06 CSV/JSON Portability + 30-Minute Setup Wizard — migration 0042_v8_s10b_launch_commerce (+8 tables -> 132 Drizzle / 133 MySQL tables, 0 drift), 2,209 Vitest passed / 0 failed, 42/42 live MySQL 8.4 S10b tests, 6/6 CI GREEN",
     "v8.2-S11 merged via PR #68 at eca6c80: 5-Track Saudi HS Timetable Solver (CSP + Kempe-Chain + LNS in Node.js worker_threads, 0 hard conflicts, Fairness 86-90/100, floor-switch reduction -27.8%..-38.3%), Mid-Term Repair 96.6%-100% preservation, KS-10 With/Without Activity toggle, PDPL non-medical Care Cards, /support/timetable-solver 5-tab RTL workspace — migration 0043_v8_s11_timetable_solver (+2 tables -> 134 Drizzle / 135 MySQL tables, 0 drift), 2,230 Vitest passed / 0 failed, 27/27 S11 bench/MySQL/UI tests, live /browser QA PASS across 1440/768/390, 6/6 CI GREEN",
-    "v8.2-S12 completed on feat/v8.2-s12 (PR #69): EXAM-PROCTOR interleaved seats + 2026 subject/kinship/double-booking 409 rules + 23 Official Exam Forms PDF (EXM-01..23) + public /p/exam-seat/:token Arabic-Indic lookup (KS-14), M-04 Smart Classroom Seating (/teaching/seating), M-06 Non-Destructive Academic Year Rollover (/support/year-rollover) — migration 0044_v8_s12_exam_proctor_rollover (+7 tables -> 141 Drizzle / 142 MySQL tables, 0 drift), 2,252 Vitest passed / 0 failed, 39/39 live MySQL 8.4 S12 tests, live /browser QA PASS across 1440/768/390 (EXM-01 PDF 49,170 B, seating chart PDF 60,302 B, Arabic-Indic ١٠٠١ lookup & non-destructive rollover verified)"
+    "v8.2-S12 merged via PR #69 at 86c0c08: EXAM-PROCTOR interleaved seats + 2026 subject/kinship/double-booking 409 rules + 23 Official Exam Forms PDF (EXM-01..23) + public /p/exam-seat/:token Arabic-Indic lookup (KS-14), M-04 Smart Classroom Seating (/teaching/seating), M-06 Non-Destructive Academic Year Rollover (/support/year-rollover) — migration 0044_v8_s12_exam_proctor_rollover (+7 tables -> 141 Drizzle / 142 MySQL tables, 0 drift), 2,252 Vitest passed / 0 failed, 39/39 live MySQL 8.4 S12 tests, live /browser QA PASS across 1440/768/390, 6/6 CI GREEN",
+    "v8.2-S13 completed on feat/v8.2-s13 (PR #70): 136/136 Smart Docs 100% LIVE [batch1Live: 136, batch2V81: 0, batch3V82: 0, totalTarget: 136], BEH-CASE 100+100 + KS-13 Early Warning & PDPL Phenomena Map, SPED-IEP 36-goal SMART bank & active-teacher handover, OBS-CHILD 7 SELS + optimistic revision 409, GIFT-NOM withdrawn_no_show + 409 winner guard, ACT-CLUB 10% ceiling + 40h volunteering 6h/8h/overlap 409 with InnoDB .for('update') locks, School Radio act_radio_episodes PDF (59,923 B), Cultural Ambassador «حيّاك/نهتم بك» & 13 Partnership Forms KS-12 PDFs (PRT-01 51,448 B) — migration 0045_v8_s13_specialist_deepening (+8 tables -> 149 Drizzle / 150 MySQL tables, 0 drift), 2,275 Vitest passed / 0 failed, 47/47 live MySQL 8.4 S13 + grammar-verify tests, live /browser QA PASS across 1440/768/390"
   ],
   "openDeferredMinors": [
     "v8.2+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
   ],
   "nextStep0Contracts": [
-    "v8.2-S13: Begin next Market Dominance sprint off main on branch feat/v8.2-s13 (141 Drizzle tables / 142 MySQL tables at migration 0044)",
+    "v8.2-S14: Begin next Market Dominance sprint off main on branch feat/v8.2-s14 (149 Drizzle tables / 150 MySQL tables at migration 0045; 136/136 Smart Docs 100% LIVE)",
     "v8.2+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
     "v8.2+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB, and drizzle-kit 0 drift green across all PRs"
   ]

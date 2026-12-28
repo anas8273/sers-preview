@@ -77,8 +77,9 @@ describe("v8.1-S8 PE-SPORTS — Catalog Upgrade (83 -> 93) & Pure Contracts", ()
     const supDocs = filterSmartDocumentsByDomainOrRole({
       domain: "pe_sports_support",
     });
-    expect(supDocs).toHaveLength(10);
-    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(114);
+    expect(supDocs.filter(d => d.code.startsWith("SERS-SUP-"))).toHaveLength(10);
+    expect(supDocs).toHaveLength(16);
+    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(136);
 
     for (const code of PE_SMART_DOC_CODES) {
       const doc = getSmartDocumentByCode(code);
@@ -833,8 +834,8 @@ describe.skipIf(!HAS_LIVE_MYSQL)(
       expect(overview.kpis.clinicRoutedCount).toBe(2);
       expect(overview.kpis.safeLogEscalationsCount).toBe(1);
       expect(overview.kpis.excludedMedicalFitnessCount).toBe(1);
-      expect(overview.kpis.livePeSupportDocsCount).toBe(10);
-      expect(overview.smartDocs).toHaveLength(10);
+      expect(overview.kpis.livePeSupportDocsCount).toBe(16);
+      expect(overview.smartDocs).toHaveLength(16);
 
       const serializedOverview = JSON.stringify(overview);
       expect(containsMedicalDiagnosisLeak(serializedOverview)).toBe(false);

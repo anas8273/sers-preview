@@ -699,14 +699,14 @@ describe("v8.1-S9 Saudi Ops — 15 Cities Adhan, Iqama Classifier & Early-Exit R
 
 // ─── 7. 114 Live Smart Documents Catalog Integrity ───────────────────────────
 
-describe("v8.1-S9 Catalog — 114 Live Smart Documents (ADM-15..24, SAF-06..10, TIM-01..06)", () => {
-  it("reaches exact 114 live docs (batch2V81: 0, batch3V82: 22, totalTarget: 136) with zero forbidden terms", () => {
-    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(114);
-    expect(listLiveSmartDocuments()).toHaveLength(114);
+describe("v8.1-S9 + v8.2-S13 Catalog — 136/136 Live Smart Documents (incl. ADM-15..24, SAF-06..10, TIM-01..06 & final 22)", () => {
+  it("reaches exact 136 live docs (batch2V81: 0, batch3V82: 0, totalTarget: 136) with zero forbidden terms", () => {
+    expect(SMART_DOCUMENTS_CATALOG_BATCH1).toHaveLength(136);
+    expect(listLiveSmartDocuments()).toHaveLength(136);
     expect(SMART_DOCUMENTS_ROADMAP_COUNTS).toEqual({
-      batch1Live: 114,
+      batch1Live: 136,
       batch2V81: 0,
-      batch3V82: 22,
+      batch3V82: 0,
       totalTarget: 136,
     });
 

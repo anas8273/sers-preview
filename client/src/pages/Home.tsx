@@ -1121,7 +1121,56 @@ export default function Home() {
                     فحص PDF قديم بالذكاء الاصطناعي
                   </p>
                   <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
-                    أداة مجانية بلا تسجيل لكشف الملاحظات والترقية إلى 114 وثيقة حية.
+                    أداة مجانية بلا تسجيل لكشف الملاحظات والترقية إلى {HOME_SMART_DOCS_LIVE_COUNT} وثيقة حية.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+          </section>
+
+          {/* ═══ S13 Discovery Strip: Specialists Deepening (/support/specialists-v2), Activity & Culture (/support/activity-culture) & 136/136 Smart Docs ═══ */}
+          <section
+            aria-label="منظومة التخصصات المتقدمة والنشاط الطلابي وسفير الثقافة واكتمال 136 وثيقة ذكية"
+            data-testid="home-s13-specialist-hub-strip"
+            className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+          >
+            <Link
+              href="/support/specialists-v2"
+              data-testid="home-specialists-v2-cta"
+              className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-[#0D5C46]/35 bg-gradient-to-l from-[#0D5C46]/10 via-white to-white p-3.5 text-right shadow-xs transition hover:border-[#0D5C46] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0D5C46] text-[#F3DFA2]">
+                  <GraduationCap className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    التخصصات المتقدمة ({HOME_SMART_DOCS_LIVE_COUNT}/136 وثيقة ذكية)
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    السلوك والمواظبة 100+100 والإنذار المبكر، بنك أهداف SPED-IEP ونقل الملف، رياض الأطفال SELS، ورعاية الموهوبين.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+
+            <Link
+              href="/support/activity-culture"
+              data-testid="home-activity-culture-cta"
+              className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-[#C8A24A]/50 bg-gradient-to-l from-amber-50/75 via-white to-white p-3.5 text-right shadow-xs transition hover:border-[#C8A24A] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8A24A]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8A24A]/20 text-[#8A6110]">
+                  <HeartHandshake className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    النشاط الطلابي (10%) والتطوع (40 ساعة) وسفير الثقافة
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    سقف النشاط 10%، سجل التطوع 40 ساعة (حد 6/8س)، الإذاعة المدرسية PDF، ونماذج الشراكة الـ 13 «حيّاك / نهتم بك».
                   </p>
                 </div>
               </div>

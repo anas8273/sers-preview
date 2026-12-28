@@ -316,6 +316,13 @@
       "when": 1798466610967,
       "tag": "0044_v8_s12_exam_proctor_rollover",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "5",
+      "when": 1798470187926,
+      "tag": "0045_v8_s13_specialist_deepening",
+      "breakpoints": true
     }
   ]
 }
