@@ -102,6 +102,11 @@ const SchoolSetupWizardPage = lazy(() => import("./pages/SchoolSetupWizardPage")
 const AiKnowledgeGovernancePage = lazy(() => import("./pages/AiKnowledgeGovernancePage"));
 // v8.2-S11 — 5-Track Saudi HS Timetable Solver (`CSP + 6×1 Kempe-Chain + LNS`), Mid-Term Repair & Care Cards (`/support/timetable-solver`)
 const TimetableSolverPage = lazy(() => import("./pages/TimetableSolverPage"));
+// v8.2-S12 — EXAM-PROCTOR (`/support/exam-proctor`), Public Seat Lookup (`KS-14` `/p/exam-seat/:token`), Smart Classroom Seating (`M-04` `/teaching/seating`), & Year Rollover (`M-06` `/support/year-rollover`)
+const ExamProctorPage = lazy(() => import("./pages/ExamProctorPage"));
+const PublicExamSeatLookupPage = lazy(() => import("./pages/PublicExamSeatLookupPage"));
+const ClassroomSeatingPage = lazy(() => import("./pages/ClassroomSeatingPage"));
+const YearRolloverPage = lazy(() => import("./pages/YearRolloverPage"));
 
 function LoadingFallback() {
   return (
@@ -184,6 +189,10 @@ function Router() {
         <Route path={"/tools/pdf-audit"} component={PdfAuditPage} />
         <Route path={"/billing"} component={BillingPortalPage} />
         <Route path={"/support/ai-knowledge"} component={AiKnowledgeGovernancePage} />
+        <Route path={"/support/exam-proctor"} component={ExamProctorPage} />
+        <Route path={"/p/exam-seat/:token"} component={PublicExamSeatLookupPage} />
+        <Route path={"/teaching/seating"} component={ClassroomSeatingPage} />
+        <Route path={"/support/year-rollover"} component={YearRolloverPage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />

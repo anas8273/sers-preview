@@ -265,6 +265,8 @@ export function shouldHideWorkspaceShell(pathname: string): boolean {
     normalized.startsWith("/shared-template/") ||
     normalized === "/p" ||
     normalized.startsWith("/p/") ||
+    normalized === "/p/exam-seat" ||
+    normalized.startsWith("/p/exam-seat/") ||
     normalized === "/kiosk" ||
     normalized.startsWith("/kiosk/") ||
     isCommandPaletteBlockedRoute(normalized) ||

@@ -742,11 +742,11 @@ export default function TeacherStudioPage() {
           </a>
         </section>
 
-        {/* v8.1-S8 Daily Toolkit, 7 Free Teacher Tools & PE-SPORTS Discovery */}
+        {/* v8.1-S8 Daily Toolkit, 7 Free Teacher Tools, PE-SPORTS & v8.2-S12 Smart Classroom Seating Discovery */}
         <section
           data-testid="studio-s8-discovery"
-          aria-label="حقيبة المعلم اليومية والأدوات المجانية والتربية البدنية"
-          className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3 print:hidden"
+          aria-label="حقيبة المعلم اليومية ومقاعد الفصل والأدوات المجانية والتربية البدنية"
+          className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 print:hidden"
         >
           <a
             href="/teaching/toolkit"
@@ -772,6 +772,35 @@ export default function TeacherStudioPage() {
             </div>
             <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#0D5C46] group-hover:underline">
               فتح حقيبة المعلم اليومية
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </a>
+
+          <a
+            href="/teaching/seating"
+            data-testid="studio-open-seating-card"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/teaching/seating");
+            }}
+            className="group flex min-w-0 flex-col justify-between rounded-2xl border border-[#0D5C46]/30 bg-gradient-to-l from-emerald-50/70 to-[#FFFDF7] p-4 shadow-sm transition hover:border-[#0D5C46] hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0D5C46]">
+                  مقاعد الفصل الذكية · M-04
+                </span>
+                <Sparkles className="h-4 w-4 text-[#0D5C46]" aria-hidden="true" />
+              </div>
+              <h2 className="mt-2 text-sm font-black text-slate-950">
+                مخطط مقاعد الفصل الذكي (صفوف / مجموعات / U)
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                توزيع ذكي يحترم أولوية الصف الأمامي وأزواج الفصل التشغيلي بدون أي بيانات طبية مع تصدير PDF جاهز للطباعة.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-[#0D5C46] group-hover:underline">
+              فتح مخطط المقاعد الذكي
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             </span>
           </a>

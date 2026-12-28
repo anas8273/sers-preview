@@ -149,6 +149,8 @@ import { ragKnowledgeRouter } from "./v8-rag-router";
 import { billingRouter } from "./v8-billing-router";
 import { enterpriseOpsRouter } from "./v8-enterprise-ops-router";
 import { timetableSolverRouter } from "./v8-timetable-solver-router";
+import { examProctorRouter } from "./v8-exam-proctor-router";
+import { seatingRolloverRouter } from "./v8-seating-rollover-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2092,6 +2094,10 @@ export const appRouter = router({
 
   // ─── v8.2-S11: 5-Track Saudi High School Algorithmic Timetable Solver (CSP + Kempe + LNS + Mid-Term Repair + Care Cards) ───
   timetableSolver: timetableSolverRouter,
+
+  // ─── v8.2-S12: Exam Proctoring (2026 Subject/Kinship 409, 23 Official Forms PDF, KS-14 Public Seat Lookup) + M-04/M-06 ───
+  examProctor: examProctorRouter,
+  seatingRollover: seatingRolloverRouter,
 });
 
 export type AppRouter = typeof appRouter;
