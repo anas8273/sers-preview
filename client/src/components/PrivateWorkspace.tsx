@@ -50,7 +50,9 @@ export function isPrivateWorkspacePath(path: string) {
       path !== "/teaching/class-visit" &&
       !path.startsWith("/teaching/class-visit/") &&
       path !== "/teaching/seating" &&
-      !path.startsWith("/teaching/seating/")) ||
+      !path.startsWith("/teaching/seating/") &&
+      path !== "/teaching/play" &&
+      !path.startsWith("/teaching/play/")) ||
     path === "/p/health-intake" ||
     path.startsWith("/p/health-intake/") ||
     path === "/p/vaccination" ||
@@ -72,6 +74,12 @@ export function isPrivateWorkspacePath(path: string) {
     path.startsWith("/p/supervisor/") ||
     path === "/p/exam-seat" ||
     path.startsWith("/p/exam-seat/") ||
+    path === "/p/board" ||
+    path.startsWith("/p/board/") ||
+    path === "/p/family" ||
+    path.startsWith("/p/family/") ||
+    path === "/p/student" ||
+    path.startsWith("/p/student/") ||
     /^\/(output|share|exam|shared-template)\//.test(path)
   );
 }

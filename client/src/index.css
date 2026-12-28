@@ -52,6 +52,9 @@
 }
 
 :root {
+  color-scheme: light;
+  --diriyah-emerald: #0D5C46;
+  --diriyah-gold: #C8A24A;
   --primary: oklch(0.48 0.12 175);
   --primary-foreground: oklch(0.98 0.01 160);
   --sidebar-primary: oklch(0.48 0.12 175);
@@ -87,6 +90,51 @@
   --sidebar-ring: oklch(0.48 0.12 175);
 }
 
+:root[data-theme-mode="system"] {
+  color-scheme: light dark;
+}
+
+/* SERS v8.2-S14 — Luxury Saudi Diriyah Night Emerald & Gold Dark Mode */
+.dark {
+  color-scheme: dark;
+  accent-color: #28B48F;
+  scrollbar-color: #2E5B54 #081C1A;
+  --diriyah-emerald: #28B48F;
+  --diriyah-gold: #E2BE62;
+  --background: oklch(0.165 0.024 176);
+  --foreground: oklch(0.965 0.010 92);
+  --card: oklch(0.205 0.028 176);
+  --card-foreground: oklch(0.965 0.010 92);
+  --popover: oklch(0.215 0.030 176);
+  --popover-foreground: oklch(0.965 0.010 92);
+  --primary: oklch(0.69 0.135 168);
+  --primary-foreground: oklch(0.14 0.030 176);
+  --secondary: oklch(0.255 0.032 175);
+  --secondary-foreground: oklch(0.94 0.014 92);
+  --muted: oklch(0.24 0.026 176);
+  --muted-foreground: oklch(0.78 0.022 155);
+  --accent: oklch(0.275 0.036 168);
+  --accent-foreground: oklch(0.95 0.035 88);
+  --destructive: oklch(0.62 0.20 25);
+  --destructive-foreground: oklch(0.98 0.005 90);
+  --border: oklch(0.34 0.036 172);
+  --input: oklch(0.36 0.038 172);
+  --ring: oklch(0.80 0.135 85);
+  --chart-1: oklch(0.70 0.14 168);
+  --chart-2: oklch(0.80 0.135 85);
+  --chart-3: oklch(0.72 0.13 220);
+  --chart-4: oklch(0.75 0.15 35);
+  --chart-5: oklch(0.74 0.14 315);
+  --sidebar: oklch(0.185 0.028 176);
+  --sidebar-foreground: oklch(0.96 0.012 92);
+  --sidebar-primary: oklch(0.70 0.135 168);
+  --sidebar-primary-foreground: oklch(0.14 0.030 176);
+  --sidebar-accent: oklch(0.26 0.038 172);
+  --sidebar-accent-foreground: oklch(0.95 0.025 88);
+  --sidebar-border: oklch(0.32 0.035 172);
+  --sidebar-ring: oklch(0.80 0.135 85);
+}
+
 @layer base {
   html {
     overflow-x: clip;
@@ -101,12 +149,21 @@
     outline-offset: 2px;
     box-shadow: 0 0 0 4px oklch(0.48 0.12 175 / 0.16);
   }
+  .dark :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px oklch(0.80 0.135 85 / 0.24);
+  }
   body {
     @apply bg-background text-foreground;
     font-family: 'Cairo', 'Tajawal', sans-serif;
     overflow-x: clip;
     max-width: 100%;
     overflow-wrap: break-word;
+  }
+  .dark ::selection {
+    background-color: oklch(0.80 0.135 85 / 0.32);
+    color: oklch(0.98 0.008 92);
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: 'Tajawal', 'Cairo', sans-serif;
@@ -186,10 +243,75 @@ input[type="datetime-local"] {
   }
 }
 
+/* SERS v8.2-S14 — Kinetic Arabic Words/Lines & SVG Accent Reveal (compositor-only, ligature-safe) */
+@keyframes sers-kinetic-word-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0.42em, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sers-kinetic-svg-in {
+  from {
+    opacity: 0;
+    transform: scaleX(0.18);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.sers-kinetic-segment {
+  opacity: 1;
+  transform: none;
+}
+
+.sers-kinetic-accent {
+  opacity: 1;
+  transform: none;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sers-kinetic-root[data-reduced-motion="false"] .sers-kinetic-segment {
+    animation-name: sers-kinetic-word-in;
+    animation-duration: var(--sers-kinetic-duration, 480ms);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    animation-fill-mode: both;
+    animation-delay: calc(
+      var(--sers-base-delay, 0ms) + (var(--sers-stagger-index, 0) * var(--sers-stagger-step, 70ms))
+    );
+  }
+
+  @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+    .sers-kinetic-root[data-reduced-motion="false"] .sers-kinetic-segment {
+      animation-delay: calc(
+        var(--sers-base-delay, 0ms) + ((sibling-index() - 1) * var(--sers-stagger-step, 70ms))
+      );
+    }
+  }
+
+  .sers-kinetic-root[data-reduced-motion="false"] .sers-kinetic-accent {
+    animation: sers-kinetic-svg-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: var(--sers-accent-delay, 160ms);
+  }
+}
+
 /* WCAG 2.3.3 Reduced Motion Support */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto !important;
+  }
+  .sers-kinetic-segment,
+  .sers-kinetic-accent {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
   *,
   *::before,
@@ -279,6 +401,7 @@ input[type="datetime-local"] {
   }
   html,
   body {
+    color-scheme: light !important;
     background: #ffffff !important;
     color: #0f172a !important;
     padding-bottom: 0 !important;

@@ -110,6 +110,10 @@ const YearRolloverPage = lazy(() => import("./pages/YearRolloverPage"));
 // v8.2-S13 — Specialists Deepening & 136/136 Smart Docs (`/support/specialists-v2`) + Activity, 40h Volunteering, Radio & Cultural Ambassador 13 Forms (`/support/activity-culture`)
 const SpecialistsDeepPage = lazy(() => import("./pages/SpecialistsDeepPage"));
 const ActivityCulturePage = lazy(() => import("./pages/ActivityCulturePage"));
+// v8.2-S14 — SERS-PLAY (`/teaching/play`), Zero-Login QR Whiteboard (`C-04` `/p/board/:token`), Family & Student Portals (`/p/family/:token`, `/p/student/:token`)
+const SersPlayStudioPage = lazy(() => import("./pages/SersPlayStudioPage"));
+const PublicWhiteboardPage = lazy(() => import("./pages/PublicWhiteboardPage"));
+const PublicFamilyStudentPortalPage = lazy(() => import("./pages/PublicFamilyStudentPortalPage"));
 
 function LoadingFallback() {
   return (
@@ -198,6 +202,10 @@ function Router() {
         <Route path={"/support/year-rollover"} component={YearRolloverPage} />
         <Route path={"/support/specialists-v2"} component={SpecialistsDeepPage} />
         <Route path={"/support/activity-culture"} component={ActivityCulturePage} />
+        <Route path={"/teaching/play"} component={SersPlayStudioPage} />
+        <Route path={"/p/board/:token"} component={PublicWhiteboardPage} />
+        <Route path={"/p/family/:token"} component={PublicFamilyStudentPortalPage} />
+        <Route path={"/p/student/:token"} component={PublicFamilyStudentPortalPage} />
 
         {/* Existing capabilities stay available during migration, but are no longer the product IA. */}
         <Route path={"/performance-evidence"} component={PerformanceEvidence} />

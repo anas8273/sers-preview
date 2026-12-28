@@ -26,6 +26,7 @@ import {
   resolveWorkspaceTourRole,
   WORKSPACE_ROLE_TOURS,
 } from "@/components/tours/role-tours";
+import DarkModeToggle from "@/components/DarkModeToggle";
 
 export type WorkspacePrimaryNavId =
   | "home"
@@ -534,7 +535,7 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
         aria-controls="sers-sidebar"
         aria-label="فتح قائمة التنقل"
         data-testid="workspace-mobile-drawer-trigger"
-        className="no-print fixed top-2.5 right-3 z-50 lg:hidden inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-200/90 bg-white/95 text-slate-800 shadow-sm backdrop-blur-sm transition-colors hover:border-[#0D5C46]/40 hover:bg-[#0D5C46]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+        className="no-print fixed top-2.5 right-3 z-50 lg:hidden inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-200/90 bg-white/95 text-slate-800 shadow-sm backdrop-blur-sm transition-colors hover:border-[#0D5C46]/40 hover:bg-[#0D5C46]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:border-emerald-800/70 dark:bg-[#09201D]/95 dark:text-[#F6F4EC] dark:hover:border-[#E2BE62]/60 dark:hover:bg-[#10302C] dark:focus-visible:ring-[#E2BE62]"
       >
         <Menu className="h-5 w-5" aria-hidden="true" />
       </button>
@@ -542,7 +543,7 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
       {/* Mobile Drawer Backdrop */}
       {drawerOpen && (
         <div
-          className="no-print fixed inset-0 z-[70] bg-slate-950/40 backdrop-blur-[2px] lg:hidden"
+          className="no-print fixed inset-0 z-[70] bg-slate-950/40 backdrop-blur-[2px] lg:hidden dark:bg-black/60"
           aria-hidden="true"
           onClick={() => setDrawerOpen(false)}
         />
@@ -560,39 +561,39 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
         onTouchStart={handleDrawerTouchStart}
         onTouchEnd={handleDrawerTouchEnd}
         style={{ touchAction: "pan-y" }}
-        className={`no-print fixed top-0 right-0 z-[75] flex h-[100svh] w-72 max-w-[min(18rem,82dvw)] flex-col overflow-hidden border-l border-slate-200/90 bg-gradient-to-b from-white via-[#FCFEFD] to-[#F7FAF8] shadow-2xl transition-transform duration-300 ease-out lg:translate-x-0 lg:shadow-none ${
+        className={`no-print fixed top-0 right-0 z-[75] flex h-[100svh] w-72 max-w-[min(18rem,82dvw)] flex-col overflow-hidden border-l border-slate-200/90 bg-gradient-to-b from-white via-[#FCFEFD] to-[#F7FAF8] shadow-2xl transition-transform duration-300 ease-out lg:translate-x-0 lg:shadow-none dark:border-emerald-900/70 dark:from-[#0A2421] dark:via-[#081E1B] dark:to-[#061715] ${
           drawerOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
         {/* Brand Header */}
-        <div className="shrink-0 border-b border-slate-200/80 px-4 py-3.5">
+        <div className="shrink-0 border-b border-slate-200/80 px-4 py-3.5 dark:border-emerald-900/70">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => go("/")}
-              className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+              className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:focus-visible:ring-[#E2BE62]"
             >
               <img
                 src="/sers-logo.svg"
                 alt="شعار سيرس"
                 width={38}
                 height={38}
-                className="h-9.5 w-9.5 shrink-0 rounded-xl border border-[#0D5C46]/15 bg-[#0D5C46]/5 object-contain shadow-xs transition-transform group-hover:scale-[1.03]"
+                className="h-9.5 w-9.5 shrink-0 rounded-xl border border-[#0D5C46]/15 bg-[#0D5C46]/5 object-contain shadow-xs transition-transform group-hover:scale-[1.03] dark:border-[#E2BE62]/30 dark:bg-[#0D2B27]"
               />
               <span className="min-w-0 flex-1">
                 <span
-                  className="flex items-center gap-1.5 text-base font-black tracking-tight text-slate-950 leading-none"
+                  className="flex items-center gap-1.5 text-base font-black tracking-tight text-slate-950 leading-none dark:text-[#F6F4EC]"
                   style={{ fontFamily: "'Tajawal', sans-serif" }}
                 >
                   <span>سيرس</span>
                   <span
                     dir="ltr"
-                    className="rounded-md bg-[#0D5C46]/10 px-1.5 py-0.5 text-[10px] font-extrabold text-[#0D5C46]"
+                    className="rounded-md bg-[#0D5C46]/10 px-1.5 py-0.5 text-[10px] font-extrabold text-[#0D5C46] dark:bg-[#E2BE62]/15 dark:text-[#E2BE62]"
                   >
                     SERS
                   </span>
                 </span>
-                <span className="mt-1 block truncate text-[11px] font-medium text-slate-600">
+                <span className="mt-1 block truncate text-[11px] font-medium text-slate-600 dark:text-emerald-200/75">
                   منظومة السجلات التعليمية الذكية
                 </span>
               </span>
@@ -603,7 +604,7 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="إغلاق قائمة التنقل"
-              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] lg:hidden"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] lg:hidden dark:text-emerald-100/80 dark:hover:bg-[#10302C] dark:hover:text-[#F6F4EC] dark:focus-visible:ring-[#E2BE62]"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -616,20 +617,23 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
               onClick={openCommandPalette}
               data-testid="workspace-quick-search-trigger"
               aria-label="بحث سريع في المنصة (Ctrl+K)"
-              className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-slate-50/90 px-3 py-2 text-xs text-slate-700 transition-all hover:border-[#0D5C46]/40 hover:bg-white hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+              className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-slate-50/90 px-3 py-2 text-xs text-slate-700 transition-all hover:border-[#0D5C46]/40 hover:bg-white hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:border-emerald-800/70 dark:bg-[#0D2724] dark:text-emerald-100/90 dark:hover:border-[#E2BE62]/50 dark:hover:bg-[#12332F] dark:hover:text-[#F6F4EC] dark:focus-visible:ring-[#E2BE62]"
             >
               <span className="flex min-w-0 items-center gap-2">
-                <Search className="h-4 w-4 shrink-0 text-[#0D5C46]" aria-hidden="true" />
+                <Search className="h-4 w-4 shrink-0 text-[#0D5C46] dark:text-[#28B48F]" aria-hidden="true" />
                 <span className="truncate font-semibold">بحث سريع في المنصة...</span>
               </span>
               <kbd
                 dir="ltr"
-                className="shrink-0 rounded-md border border-slate-300/90 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700 shadow-2xs"
+                className="shrink-0 rounded-md border border-slate-300/90 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700 shadow-2xs dark:border-emerald-700/70 dark:bg-[#071A18] dark:text-[#E2BE62]"
               >
                 Ctrl+K
               </kbd>
             </button>
           )}
+
+          {/* Accessible RTL Diriyah Night Dark Mode Switcher */}
+          <DarkModeToggle className="mt-2" />
 
           {Boolean(user) && !searchBlocked && (
             <button
@@ -637,13 +641,13 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
               onClick={startQuickTour}
               data-testid="workspace-tour-trigger"
               aria-label="جولة سريعة في المنصة (٣٠ ثانية)"
-              className="mt-2 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-amber-200/90 bg-amber-50/70 px-3 py-2 text-xs text-amber-950 transition-all hover:border-amber-300 hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+              className="mt-2 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-amber-200/90 bg-amber-50/70 px-3 py-2 text-xs text-amber-950 transition-all hover:border-amber-300 hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:border-[#E2BE62]/40 dark:bg-[#E2BE62]/10 dark:text-[#F6E8BE] dark:hover:border-[#E2BE62]/70 dark:hover:bg-[#E2BE62]/15 dark:focus-visible:ring-[#E2BE62]"
             >
               <span className="flex min-w-0 items-center gap-2">
-                <Compass className="h-4 w-4 shrink-0 text-[#0D5C46]" aria-hidden="true" />
+                <Compass className="h-4 w-4 shrink-0 text-[#0D5C46] dark:text-[#E2BE62]" aria-hidden="true" />
                 <span className="truncate font-bold">جولة سريعة</span>
               </span>
-              <span className="shrink-0 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+              <span className="shrink-0 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-[#071A18] dark:text-[#E2BE62]">
                 ٣٠ث
               </span>
             </button>
@@ -656,7 +660,7 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
           data-testid="workspace-primary-nav"
           className="flex-1 overflow-y-auto px-3 py-3"
         >
-          <p className="mb-2 px-2 text-[11px] font-bold tracking-wide text-slate-500">
+          <p className="mb-2 px-2 text-[11px] font-bold tracking-wide text-slate-500 dark:text-emerald-200/70">
             مساحات العمل (7)
           </p>
           <ul className="space-y-1">
@@ -670,24 +674,24 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
                     onClick={() => go(item.path)}
                     aria-current={active ? "page" : undefined}
                     data-testid={`workspace-nav-${item.id}`}
-                    className={`group relative flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] ${
+                    className={`group relative flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:focus-visible:ring-[#E2BE62] ${
                       active
-                        ? "bg-[#0D5C46]/[0.09] text-[#083D2E] ring-1 ring-[#0D5C46]/20"
-                        : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-950"
+                        ? "bg-[#0D5C46]/[0.09] text-[#083D2E] ring-1 ring-[#0D5C46]/20 dark:bg-[#28B48F]/15 dark:text-[#F6F4EC] dark:ring-[#28B48F]/35"
+                        : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-950 dark:text-emerald-100/85 dark:hover:bg-[#10302C] dark:hover:text-[#F6F4EC]"
                     }`}
                   >
                     {/* Non-color active indicator bar (WCAG 1.4.1, >=3:1 contrast) */}
                     {active && (
                       <span
                         aria-hidden="true"
-                        className="absolute inset-y-2 right-0 w-1 rounded-l-full bg-[#0D5C46]"
+                        className="absolute inset-y-2 right-0 w-1 rounded-l-full bg-[#0D5C46] dark:bg-[#E2BE62]"
                       />
                     )}
                     <span
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
                         active
-                          ? "bg-[#0D5C46] text-white shadow-xs"
-                          : "bg-slate-100/90 text-slate-600 group-hover:bg-[#0D5C46]/10 group-hover:text-[#0D5C46]"
+                          ? "bg-[#0D5C46] text-white shadow-xs dark:bg-[#28B48F] dark:text-[#051412]"
+                          : "bg-slate-100/90 text-slate-600 group-hover:bg-[#0D5C46]/10 group-hover:text-[#0D5C46] dark:bg-[#0E2A26] dark:text-emerald-200/80 dark:group-hover:bg-[#28B48F]/20 dark:group-hover:text-[#E2BE62]"
                       }`}
                     >
                       <Icon className="h-4 w-4" aria-hidden="true" />
@@ -695,19 +699,21 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
                     <span className="min-w-0 flex-1">
                       <span
                         className={`block truncate text-sm leading-tight ${
-                          active ? "font-extrabold text-[#083D2E]" : "font-semibold text-slate-800"
+                          active
+                            ? "font-extrabold text-[#083D2E] dark:text-[#F6F4EC]"
+                            : "font-semibold text-slate-800 dark:text-emerald-50/90"
                         }`}
                       >
                         {item.label}
                       </span>
-                      <span className="mt-0.5 block truncate text-[11px] leading-4 text-slate-600">
+                      <span className="mt-0.5 block truncate text-[11px] leading-4 text-slate-600 dark:text-emerald-200/70">
                         {item.description}
                       </span>
                     </span>
                     {active && (
                       <span
                         aria-hidden="true"
-                        className="h-2 w-2 shrink-0 rounded-full bg-[#C8A24A] ring-2 ring-[#0D5C46]/25"
+                        className="h-2 w-2 shrink-0 rounded-full bg-[#C8A24A] ring-2 ring-[#0D5C46]/25 dark:bg-[#E2BE62] dark:ring-[#E2BE62]/30"
                       />
                     )}
                   </button>
@@ -718,7 +724,7 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
         </nav>
 
         {/* 3 Utility Footer Destinations */}
-        <div className="shrink-0 border-t border-slate-200/80 bg-slate-50/75 px-3 py-2.5">
+        <div className="shrink-0 border-t border-slate-200/80 bg-slate-50/75 px-3 py-2.5 dark:border-emerald-900/70 dark:bg-[#071A18]/90">
           <nav aria-label="الروابط المساندة والحساب" data-testid="workspace-utility-nav">
             <ul className="space-y-0.5">
               {WORKSPACE_UTILITY_NAV_3.map((item) => {
@@ -731,21 +737,23 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
                       onClick={() => go(item.path)}
                       aria-current={active ? "page" : undefined}
                       data-testid={`workspace-utility-${item.id}`}
-                      className={`relative flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] ${
+                      className={`relative flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:focus-visible:ring-[#E2BE62] ${
                         active
-                          ? "bg-[#0D5C46]/10 font-bold text-[#083D2E] ring-1 ring-[#0D5C46]/20"
-                          : "font-semibold text-slate-700 hover:bg-white hover:text-slate-950"
+                          ? "bg-[#0D5C46]/10 font-bold text-[#083D2E] ring-1 ring-[#0D5C46]/20 dark:bg-[#28B48F]/15 dark:text-[#F6F4EC] dark:ring-[#28B48F]/35"
+                          : "font-semibold text-slate-700 hover:bg-white hover:text-slate-950 dark:text-emerald-100/80 dark:hover:bg-[#10302C] dark:hover:text-[#F6F4EC]"
                       }`}
                     >
                       {active && (
                         <span
                           aria-hidden="true"
-                          className="absolute inset-y-2 right-0 w-1 rounded-l-full bg-[#0D5C46]"
+                          className="absolute inset-y-2 right-0 w-1 rounded-l-full bg-[#0D5C46] dark:bg-[#E2BE62]"
                         />
                       )}
                       <Icon
                         className={`h-4 w-4 shrink-0 ${
-                          active ? "text-[#0D5C46]" : "text-slate-500"
+                          active
+                            ? "text-[#0D5C46] dark:text-[#E2BE62]"
+                            : "text-slate-500 dark:text-emerald-300/70"
                         }`}
                         aria-hidden="true"
                       />
@@ -762,13 +770,13 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
                     onClick={() => go("/super-admin")}
                     aria-current={isSuperAdminRoute ? "page" : undefined}
                     data-testid="workspace-utility-super-admin"
-                    className={`relative mt-1 flex min-h-11 w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-right text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] ${
+                    className={`relative mt-1 flex min-h-11 w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-right text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:focus-visible:ring-[#E2BE62] ${
                       isSuperAdminRoute
-                        ? "border-[#C8A24A] bg-[#C8A24A]/15 text-[#083D2E]"
-                        : "border-amber-200/80 bg-amber-50/70 text-amber-950 hover:bg-amber-100/70"
+                        ? "border-[#C8A24A] bg-[#C8A24A]/15 text-[#083D2E] dark:border-[#E2BE62] dark:bg-[#E2BE62]/20 dark:text-[#F6F4EC]"
+                        : "border-amber-200/80 bg-amber-50/70 text-amber-950 hover:bg-amber-100/70 dark:border-[#E2BE62]/40 dark:bg-[#E2BE62]/10 dark:text-[#F6E8BE] dark:hover:bg-[#E2BE62]/20"
                     }`}
                   >
-                    <ShieldCheck className="h-4 w-4 shrink-0 text-[#0D5C46]" aria-hidden="true" />
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-[#0D5C46] dark:text-[#E2BE62]" aria-hidden="true" />
                     <span className="truncate">لوحة الإدارة العليا</span>
                   </button>
                 </li>
@@ -788,10 +796,10 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
         {children}
       </div>
 
-      {/* Mobile "المزيد" Sheet (remaining workspaces + 3 utilities + quick search) */}
+      {/* Mobile "المزيد" Sheet (remaining workspaces + 3 utilities + quick search + dark mode) */}
       {moreOpen && (
         <div
-          className="no-print fixed inset-0 z-[46] bg-slate-950/35 backdrop-blur-xs lg:hidden"
+          className="no-print fixed inset-0 z-[46] bg-slate-950/35 backdrop-blur-xs lg:hidden dark:bg-black/60"
           aria-hidden="true"
           onClick={() => setMoreOpen(false)}
         />
@@ -806,35 +814,42 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
           dir="rtl"
           className="no-print fixed right-0 bottom-[68px] left-0 z-[47] px-3 pb-2 lg:hidden"
         >
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-emerald-900/70 dark:bg-[#09201D]">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 dark:border-emerald-900/60">
               <div>
-                <p className="text-xs font-extrabold text-slate-900">مساحات سيرس</p>
-                <p className="mt-0.5 text-[11px] text-slate-600">انتقل سريعًا بين المساحات والدعم</p>
+                <p className="text-xs font-extrabold text-slate-900 dark:text-[#F6F4EC]">مساحات سيرس</p>
+                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-emerald-200/75">انتقل سريعًا بين المساحات والدعم</p>
               </div>
               <button
                 ref={closeMoreButtonRef}
                 type="button"
                 onClick={() => setMoreOpen(false)}
                 aria-label="إغلاق قائمة المزيد"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:text-emerald-100/80 dark:hover:bg-[#10302C] dark:focus-visible:ring-[#E2BE62]"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
 
+            <div className="border-b border-slate-100 px-3 py-2.5 dark:border-emerald-900/60">
+              <DarkModeToggle
+                variant="segmented"
+                testId="workspace-mobile-dark-mode-toggle"
+              />
+            </div>
+
             {!searchBlocked && (
-              <div className="border-b border-slate-100 px-3 py-2.5">
+              <div className="border-b border-slate-100 px-3 py-2.5 dark:border-emerald-900/60">
                 <button
                   type="button"
                   onClick={openCommandPalette}
-                  className="flex min-h-11 w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+                  className="flex min-h-11 w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:border-emerald-800/70 dark:bg-[#0D2724] dark:text-[#F6F4EC] dark:hover:bg-[#12332F] dark:focus-visible:ring-[#E2BE62]"
                 >
                   <span className="flex items-center gap-2">
-                    <Search className="h-4 w-4 text-[#0D5C46]" aria-hidden="true" />
+                    <Search className="h-4 w-4 text-[#0D5C46] dark:text-[#28B48F]" aria-hidden="true" />
                     <span>البحث السريع في النماذج والأعمال</span>
                   </span>
-                  <kbd dir="ltr" className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[10px]">
+                  <kbd dir="ltr" className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[10px] dark:border-emerald-700/70 dark:bg-[#071A18] dark:text-[#E2BE62]">
                     Ctrl+K
                   </kbd>
                 </button>
@@ -843,13 +858,13 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
                     type="button"
                     onClick={startQuickTour}
                     data-testid="workspace-mobile-tour-trigger"
-                    className="mt-2 flex min-h-11 w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+                    className="mt-2 flex min-h-11 w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:border-[#E2BE62]/40 dark:bg-[#E2BE62]/10 dark:text-[#F6E8BE] dark:hover:bg-[#E2BE62]/20 dark:focus-visible:ring-[#E2BE62]"
                   >
                     <span className="flex items-center gap-2">
-                      <Compass className="h-4 w-4 text-[#0D5C46]" aria-hidden="true" />
+                      <Compass className="h-4 w-4 text-[#0D5C46] dark:text-[#E2BE62]" aria-hidden="true" />
                       <span>جولة سريعة في المنصة</span>
                     </span>
-                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-[#071A18] dark:text-[#E2BE62]">
                       ٣٠ث
                     </span>
                   </button>
@@ -867,10 +882,10 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
                     type="button"
                     onClick={() => go(item.path)}
                     aria-current={active ? "page" : undefined}
-                    className={`flex min-h-11 flex-col items-center justify-center gap-1.5 rounded-xl p-2.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] ${
+                    className={`flex min-h-11 flex-col items-center justify-center gap-1.5 rounded-xl p-2.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] dark:focus-visible:ring-[#E2BE62] ${
                       active
-                        ? "bg-[#0D5C46]/10 font-extrabold text-[#083D2E] ring-1 ring-[#0D5C46]/25"
-                        : "font-semibold text-slate-700 hover:bg-slate-50"
+                        ? "bg-[#0D5C46]/10 font-extrabold text-[#083D2E] ring-1 ring-[#0D5C46]/25 dark:bg-[#28B48F]/15 dark:text-[#F6F4EC] dark:ring-[#28B48F]/40"
+                        : "font-semibold text-slate-700 hover:bg-slate-50 dark:text-emerald-100/85 dark:hover:bg-[#10302C]"
                     }`}
                   >
                     <Icon className="h-5 w-5" aria-hidden="true" />
@@ -889,7 +904,7 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
         data-sers-bottom-nav="true"
         data-sers-floating="true"
         dir="rtl"
-        className="no-print fixed right-0 bottom-0 left-0 z-[45] border-t border-slate-200/90 bg-white/95 backdrop-blur-md lg:hidden"
+        className="no-print fixed right-0 bottom-0 left-0 z-[45] border-t border-slate-200/90 bg-white/95 backdrop-blur-md lg:hidden dark:border-emerald-900/70 dark:bg-[#081C1A]/95"
         style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
       >
         <div className="flex h-[60px] items-center justify-around px-1">
@@ -903,14 +918,16 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
                 data-primary-nav-item="true"
                 onClick={() => go(item.path)}
                 aria-current={active ? "page" : undefined}
-                className={`relative flex h-full min-h-11 min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0D5C46] ${
-                  active ? "text-[#0D5C46]" : "text-slate-600"
+                className={`relative flex h-full min-h-11 min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0D5C46] dark:focus-visible:ring-[#E2BE62] ${
+                  active
+                    ? "text-[#0D5C46] dark:text-[#28B48F]"
+                    : "text-slate-600 dark:text-emerald-200/70"
                 }`}
               >
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 left-1/2 h-0.5 w-8 -translate-x-1/2 rounded-full bg-[#0D5C46]"
+                    className="absolute top-0 left-1/2 h-0.5 w-8 -translate-x-1/2 rounded-full bg-[#0D5C46] dark:bg-[#E2BE62]"
                   />
                 )}
                 <Icon className="h-5 w-5" strokeWidth={active ? 2.5 : 2} aria-hidden="true" />
@@ -927,8 +944,10 @@ export default function WorkspaceShell({ children }: WorkspaceShellProps) {
             onClick={() => setMoreOpen((v) => !v)}
             aria-expanded={moreOpen}
             aria-controls={moreMenuId}
-            className={`flex h-full min-h-11 min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0D5C46] ${
-              moreOpen ? "text-[#0D5C46]" : "text-slate-600"
+            className={`flex h-full min-h-11 min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0D5C46] dark:focus-visible:ring-[#E2BE62] ${
+              moreOpen
+                ? "text-[#0D5C46] dark:text-[#E2BE62]"
+                : "text-slate-600 dark:text-emerald-200/70"
             }`}
           >
             <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
