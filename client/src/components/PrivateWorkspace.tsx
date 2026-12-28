@@ -55,6 +55,10 @@ export function isPrivateWorkspacePath(path: string) {
     path.startsWith("/tools/") ||
     path === "/p/portfolio" ||
     path.startsWith("/p/portfolio/") ||
+    path === "/kiosk" ||
+    path.startsWith("/kiosk/") ||
+    path === "/p/staff-vote" ||
+    path.startsWith("/p/staff-vote/") ||
     /^\/(output|share|exam|shared-template)\//.test(path)
   );
 }

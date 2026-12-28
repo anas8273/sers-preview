@@ -209,6 +209,18 @@
       "title": "ملف الإنجاز التفاعلي عبر QR"
     },
     {
+      "path": "/support/timing",
+      "title": "منظومة الجداول والانتظار والجرس والمناوبات"
+    },
+    {
+      "path": "/kiosk/:token",
+      "title": "شاشة غرفة المعلمين والجرس الذكي"
+    },
+    {
+      "path": "/p/staff-vote/:token",
+      "title": "تصويت المنسوبين لخطة الفصل الدراسي"
+    },
+    {
       "path": "/performance-evidence"
     },
     {

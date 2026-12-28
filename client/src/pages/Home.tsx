@@ -989,6 +989,55 @@ export default function Home() {
             </Link>
           </section>
 
+          {/* ═══ S9 Discovery Strip: SCH-TIMING (/support/timing) & Live Smart Docs Milestone ═══ */}
+          <section
+            aria-label="منظومة الجداول والانتظار العادل والوثائق الذكية الحية"
+            data-testid="home-s9-timing-strip"
+            className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+          >
+            <Link
+              href="/support/timing"
+              data-testid="home-school-timing-cta"
+              className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-[#0D5C46]/30 bg-gradient-to-l from-[#0D5C46]/8 via-white to-white p-3.5 text-right shadow-xs transition hover:border-[#0D5C46] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0D5C46] text-[#F3DFA2]">
+                  <Clock className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    الجداول والانتظار العادل والجرس وشاشة الكشك
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    استيراد aSc والعرف 7 وإكسل، شهادة العدالة /100، انتظار 25 حصة، أذان المدينة، المناوبات والإخلاء والإقامات.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+
+            <Link
+              href="/official-forms"
+              data-testid="home-smart-docs-milestone-cta"
+              className="group flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-[#C8A24A]/45 bg-gradient-to-l from-amber-50/70 via-white to-white p-3.5 text-right shadow-xs transition hover:border-[#C8A24A] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8A24A]"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C8A24A]/15 text-[#8A6110]">
+                  <Sparkles className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-950 group-hover:text-[#0D5C46]">
+                    {HOME_SMART_DOCS_LIVE_COUNT} وثيقة ذكية حية جاهزة للتصدير
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-5 text-slate-600">
+                    نماذج القيادة والإدارة والأمن والسلامة والجداول والمختبرات بترويسة المدرسة ورمز QR للتحقق الرسمي.
+                  </p>
+                </div>
+              </div>
+              <ArrowLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:-translate-x-0.5 group-hover:text-[#0D5C46]" aria-hidden="true" />
+            </Link>
+          </section>
+
           {/* ═══ Focused Quick-Access Strip (Unclipped Full-Wrapping Titles Across 1440 / 768 / 390) ═══ */}
           {!isSearching && (
             <section className="mt-4" data-testid="home-quick-catalog">
