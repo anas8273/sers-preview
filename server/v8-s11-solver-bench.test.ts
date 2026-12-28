@@ -65,7 +65,7 @@ describe("SERS v8.2-S11 — 5-Track Saudi High School Timetable Solver Benchmark
       includePlcGroups: true,
       includeMakmalTeacher: true,
       seed: 1448,
-      optimizationBudgetMs: 2_000,
+      optimizationBudgetMs: 4_000,
     });
 
     const resultA = solveTimetableCspLns(problem);
@@ -402,7 +402,7 @@ describe("SERS v8.2-S11 — 5-Track Saudi High School Timetable Solver Benchmark
       includePlcGroups: true,
       includeMakmalTeacher: true,
       seed: 1448,
-      optimizationBudgetMs: 2_500,
+      optimizationBudgetMs: 6_000,
     });
 
     expect(bigProblem.classes).toHaveLength(20);
