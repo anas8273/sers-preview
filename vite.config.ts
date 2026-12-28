@@ -1,15 +1,13 @@
-import { jsxLocPlugin } from "@builder.io/vite-plugin-jsx-loc";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin, type ViteDevServer } from "vite";
-import { vitePluginManusRuntime } from "vite-plugin-manus-runtime";
 import { VitePWA } from "vite-plugin-pwa";
 
 // =============================================================================
-// Manus Debug Collector - Vite Plugin
-// Writes browser logs directly to files, trimmed when exceeding size limit
+// Optional Dev-Only Debug Collector - Vite Plugin
+// Never active in production builds (`apply: "serve"` + NODE_ENV=development).
 // =============================================================================
 
 const PROJECT_ROOT = import.meta.dirname;
@@ -56,57 +54,31 @@ function writeToLogFile(source: LogSource, entries: unknown[]) {
   ensureLogDir();
   const logPath = path.join(LOG_DIR, `${source}.log`);
 
-  // Format entries with timestamps
   const lines = entries.map((entry) => {
     const ts = new Date().toISOString();
     return `[${ts}] ${JSON.stringify(entry)}`;
   });
 
-  // Append to log file
   fs.appendFileSync(logPath, `${lines.join("\n")}\n`, "utf-8");
-
-  // Trim if exceeds max size
   trimLogFile(logPath, MAX_LOG_SIZE_BYTES);
 }
 
 /**
- * Vite plugin to collect browser debug logs
- * - POST /__manus__/logs: Browser sends logs, written directly to files
- * - Files: browserConsole.log, networkRequests.log, sessionReplay.log
- * - Auto-trimmed when exceeding 1MB (keeps newest entries)
+ * Dev-only Vite plugin to collect browser debug logs when explicitly enabled.
+ * Strictly gated to `apply: "serve"` so production builds emit zero debug scripts.
  */
-function vitePluginManusDebugCollector(): Plugin {
+function vitePluginDevDebugCollector(): Plugin {
   return {
-    name: "manus-debug-collector",
-
-    transformIndexHtml(html) {
-      if (process.env.NODE_ENV === "production") {
-        return html;
-      }
-      return {
-        html,
-        tags: [
-          {
-            tag: "script",
-            attrs: {
-              src: "/__manus__/debug-collector.js",
-              defer: true,
-            },
-            injectTo: "head",
-          },
-        ],
-      };
-    },
+    name: "sers-dev-debug-collector",
+    apply: "serve",
 
     configureServer(server: ViteDevServer) {
-      // POST /__manus__/logs: Browser sends logs (written directly to files)
       server.middlewares.use("/__manus__/logs", (req, res, next) => {
         if (req.method !== "POST") {
           return next();
         }
 
         const handlePayload = (payload: any) => {
-          // Write logs directly to files
           if (payload.consoleLogs?.length > 0) {
             writeToLogFile("browserConsole", payload.consoleLogs);
           }
@@ -151,29 +123,74 @@ function vitePluginManusDebugCollector(): Plugin {
   };
 }
 
+const isDevServer =
+  process.env.NODE_ENV === "development" && !process.argv.includes("build");
+
 const plugins = [
   react(),
   tailwindcss(),
-  jsxLocPlugin(),
-  vitePluginManusRuntime(),
-  vitePluginManusDebugCollector(),
+  ...(isDevServer ? [vitePluginDevDebugCollector()] : []),
   VitePWA({
     registerType: "autoUpdate",
-    includeAssets: ["favicon.ico"],
+    includeAssets: [
+      "sers-logo.svg",
+      "icon-192.png",
+      "icon-512.png",
+      "og-card.png",
+    ],
     manifest: {
-      name: "سيرس SERS — المنصة التعليمية الرقمية السعودية",
+      name: "سيرس — منظومة السجلات والشواهد التعليمية الذكية",
       short_name: "سيرس SERS",
-      description: "منصة سعودية متكاملة للتحضير والشواهد والتقويم الذاتي والأدوار المدرسية الـ 14",
-      theme_color: "#0f766e",
-      background_color: "#f8fafc",
+      description:
+        "منظومة سعودية متكاملة لإدارة السجلات والشواهد التعليمية والتقويم الذاتي المدرسي والأدوار التعليمية الـ 14",
+      theme_color: "#0D5C46",
+      background_color: "#F8FAF9",
       display: "standalone",
       dir: "rtl",
       lang: "ar",
       start_url: "/",
+      scope: "/",
+      icons: [
+        {
+          src: "/icon-192.png",
+          sizes: "192x192",
+          type: "image/png",
+          purpose: "any",
+        },
+        {
+          src: "/icon-192.png",
+          sizes: "192x192",
+          type: "image/png",
+          purpose: "maskable",
+        },
+        {
+          src: "/icon-512.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "any",
+        },
+        {
+          src: "/icon-512.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "maskable",
+        },
+        {
+          src: "/sers-logo.svg",
+          sizes: "any",
+          type: "image/svg+xml",
+          purpose: "any",
+        },
+      ],
     },
     workbox: {
-      maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-      globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
+      cleanupOutdatedCaches: true,
+      clientsClaim: true,
+      skipWaiting: true,
+      maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+      globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
+      globIgnores: ["**/__manus__/**"],
+      navigateFallback: "/index.html",
       navigateFallbackDenylist: [/^\/api\//],
     },
   }),
@@ -194,6 +211,38 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) {
+            return undefined;
+          }
+          if (
+            /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/.test(id)
+          ) {
+            return "vendor-react";
+          }
+          if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) {
+            return "vendor-icons";
+          }
+          if (
+            /[\\/]node_modules[\\/](?:@trpc|@tanstack[\\/]react-query|superjson)[\\/]/.test(
+              id
+            )
+          ) {
+            return "vendor-trpc";
+          }
+          if (
+            /[\\/]node_modules[\\/](?:@radix-ui|framer-motion|cmdk|sonner|vaul|class-variance-authority|clsx|tailwind-merge)[\\/]/.test(
+              id
+            )
+          ) {
+            return "vendor-ui";
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host: true,

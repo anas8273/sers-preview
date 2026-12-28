@@ -41,6 +41,10 @@
       "title": "النماذج والتقارير الرسمية A4"
     },
     {
+      "path": "/official-forms",
+      "title": "النماذج والاستوديو"
+    },
+    {
       "path": "/edu-tools",
       "title": "أدوات المعلم السريعة"
     },
@@ -109,6 +113,10 @@
       "title": "الحساب والمدرسة"
     },
     {
+      "path": "/status",
+      "title": "الحالة والدعم"
+    },
+    {
       "path": "/catalog",
       "title": "مكتبة الأدوات والخدمات"
     },
@@ -139,6 +147,10 @@
     },
     {
       "path": "/admin/templates"
+    },
+    {
+      "path": "/super-admin",
+      "title": "لوحة الإدارة العليا"
     },
     {
       "path": "/shared-template/:token"

@@ -125,6 +125,13 @@ import {
   VerifyAccessError,
   verifyRouter,
 } from "./verify-router";
+import {
+  announcementsRouter,
+  searchRouter,
+  statusRouter,
+  superAdminRouter,
+  supportTicketsRouter,
+} from "./v8-ops-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2028,6 +2035,13 @@ export const appRouter = router({
   verify: verifyRouter,
   smartDocs: smartDocsRouter,
   branding: brandingRouter,
+
+  // ─── v8.0-S4: Arabic Global Search (M-07), Public Status & Support Desk (S-07), Super Admin & Announcements (S-01) ───
+  search: searchRouter,
+  status: statusRouter,
+  supportTickets: supportTicketsRouter,
+  announcements: announcementsRouter,
+  superAdmin: superAdminRouter,
 });
 
 export type AppRouter = typeof appRouter;

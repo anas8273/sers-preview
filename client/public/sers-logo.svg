@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="سيرس SERS">
+  <title>سيرس SERS — منظومة السجلات والشواهد التعليمية الذكية</title>
+  <defs>
+    <linearGradient id="diriyahBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#083D2E" />
+      <stop offset="52%" stop-color="#0D5C46" />
+      <stop offset="100%" stop-color="#13785B" />
+    </linearGradient>
+    <linearGradient id="shieldFill" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#0A4B39" />
+      <stop offset="100%" stop-color="#062F23" />
+    </linearGradient>
+    <linearGradient id="heritageGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F0D78C" />
+      <stop offset="50%" stop-color="#C8A24A" />
+      <stop offset="100%" stop-color="#A8822E" />
+    </linearGradient>
+    <linearGradient id="ivoryPage" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#EBF2EE" />
+    </linearGradient>
+  </defs>
+
+  <!-- Diriyah Emerald Rounded Tile -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#diriyahBg)" />
+  <rect x="34" y="34" width="444" height="444" rx="92" fill="none" stroke="url(#heritageGold)" stroke-width="4" stroke-opacity="0.5" />
+
+  <!-- Subtle Najdi Geometric Octagonal Star Motif -->
+  <g fill="none" stroke="#C8A24A" stroke-opacity="0.18" stroke-width="3">
+    <rect x="116" y="116" width="280" height="280" rx="22" />
+    <rect x="116" y="116" width="280" height="280" rx="22" transform="rotate(45 256 256)" />
+  </g>
+
+  <!-- Architectural Shield Seal (centered inside maskable safe zone) -->
+  <path
+    d="M256 88 L382 140 V268 C382 344 326 396 256 422 C186 396 130 344 130 268 V140 Z"
+    fill="url(#shieldFill)"
+    stroke="url(#heritageGold)"
+    stroke-width="11"
+    stroke-linejoin="round"
+  />
+
+  <!-- Heritage Gold Diamond Crest -->
+  <path
+    d="M256 126 L278 150 L256 174 L234 150 Z"
+    fill="url(#heritageGold)"
+  />
+  <circle cx="256" cy="150" r="6" fill="#083D2E" />
+
+  <!-- Open Educational Folio / Record Pages -->
+  <path
+    d="M168 206 C195 192 226 194 250 212 V326 C226 312 195 310 168 322 Z"
+    fill="url(#ivoryPage)"
+  />
+  <path
+    d="M344 206 C317 192 286 194 262 212 V326 C286 312 317 310 344 322 Z"
+    fill="url(#ivoryPage)"
+  />
+
+  <!-- Subtle Structured Record Lines on Folio Pages -->
+  <g stroke="#0D5C46" stroke-width="6" stroke-linecap="round" stroke-opacity="0.35">
+    <line x1="186" y1="234" x2="232" y2="238" />
+    <line x1="186" y1="260" x2="232" y2="264" />
+    <line x1="186" y1="286" x2="224" y2="289" />
+    <line x1="326" y1="234" x2="280" y2="238" />
+    <line x1="326" y1="260" x2="280" y2="264" />
+    <line x1="326" y1="286" x2="288" y2="289" />
+  </g>
+
+  <!-- Verified Evidence Seal with Checkmark -->
+  <circle cx="256" cy="348" r="36" fill="url(#heritageGold)" stroke="#083D2E" stroke-width="6" />
+  <path
+    d="M240 348 L251 359 L274 335"
+    fill="none"
+    stroke="#083D2E"
+    stroke-width="9"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>
