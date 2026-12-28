@@ -980,6 +980,13 @@ export default function SchoolTimingPage() {
             className="mt-4 flex flex-wrap gap-2 border-t border-white/15 pt-4 text-xs font-bold"
           >
             <Link
+              href="/support/timetable-solver"
+              data-testid="timing-open-solver-cta"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#F3DFA2]/60 bg-[#C8A24B] px-3.5 text-[#082C21] font-black shadow-xs transition hover:bg-[#D9B664]"
+            >
+              المولد الخوارزمي للمسارات الـ {formatTimingNumber(5, numeralMode)}
+            </Link>
+            <Link
               href="/modules/support?tab=safe-log"
               className="inline-flex min-h-9 items-center rounded-lg bg-white/10 px-3 text-emerald-50 transition hover:bg-white/20"
             >

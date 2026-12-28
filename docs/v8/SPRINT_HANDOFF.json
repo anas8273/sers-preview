@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-28T12:46:00Z",
+  "updatedAt": "2026-12-28T13:38:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
   "databaseEngine": "mysql:8.4",
   "mysqlContainerName": "sers-qa-mysql",
-  "lastMergedTag": "v8.0.0",
+  "lastMergedTag": "v8.1.0",
   "milestoneTag": "v8.1.0",
-  "lastMergedPr": 66,
-  "lastMergedCommit": "fe42775",
-  "activeSprint": "v8.1-S10b",
-  "activeBranch": "feat/v8.1-s10b",
+  "lastMergedPr": 67,
+  "lastMergedCommit": "a3e5c1d",
+  "activeSprint": "v8.2-S11",
+  "activeBranch": "feat/v8.2-s11",
   "activeSprintStatus": "completed",
   "commercialLaunchReadiness": {
     "milestoneTag": "v8.1.0",
@@ -19,60 +19,51 @@
     "betaTarget": "Ready for owner 2-week beta with 5-10 Saudi schools"
   },
   "verificationCheckpoint": {
-    "round": 2,
-    "verifierAgent": "s10b-verifier",
+    "round": 1,
+    "verifierAgent": "s11-verifier",
     "verdict": "PASS (0 blockers, 0 failed tests)",
-    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 129/132 live-wired / orphaned=0)",
-    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB; Vitest 218 passed files / 2,209 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S10b suites 4/4 files / 42/42 tests PASS)",
-    "launchCommerceSecurityAndFeatureGates": "PASS (Drive RAG 4 knowledge stores closing O009/GAP013 + local PDPL redaction/face-blur + mandatory pdpl-egress-spy 13/13 PASS blocking colon-adjacent/Western/Arabic-Indic/Persian National IDs, Saudi mobiles, IBANs, emails, and medical diagnoses before AI egress; dual-mode ZatcaAdapter Phase 1 TLV QR + Phase 2 UBL 2.1 Sandbox with ICV/PIH chain & commercial A4 Tax Invoice PDF; Moyasar/Tamara 4-installment/School Bank PO billing + constant-time HMAC-SHA256 webhooks + replay idempotency + non-admin org financial redaction + 21-day grace + Permanent Read-Only Faris Archive; S-03 Owner-only Org Crypto-Shredding destroying student_identity_vault + S-04 Org/User AI Opt-Out enforced across all active org memberships + S-05 Asia/Riyadh Saudi School Vacation Mode + S-06 JSON/UTF-8 BOM CSV Tenant Portability Export + 30-Minute 6-Step School Setup Wizard)",
-    "databaseSchemaMigration": "PASS (migration 0042_v8_s10b_launch_commerce added 8 tables -> 132 Drizzle schema tables / 133 total MySQL tables incl. __drizzle_migrations, 4 remaining to 136-table ceiling, 0 Drizzle drift, clean 0000..0042 fresh MySQL 8.4 apply)",
-    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across all 3 routes /billing, /account/setup-wizard, /support/ai-knowledge and all 3 viewports 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, 0 visual issues)",
+    "staticAndStandardsGates": "PASS (pnpm check & tsc --strict 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 132/135 live-wired / orphaned=0)",
+    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB, dist/index.js = 6.6mb; Vitest 221 passed files / 2,230 passed / 0 failed / 34 skipped MySQL-integration suites; live MySQL 8.4 sers_qa S11 suites 3/3 files / 27/27 tests PASS: 9 bench + 8 live MySQL/Chromium API + 10 UI)",
+    "solverEngineAndSecurityGates": "PASS (5-Track Saudi HS CSP + Kempe-Chain + LNS solver in real Node.js worker_threads with V8 heap caps 256MB/32MB, hard DoS bounds MAX_SOLVER_CLASSES=40/MAX_SOLVER_TEACHERS=120/MAX_SOLVER_SLOTS=2000/MAX_SOLVER_TIME_MS=10000, live ESM dist/index.js worker_threads verified; 0 hard conflicts, Fairness 86-90/100, floor-switch reduction -27.8%..-38.3%; Mid-Term Non-Destructive Repair 96.6%-100% preservation across all 4 scenarios; KS-10 With/Without Activity deterministic toggle; 6x1 Kempe-Chain swap with Arabic trace; strictly active-org admin/principal/VP RBAC + cross-org IDOR isolation + PDPL non-medical Care Cards blocking Arabic/English clinical leaks across all fields; atomic publish into timing_timetables + timing_timetable_slots with isWaitingReserve=true on activity slots; commercial A4 RTL schedule PDF)",
+    "databaseSchemaMigration": "PASS (migration 0043_v8_s11_timetable_solver added 2 tables -> 134 Drizzle schema tables / 135 total MySQL tables incl. __drizzle_migrations, 2 remaining to 136-table soft budget / 5 to 139 ceiling, 0 Drizzle drift, clean 0000..0043 fresh MySQL 8.4 apply)",
+    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% across all 5 tabs on /support/timetable-solver and all 3 viewports 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, live solver 87/100 in 1,260 ms, Mid-Term Repair 98.1%, A4 Schedule PDF 69,241 B downloaded)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 42,
-    "tag": "0042_v8_s10b_launch_commerce",
-    "sqlFile": "drizzle/0042_v8_s10b_launch_commerce.sql",
-    "snapshotFile": "drizzle/meta/0042_snapshot.json",
-    "tablesCount": 132,
-    "mysqlTablesInclMigrations": 133,
-    "tablesAdded": 8,
+    "idx": 43,
+    "tag": "0043_v8_s11_timetable_solver",
+    "sqlFile": "drizzle/0043_v8_s11_timetable_solver.sql",
+    "snapshotFile": "drizzle/meta/0043_snapshot.json",
+    "tablesCount": 134,
+    "mysqlTablesInclMigrations": 135,
+    "tablesAdded": 2,
     "columnsAdded": 0,
-    "remainingBudgetTo136": 4
+    "remainingBudgetTo136": 2
   },
   "tracks": {
     "trackA": {
-      "agent": "s10b-rag-redaction-api",
+      "agent": "s11-solver-engine",
       "scope": [
-        "shared/launch-commerce-contracts.ts + drizzle/launch-commerce.ts + migration 0042_v8_s10b_launch_commerce.sql (+8 tables: rag_knowledge_documents, rag_query_audit_logs, billing_subscriptions, billing_invoices, billing_webhook_events, org_governance_policies, org_crypto_shred_events, org_setup_wizard_progress -> 132 Drizzle schema / 133 MySQL tables, 0 drift) & drizzle/schema.ts + server/routers.ts registration",
-        "server/v8-rag-redaction.ts & server/v8-rag-router.ts: 4 Drive RAG knowledge stores (moe_regulations_1448, etec_evidence_rubrics, school_operational_templates, teacher_private_corpus) closing O009/GAP013 + local PDPL text redaction (including colon-adjacent & Arabic-Indic/Persian IDs) & local face-blur (YuNet hook + deterministic YCbCr fallback, 0 cloud calls) + assertPdplEgressClean + S-04 org/user AI Opt-Out enforcement across all active org memberships",
-        "server/v8-s10b-rag-pdpl-spy.test.ts (pdpl-egress-spy mandatory gate: 13/13 live MySQL 8.4 PASS)"
+        "shared/hs-tracks-solver-contracts.ts: 5 official Saudi High School tracks (general, cs_engineering, health_life, business_admin, sharia), KS-10 activity schedule modes (with_activity/without_activity), 6 non-medical Care Card rules, hard DoS bounds, Zod schemas, computeFloorSwitchMetrics, solvedSlotsToImportedSlots & buildSample5TrackHighSchoolProblem",
+        "server/v8-timetable-solver-core.ts: deterministic seeded solveTimetableCspLns (Pre-Flight + Bounded-MRV/LCV CSP + Kempe Ejection + O(1)-teacher LNS optimizing Fairness Score & floor switches), applyKempeChainSwap (6x1 Kempe closure + bounded ejection with Arabic trace), repairTimetableMidTerm (>=95% non-destructive preservation), validateSolvedTimetableHardConstraints",
+        "server/v8-timetable-solver.worker.ts & server/v8-s11-solver-bench.test.ts: real Node.js worker_threads execution with V8 heap caps (256MB/32MB) & ESM dist/index.js compatibility + 9/9 benchmark & contract tests PASS (0 hard conflicts, Fairness 86-90/100, floor-switch reduction -27.8%..-38.3%, Mid-Term Repair 96.6%-100%)"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s10b-billing-zatca-api",
+      "agent": "s11-solver-api",
       "scope": [
-        "server/v8-zatca-adapter.ts: Dual-mode ZatcaAdapter (Phase 1 TLV QR binary Tags 1-5 + SVG QR + Phase 2 UBL 2.1 Simplified/Standard Tax Invoice XML with ICV/PIH cryptographic chain + commercial A4 RTL Saudi Tax Invoice PDF with zero MoE insignia)",
-        "server/v8-billing-router.ts: Moyasar / Tamara (4 installments) / School Bank PO checkout enforcing 3 consents from pricing-plans-2026.ts, constant-time HMAC-SHA256 webhooks with replay idempotency & FOR UPDATE lock, non-admin org financial redaction, 21-day grace period, and strictly ALWAYS-accessible Permanent Read-Only Faris Archive",
-        "server/v8-s10b-billing-zatca.test.ts (10/10 live MySQL 8.4 + real Chromium PDF PASS)"
+        "drizzle/timetable-solver.ts + drizzle/0043_v8_s11_timetable_solver.sql + drizzle/meta/{0043_snapshot,_journal}.json + drizzle/schema.ts: +2 MySQL 8.4 tables (timing_solver_runs, timing_care_cards -> 134 Drizzle schema / 135 MySQL tables, 0 drift)",
+        "server/v8-timetable-solver-router.ts + server/routers.ts (timetableSolver): 11 procedures (getTrackPresets, solveSchoolTimetable, repairMidTermTimetable, applyKempeSwap, publishSolverRun, listSolverRuns, getSolverRun, listCareCards, saveCareCard, deleteCareCard, exportSolvedSchedulePdf) with active-org admin/principal/VP RBAC, cross-org IDOR isolation, PDPL non-medical Care Cards enforcement, atomic publish to SCH-TIMING timing_timetables/timing_timetable_slots, and commercial A4 RTL schedule PDF",
+        "server/v8-s11-solver-api.test.ts: 8/8 live MySQL 8.4 + Chromium PDF integration tests PASS"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s10b-governance-ops-api",
+      "agent": "s11-solver-ui",
       "scope": [
-        "server/v8-enterprise-ops-router.ts: S-03 Owner-only Org Crypto-Shredding (exact Arabic confirmation phrase, atomic vaultKeyVersion=0 & student_identity_vault tombstone overwrite + immutable SHA-256 destruction receipt), S-04 Org/User AI Opt-Out, S-05 Asia/Riyadh Saudi School Vacation Mode with 1448-1449H presets, S-06 Owner-only Tenant Data Portability Export (JSON + UTF-8 BOM Excel-safe CSV excluding clinical vault/auth, rate-limited), and 30-Minute 6-Step School Setup Wizard",
-        "server/v8-s10b-governance-ops.test.ts (10/10 live MySQL 8.4 PASS)"
-      ],
-      "status": "completed"
-    },
-    "trackD": {
-      "agent": "s10b-commerce-ui",
-      "scope": [
-        "client/src/pages/{BillingPortalPage,SchoolSetupWizardPage,AiKnowledgeGovernancePage}.tsx & client/src/components/launch-commerce/* (BillingPortalView, SchoolSetupWizardView, AiKnowledgeGovernanceView, launch-commerce-formatters, launch-commerce-ui-types)",
-        "Registered /billing, /account/setup-wizard, and /support/ai-knowledge across App.tsx, WorkspaceShell.tsx (preserving exact 7+3 nav), manus-routes.json, and AccountHub.tsx; zero raw localStorage/sessionStorage",
-        "client/src/components/launch-commerce/v8-s10b-ui.test.ts (9/9 PASS)"
+        "client/src/pages/TimetableSolverPage.tsx & client/src/components/solver/* (SolverGeneratorTab, SolverKempeGridTab, SolverMidTermRepairTab, SolverCareCardsTab, SolverHistoryPdfTab, solver-formatters, solver-ui-types, v8-s11-solver-ui.test.ts): luxury Diriyah Emerald/Gold RTL 5-tab workspace (/support/timetable-solver) with KS-10 activity toggle, 0-100 Justice Certificate, interactive Sun-Thu x P1-P7 Kempe swap grid, >=95% Mid-Term Repair diff table, PDPL Care Cards manager, run comparator & A4 PDF export",
+        "Route wiring across App.tsx, PrivateWorkspace.tsx (strictly private), manus-routes.json, and SchoolTimingPage.tsx CTA while preserving exact 7+3 WorkspaceShell nav; 10/10 UI & SSR tests PASS"
       ],
       "status": "completed"
     }
@@ -88,14 +79,14 @@
     "v8.1-S8 merged via PR #64 at fa5205a: PE-SPORTS + 10 live SERS-SUP-01..10 docs (93 total live docs across 10 domains) + Teacher Toolkit M-02/03/05/13 & C-01..08 + 7 free viral tools /tools KS-11 — migration 0039_v8_s8_pe_sports_tools (+11 tables -> 106 Drizzle / 107 MySQL tables), 409 medical exemption lock + safe roles, 403 Zero Body-Shaming BMI ban, atomic field injury -> health_clinic_visits + SAFE-LOG, 126 phrases + voice grade parser + 3-view dynamic QR portfolio, 2,102 Vitest passed, 53/53 live MySQL 8.4 S8 tests, 6/6 CI GREEN",
     "v8.1-S9 merged via PR #65 at f5a589d: SCH-TIMING Mode A + Offline Kiosk + SAFE-DRILL + Iqama KS-09 + City Adhan KS-10 + Staff QR Vote C-06 + 114 live smart docs [batch1Live: 114, batch2V81: 0, batch3V82: 22, totalTarget: 136] — migration 0040_v8_s9_sch_timing (+11 tables -> 117 Drizzle / 118 MySQL tables), pure-JS aSc XML / Al-Urf 7 .mdb / Excel importers with DoS bounds, 0-100 Fairness Certificate, 25-period global waiting solver + 3-tier escalation + 9:00 AM early-exit auto-cascade, LOG-15 Promise.all Two-VP race lock 409, 100% offline /kiosk/:token with IndexedDB + WebAudio bell + Saudi city Adhan + SAFE-DRILL -> SAFE-LOG, masked non-Saudi Iqama KS-09, Staff QR Vote C-06, 2,148 Vitest passed, 65/65 live MySQL 8.4 S9 suites, 6/6 CI GREEN",
     "v8.1-S10a merged via PR #66 at fe42775: Paperless 10 finger-signature tools KS-06 + /p/action/:token strict allowlist SVG rebuilder (19/19 XSS blocked) + PDPL National ID privacy wall (8/8 blocked) + atomic revoke-vs-sign lock, AI Visit Day Simulation + 11 Booklets + zero-PII /p/evaluator/:token & /p/supervisor/:token (KS-08/C-13), 25-Criteria Classroom Visit + formal teacher appeal (C-07), 18-Role Voice-to-Form Auto-Fill (C-12), Legacy PDF AI Audit /tools/pdf-audit (C-03) — migration 0041_v8_s10a_launch_ops (+7 tables -> 124 Drizzle / 125 MySQL tables), 2,182 Vitest passed / 0 failed, 45/45 live MySQL 8.4 S10a tests, 6/6 CI GREEN",
-    "v8.1-S10b (v8.1.0 Commercial Launch 1.0 milestone) completed on feat/v8.1-s10b (PR #67, local tag v8.1.0): Drive RAG 4 knowledge stores closing O009/GAP013 + local PDPL redaction/face-blur + pdpl-egress-spy 13/13 PASS, ZatcaAdapter Phase 1 TLV QR + Phase 2 UBL 2.1 Sandbox, Moyasar/Tamara/PO billing + constant-time HMAC webhooks + 21-day grace + Permanent Read-Only Faris Archive, S-03 Crypto-Shredding + S-04 AI Opt-Out + S-05 Vacation Mode + S-06 CSV/JSON Portability + 30-Minute Setup Wizard — migration 0042_v8_s10b_launch_commerce (+8 tables -> 132 Drizzle / 133 MySQL tables, 0 drift), 2,209 Vitest passed / 0 failed, 42/42 live MySQL 8.4 S10b tests, live /browser QA PASS across 1440/768/390 — ready for owner 2-week beta with 5-10 Saudi schools"
+    "v8.1-S10b (v8.1.0 Commercial Launch 1.0 milestone) merged via PR #67 at a3e5c1d (local tag v8.1.0): Drive RAG 4 knowledge stores closing O009/GAP013 + local PDPL redaction/face-blur + pdpl-egress-spy 13/13 PASS, ZatcaAdapter Phase 1 TLV QR + Phase 2 UBL 2.1 Sandbox, Moyasar/Tamara/PO billing + constant-time HMAC webhooks + 21-day grace + Permanent Read-Only Faris Archive, S-03 Crypto-Shredding + S-04 AI Opt-Out + S-05 Vacation Mode + S-06 CSV/JSON Portability + 30-Minute Setup Wizard — migration 0042_v8_s10b_launch_commerce (+8 tables -> 132 Drizzle / 133 MySQL tables, 0 drift), 2,209 Vitest passed / 0 failed, 42/42 live MySQL 8.4 S10b tests, 6/6 CI GREEN",
+    "v8.2-S11 completed on feat/v8.2-s11 (PR #68): 5-Track Saudi HS Timetable Solver (CSP + Kempe-Chain + LNS in Node.js worker_threads, 0 hard conflicts, Fairness 86-90/100, floor-switch reduction -27.8%..-38.3%), Mid-Term Repair 96.6%-100% preservation, KS-10 With/Without Activity toggle, PDPL non-medical Care Cards, /support/timetable-solver 5-tab RTL workspace — migration 0043_v8_s11_timetable_solver (+2 tables -> 134 Drizzle / 135 MySQL tables, 0 drift), 2,230 Vitest passed / 0 failed, 27/27 S11 bench/MySQL/UI tests, live /browser QA PASS across 1440/768/390 (live solver 87/100 in 1,260 ms, Mid-Term Repair 98.1%, A4 Schedule PDF 69,241 B)"
   ],
   "openDeferredMinors": [
     "v8.1+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
   ],
   "nextStep0Contracts": [
-    "v8.1.0 Commercial Launch 1.0 milestone ready for owner 2-week beta with 5-10 Saudi schools (local tag v8.1.0)",
-    "v8.2-S11: Begin Market Dominance sprint off main on branch feat/v8.2-s11 (132 Drizzle tables, 4 remaining to 136-table soft budget / 7 to 139 ceiling)",
+    "v8.2-S12: Begin next Market Dominance sprint off main on branch feat/v8.2-s12 (134 Drizzle tables, 2 remaining to 136-table soft budget / 5 to 139 ceiling)",
     "v8.2+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
     "v8.2+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB, and drizzle-kit 0 drift green across all PRs"
   ]
