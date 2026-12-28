@@ -22,7 +22,10 @@ export const memberships = mysqlTable("memberships", {
   leftAt: timestamp("leftAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-}, (table) => ({ membershipUnique: uniqueIndex("membership_org_user_unique").on(table.organizationId, table.userId) }));
+}, (table) => ({
+  membershipUnique: uniqueIndex("membership_org_user_unique").on(table.organizationId, table.userId),
+  userStatusOrgIdx: index("memberships_user_status_idx").on(table.userId, table.status, table.organizationId),
+}));
 
 export const academicYears = mysqlTable("academic_years", {
   id: int("id").autoincrement().primaryKey(),
@@ -75,6 +78,8 @@ export const workItems = mysqlTable("work_items", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
   assignmentIdx: index("work_items_assignment_idx").on(table.assignmentId),
+  personalOwnerIdx: index("work_items_personal_owner_idx").on(table.ownerType, table.ownerUserId, table.deletedAt, table.updatedAt),
+  orgOwnerIdx: index("work_items_org_owner_idx").on(table.ownerType, table.ownerOrganizationId, table.deletedAt, table.updatedAt),
   ownerCheck: check("work_items_owner_check", sql`(
     (${table.ownerType} = 'personal' AND ${table.ownerUserId} IS NOT NULL AND ${table.ownerOrganizationId} IS NULL)
     OR
@@ -90,7 +95,9 @@ export const contentBlocks = mysqlTable("content_blocks", {
   data: json("data").$type<Record<string, unknown>>().notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, (table) => ({
+  workTypeSortIdx: index("content_blocks_work_type_sort_idx").on(table.workItemId, table.blockType, table.sortOrder),
+}));
 
 export const assets = mysqlTable("assets", {
   id: int("id").autoincrement().primaryKey(),
@@ -109,6 +116,8 @@ export const assets = mysqlTable("assets", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
+  personalOwnerIdx: index("assets_personal_owner_idx").on(table.ownerType, table.ownerUserId, table.deletedAt, table.createdAt),
+  orgOwnerIdx: index("assets_org_owner_idx").on(table.ownerType, table.ownerOrganizationId, table.deletedAt, table.createdAt),
   ownerCheck: check("assets_owner_check", sql`(
     (${table.ownerType} = 'personal' AND ${table.ownerUserId} IS NOT NULL AND ${table.ownerOrganizationId} IS NULL)
     OR
@@ -177,6 +186,7 @@ export const reviews = mysqlTable("reviews", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
   versionReviewerUnique: uniqueIndex("review_version_reviewer_unique").on(table.workVersionId, table.reviewerUserId),
+  reviewerStatusCreatedIdx: index("reviews_reviewer_status_created_idx").on(table.reviewerUserId, table.status, table.createdAt),
 }));
 
 export const reviewComments = mysqlTable("review_comments", {
@@ -201,7 +211,10 @@ export const outputs = mysqlTable("outputs", {
   expiresAt: timestamp("expiresAt"),
   revokedAt: timestamp("revokedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (table) => ({
+  creatorRevokedCreatedIdx: index("outputs_creator_revoked_created_idx").on(table.createdByUserId, table.revokedAt, table.createdAt),
+  versionRevokedIdx: index("outputs_version_revoked_idx").on(table.workVersionId, table.revokedAt),
+}));
 
 export const products = mysqlTable("products", {
   id: int("id").autoincrement().primaryKey(),
@@ -261,7 +274,11 @@ export const notifications = mysqlTable("notifications", {
   targetId: varchar("targetId", { length: 128 }),
   readAt: timestamp("readAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-}, (table) => ({ userDedupeUnique: uniqueIndex("notification_user_dedupe_unique").on(table.userId, table.dedupeKey) }));
+}, (table) => ({
+  userDedupeUnique: uniqueIndex("notification_user_dedupe_unique").on(table.userId, table.dedupeKey),
+  userCreatedIdIdx: index("notifications_user_created_id_idx").on(table.userId, table.createdAt, table.id),
+  targetReadIdx: index("notifications_target_read_idx").on(table.targetType, table.targetId, table.readAt),
+}));
 
 export type Organization = typeof organizations.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;

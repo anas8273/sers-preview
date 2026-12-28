@@ -28,7 +28,15 @@ export default function ActivityPanel() {
   const [actionFilter, setActionFilter] = useState<string | undefined>();
   const [entityFilter, setEntityFilter] = useState<string | undefined>();
 
-  const { data, isLoading } = trpc.admin.activityLogs.useQuery({ page, limit: 30, action: actionFilter, entity: entityFilter });
+  const { data: logs, isLoading } = trpc.audit.list.useQuery({ limit: 100 });
+  const filteredItems = (logs ?? []).filter(log => {
+    const actionMatch = !actionFilter || log.action.toLowerCase().includes(actionFilter);
+    const entityMatch = !entityFilter || log.resourceType.toLowerCase().includes(entityFilter);
+    return actionMatch && entityMatch;
+  });
+  const total = filteredItems.length;
+  const pageSize = 30;
+  const pagedItems = filteredItems.slice((page - 1) * pageSize, page * pageSize);
 
   return (
     <div className="space-y-6">
@@ -40,23 +48,23 @@ export default function ActivityPanel() {
       {/* Filters */}
       <div className="flex flex-wrap gap-2">
         <div className="flex items-center gap-1 text-xs text-gray-500"><Filter className="w-3.5 h-3.5" />العملية:</div>
-        <Button variant={!actionFilter ? "default" : "outline"} size="sm" className="text-xs h-7" onClick={() => setActionFilter(undefined)}>الكل</Button>
+        <Button variant={!actionFilter ? "default" : "outline"} size="sm" className="text-xs h-7" onClick={() => { setActionFilter(undefined); setPage(1); }}>الكل</Button>
         {Object.entries(ACTION_MAP).map(([key, val]) => (
-          <Button key={key} variant={actionFilter === key ? "default" : "outline"} size="sm" className="text-xs h-7" onClick={() => setActionFilter(key)}>{val.label}</Button>
+          <Button key={key} variant={actionFilter === key ? "default" : "outline"} size="sm" className="text-xs h-7" onClick={() => { setActionFilter(key); setPage(1); }}>{val.label}</Button>
         ))}
       </div>
       <div className="flex flex-wrap gap-2">
         <div className="flex items-center gap-1 text-xs text-gray-500"><Filter className="w-3.5 h-3.5" />الكيان:</div>
-        <Button variant={!entityFilter ? "default" : "outline"} size="sm" className="text-xs h-7" onClick={() => setEntityFilter(undefined)}>الكل</Button>
+        <Button variant={!entityFilter ? "default" : "outline"} size="sm" className="text-xs h-7" onClick={() => { setEntityFilter(undefined); setPage(1); }}>الكل</Button>
         {Object.entries(ENTITY_MAP).map(([key, val]) => (
-          <Button key={key} variant={entityFilter === key ? "default" : "outline"} size="sm" className="text-xs h-7" onClick={() => setEntityFilter(key)}>{val.label}</Button>
+          <Button key={key} variant={entityFilter === key ? "default" : "outline"} size="sm" className="text-xs h-7" onClick={() => { setEntityFilter(key); setPage(1); }}>{val.label}</Button>
         ))}
       </div>
 
       {/* Activity list */}
       {isLoading ? (
         <div className="flex items-center justify-center py-16"><Loader2 className="w-8 h-8 animate-spin text-teal-600" /></div>
-      ) : !data?.items?.length ? (
+      ) : !pagedItems.length ? (
         <div className="text-center py-16">
           <Clock className="w-12 h-12 text-gray-300 mx-auto mb-4" />
           <p className="text-gray-500">لا توجد عمليات مسجلة حتى الآن</p>
@@ -64,9 +72,11 @@ export default function ActivityPanel() {
         </div>
       ) : (
         <div className="space-y-2">
-          {data.items.map((log: any) => {
-            const action = ACTION_MAP[log.action] || { label: log.action, color: "#6B7280" };
-            const entity = ENTITY_MAP[log.entity] || { label: log.entity, icon: Settings };
+          {pagedItems.map(log => {
+            const actionKey = Object.keys(ACTION_MAP).find(key => log.action.toLowerCase().includes(key));
+            const action = (actionKey && ACTION_MAP[actionKey]) || { label: log.action, color: "#6B7280" };
+            const entityKey = Object.keys(ENTITY_MAP).find(key => log.resourceType.toLowerCase().includes(key));
+            const entity = (entityKey && ENTITY_MAP[entityKey]) || { label: log.resourceType, icon: Settings };
             const EntityIcon = entity.icon;
             return (
               <Card key={log.id} className="border-0 shadow-sm">
@@ -76,10 +86,10 @@ export default function ActivityPanel() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-0.5">
-                      <span className="text-sm font-medium text-gray-900">{log.userName || "نظام"}</span>
+                      <span className="text-sm font-medium text-gray-900">المستخدم #{log.actorUserId}</span>
                       <Badge style={{ backgroundColor: action.color + "20", color: action.color }} className="text-[9px]">{action.label}</Badge>
                       <span className="text-xs text-gray-500">{entity.label}</span>
-                      {log.entityName && <span className="text-xs text-gray-600 font-medium">"{log.entityName}"</span>}
+                      {log.resourceId && <span className="text-xs text-gray-600 font-medium">#{log.resourceId}</span>}
                     </div>
                     <p className="text-[10px] text-gray-400">
                       {log.createdAt ? new Date(log.createdAt).toLocaleString("ar-SA") : "—"}
@@ -93,11 +103,11 @@ export default function ActivityPanel() {
       )}
 
       {/* Pagination */}
-      {data && data.total > 30 && (
+      {total > pageSize && (
         <div className="flex items-center justify-center gap-2">
           <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>السابق</Button>
-          <span className="text-sm text-gray-500">صفحة {page} من {Math.ceil(data.total / 30)}</span>
-          <Button variant="outline" size="sm" disabled={page >= Math.ceil(data.total / 30)} onClick={() => setPage(p => p + 1)}>التالي</Button>
+          <span className="text-sm text-gray-500">صفحة {page} من {Math.ceil(total / pageSize)}</span>
+          <Button variant="outline" size="sm" disabled={page >= Math.ceil(total / pageSize)} onClick={() => setPage(p => p + 1)}>التالي</Button>
         </div>
       )}
     </div>

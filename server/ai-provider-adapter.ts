@@ -7,9 +7,27 @@ import {
   resolveEffectiveAiProvider,
   resolveGeminiModelCandidates,
 } from "./ai-provider-policy";
+import {
+  assertPdplPaidTier,
+  assertSafeGeminiFinishReason,
+  computeExponentialBackoffMs,
+  extractGeminiFinishReason,
+  invokeAiRouter2026,
+  resolveGeminiTierConfig,
+  sleepWithAbort,
+  type AiBackoffPolicy,
+  type SersAiTaskClass,
+} from "./ai-router-2026";
 import { markAiProviderStarted, recordAiProviderResult } from "./ai-execution-context";
 import { ENV } from "./_core/env";
 import type { InvokeResult } from "./_core/llm";
+
+export {
+  assertPdplPaidTier,
+  assertSafeGeminiFinishReason,
+  invokeAiRouter2026,
+  resolveGeminiTierConfig,
+};
 
 const ALLOWED_INLINE_DATA_RE = /^data:((?:image\/(?:png|jpeg|webp)|audio\/(?:mpeg|mp3|wav|webm|mp4|ogg)|application\/pdf));base64,([A-Za-z0-9+/=]+)$/;
 
@@ -136,6 +154,9 @@ export type GeminiClientLike = {
       config?: Record<string, unknown>;
     }) => Promise<{
       text?: string | null;
+      finishReason?: string | null;
+      candidates?: Array<{ finishReason?: string | null }>;
+      promptFeedback?: { blockReason?: string | null };
       usageMetadata?: {
         promptTokenCount?: number;
         candidatesTokenCount?: number;
@@ -197,11 +218,15 @@ export async function invokeGeminiProvider(input: {
   responseFormat?: { type: "text" } | { type: "json_object" } | { type: "json_schema"; json_schema: { name: string; schema: Record<string, unknown>; strict?: boolean } };
   signal: AbortSignal;
   env?: NodeJS.ProcessEnv;
+  taskClass?: SersAiTaskClass;
+  retryPolicy?: Partial<AiBackoffPolicy>;
   clientFactory?: (apiKey: string) => GeminiClientLike;
   onKeyFallback?: (info: { fromSlot: number; toSlot: number; fromEnvName: string; toEnvName: string }) => void;
   onModelFallback?: (info: { fromModel: string; toModel: string }) => void;
 }): Promise<InvokeResult> {
   const env = input.env ?? process.env;
+  assertPdplPaidTier(env);
+
   const keySlots = getConfiguredGeminiKeySlots(env);
   if (keySlots.length === 0) {
     throw new AIProviderError("unavailable");
@@ -209,6 +234,23 @@ export async function invokeGeminiProvider(input: {
 
   const maxOutputTokens = Math.min(Math.max(1, input.maxTokens), AI_MAX_OUTPUT_TOKENS);
   const { systemInstruction, contents } = buildGeminiContents(input.messages);
+
+  // Optional 2026 Interactions API delegation (`store: false` PDPL zero-retention mode)
+  if (env.SERS_AI_USE_INTERACTIONS_API === "1" && !input.clientFactory && contents.every(c => c.parts?.every(p => "text" in p))) {
+    const promptText = contents
+      .map(c => (c.parts ?? []).map(p => ("text" in p && p.text ? p.text : "")).join("\n"))
+      .join("\n\n");
+    return invokeAiRouter2026({
+      taskClass: input.taskClass ?? (input.responseFormat?.type === "json_schema" ? "structured_form" : "fast_draft"),
+      prompt: promptText,
+      systemInstruction,
+      maxOutputTokens,
+      responseJsonSchema: input.responseFormat?.type === "json_schema" ? input.responseFormat.json_schema.schema : undefined,
+      signal: input.signal,
+      env,
+      retryPolicy: input.retryPolicy,
+    });
+  }
 
   const config: Record<string, unknown> = {
     maxOutputTokens,
@@ -226,6 +268,11 @@ export async function invokeGeminiProvider(input: {
 
   const candidateModels = resolveGeminiModelCandidates(env);
   const createClient = input.clientFactory ?? ((apiKey: string) => new GoogleGenAI({ apiKey }) as unknown as GeminiClientLike);
+  const maxBackoffRetries = Math.max(
+    0,
+    Math.min(4, input.retryPolicy?.maxRetries ?? (input.clientFactory ? 0 : 2)),
+  );
+  const sleep = input.retryPolicy?.sleepFn ?? sleepWithAbort;
 
   let response: Awaited<ReturnType<GeminiClientLike["models"]["generateContent"]>> | undefined;
   let resolvedModel = candidateModels[0]!;
@@ -236,93 +283,115 @@ export async function invokeGeminiProvider(input: {
     const activeModel = candidateModels[m]!;
     resolvedModel = activeModel;
 
-    for (let i = keyStartIndex; i < keySlots.length; i += 1) {
-      const slot = keySlots[i]!;
-      if (input.signal.aborted) {
-        throw new AIProviderError("timeout");
-      }
+    for (let retryRound = 0; retryRound <= maxBackoffRetries; retryRound += 1) {
+      let retryableExhausted = false;
 
-      let onAbort: (() => void) | undefined;
-      const abortPromise = new Promise<never>((_, reject) => {
+      for (let i = keyStartIndex; i < keySlots.length; i += 1) {
+        const slot = keySlots[i]!;
         if (input.signal.aborted) {
-          reject(new AIProviderError("timeout"));
-          return;
+          throw new AIProviderError("timeout");
         }
-        onAbort = () => reject(new AIProviderError("timeout"));
-        input.signal.addEventListener("abort", onAbort, { once: true });
-      });
 
-      try {
-        const ai = createClient(slot.key);
-        response = await Promise.race([
-          ai.models.generateContent({
-            model: activeModel,
-            contents,
-            config,
-          }),
-          abortPromise,
-        ]);
-        lastWasQuota = false;
-        break outerModelLoop;
-      } catch (error) {
-        if (error instanceof AIProviderError) {
-          if (error.kind === "timeout") throw error;
-          throw error;
-        }
-        if (input.signal.aborted) throw new AIProviderError("timeout");
-
-        if (isGeminiQuotaOrRateLimitError(error)) {
-          lastWasQuota = true;
-          const nextSlot = keySlots[i + 1];
-          if (nextSlot) {
-            input.onKeyFallback?.({
-              fromSlot: slot.slotIndex,
-              toSlot: nextSlot.slotIndex,
-              fromEnvName: slot.envName,
-              toEnvName: nextSlot.envName,
-            });
-            continue;
+        let onAbort: (() => void) | undefined;
+        const abortPromise = new Promise<never>((_, reject) => {
+          if (input.signal.aborted) {
+            reject(new AIProviderError("timeout"));
+            return;
           }
-          throw new AIProviderError("rate_limited");
-        }
+          onAbort = () => reject(new AIProviderError("timeout"));
+          input.signal.addEventListener("abort", onAbort, { once: true });
+        });
 
-        if (isGeminiModelNotFoundError(error)) {
-          const nextModel = candidateModels[m + 1];
-          if (nextModel) {
-            input.onModelFallback?.({
-              fromModel: activeModel,
-              toModel: nextModel,
-            });
-            keyStartIndex = i;
-            continue outerModelLoop;
+        try {
+          const ai = createClient(slot.key);
+          response = await Promise.race([
+            ai.models.generateContent({
+              model: activeModel,
+              contents,
+              config,
+            }),
+            abortPromise,
+          ]);
+          lastWasQuota = false;
+          break outerModelLoop;
+        } catch (error) {
+          if (error instanceof AIProviderError) {
+            if (error.kind === "timeout") throw error;
+            throw error;
           }
+          if (input.signal.aborted) throw new AIProviderError("timeout");
+
+          if (isGeminiQuotaOrRateLimitError(error)) {
+            lastWasQuota = true;
+            const nextSlot = keySlots[i + 1];
+            if (nextSlot) {
+              input.onKeyFallback?.({
+                fromSlot: slot.slotIndex,
+                toSlot: nextSlot.slotIndex,
+                fromEnvName: slot.envName,
+                toEnvName: nextSlot.envName,
+              });
+              continue;
+            }
+            retryableExhausted = true;
+            break;
+          }
+
+          if (isGeminiModelNotFoundError(error)) {
+            const nextModel = candidateModels[m + 1];
+            if (nextModel) {
+              input.onModelFallback?.({
+                fromModel: activeModel,
+                toModel: nextModel,
+              });
+              keyStartIndex = i;
+              continue outerModelLoop;
+            }
+            throw new AIProviderError("unavailable");
+          }
+
+          if (isGeminiTransientOverloadError(error)) {
+            lastWasQuota = false;
+            const nextSlot = keySlots[i + 1];
+            if (nextSlot) {
+              input.onKeyFallback?.({
+                fromSlot: slot.slotIndex,
+                toSlot: nextSlot.slotIndex,
+                fromEnvName: slot.envName,
+                toEnvName: nextSlot.envName,
+              });
+              continue;
+            }
+            retryableExhausted = true;
+            break;
+          }
+
           throw new AIProviderError("unavailable");
+        } finally {
+          if (onAbort) input.signal.removeEventListener("abort", onAbort);
         }
-
-        if (isGeminiTransientOverloadError(error)) {
-          const nextSlot = keySlots[i + 1];
-          if (nextSlot) {
-            input.onKeyFallback?.({
-              fromSlot: slot.slotIndex,
-              toSlot: nextSlot.slotIndex,
-              fromEnvName: slot.envName,
-              toEnvName: nextSlot.envName,
-            });
-            continue;
-          }
-          throw new AIProviderError("unavailable");
-        }
-
-        throw new AIProviderError("unavailable");
-      } finally {
-        if (onAbort) input.signal.removeEventListener("abort", onAbort);
       }
+
+      if (retryableExhausted && retryRound < maxBackoffRetries) {
+        keyStartIndex = 0;
+        const delayMs = computeExponentialBackoffMs(retryRound, input.retryPolicy);
+        await sleep(delayMs, input.signal);
+        continue;
+      }
+
+      if (retryableExhausted) {
+        throw new AIProviderError(lastWasQuota ? "rate_limited" : "unavailable");
+      }
+      break;
     }
   }
 
   if (!response) {
     throw new AIProviderError(lastWasQuota ? "rate_limited" : "unavailable");
   }
+
+  // Strict finish_reason guard: reject MAX_TOKENS / SAFETY / RECITATION instead of masking as "stop"
+  const safeFinishReason = assertSafeGeminiFinishReason(extractGeminiFinishReason(response));
 
   const text = (response.text ?? "").trim();
   if (!text) throw new AIProviderError("invalid_response");
@@ -347,7 +416,7 @@ export async function invokeGeminiProvider(input: {
       {
         index: 0,
         message: { role: "assistant", content: text },
-        finish_reason: "stop",
+        finish_reason: safeFinishReason,
       },
     ],
     ...(usage ? { usage } : {}),

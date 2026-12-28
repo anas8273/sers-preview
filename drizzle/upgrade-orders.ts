@@ -1,4 +1,4 @@
-import { int, json, mysqlEnum, mysqlTable, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { index, int, json, mysqlEnum, mysqlTable, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 import type { UpgradeOrderRecord } from "../server/upgrade-service";
 
 /**
@@ -25,6 +25,12 @@ export const upgradeOrders = mysqlTable(
   table => ({
     orderIdUnique: uniqueIndex("upgrade_orders_order_id_unique").on(table.orderId),
     orderRefUnique: uniqueIndex("upgrade_orders_order_ref_unique").on(table.orderRef),
+    customerStatusCreatedIdx: index("upgrade_orders_customer_status_created_idx").on(
+      table.customerId,
+      table.status,
+      table.createdAt,
+    ),
+    statusUpdatedIdx: index("upgrade_orders_status_updated_idx").on(table.status, table.updatedAt),
   }),
 );
 
@@ -49,6 +55,8 @@ CREATE TABLE IF NOT EXISTS upgrade_orders (
   UNIQUE KEY upgrade_orders_order_id_unique (orderId),
   UNIQUE KEY upgrade_orders_order_ref_unique (orderRef),
   KEY upgrade_orders_customer_idx (customerId),
-  KEY upgrade_orders_status_idx (status)
+  KEY upgrade_orders_status_idx (status),
+  KEY upgrade_orders_customer_status_created_idx (customerId, status, createdAt),
+  KEY upgrade_orders_status_updated_idx (status, updatedAt)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 `.trim();

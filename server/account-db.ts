@@ -32,6 +32,7 @@ import {
 } from "../shared/school-modules-contracts";
 import { assertWithinScopeBoundary, isForbiddenInviteRole } from "../shared/scope-boundaries";
 import { getDb } from "./db";
+import { sendSchoolInviteEmail } from "./email-service";
 import { sanitizeReportSchoolLogo } from "./work-version-report-assets";
 
 type Database = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -254,6 +255,13 @@ export async function listSchoolMembersForUser(userId: number, organizationId: n
   });
 }
 
+const SCHOOL_ROLE_LABELS_AR: Record<SchoolRole, string> = {
+  owner: "مدير المدرسة (المالك)",
+  admin: "وكيل / إداري المدرسة",
+  reviewer: "مراجع تربوي",
+  member: "معلم / عضو",
+};
+
 export async function inviteSchoolMemberForUser(userId: number, input: { organizationId: number; targetUserId?: number; email?: string; role: SchoolRole | string }) {
   actor(userId); actor(input.organizationId);
   if (isForbiddenInviteRole(String(input.role))) {
@@ -264,13 +272,15 @@ export async function inviteSchoolMemberForUser(userId: number, input: { organiz
   else if (!input.email) throw new AccountValidationError("حدد معرّف الحساب أو البريد الإلكتروني للعضو المدعو");
   const typedRole = input.role as SchoolRole;
   const db = await database();
-  return db.transaction(async tx => {
+  const outcome = await db.transaction(async tx => {
     const requester = await schoolMembership(tx, userId, input.organizationId);
     if (!["owner", "admin"].includes(requester.role) || (requester.role === "admin" && ["owner", "admin"].includes(typedRole))) throw new AccountAccessError();
     const [target] = input.targetUserId !== undefined
-      ? await tx.select({ id: users.id }).from(users).where(eq(users.id, input.targetUserId)).limit(1)
-      : await tx.select({ id: users.id }).from(users).where(eq(users.email, input.email!.trim())).limit(1);
+      ? await tx.select({ id: users.id, email: users.email, name: users.name }).from(users).where(eq(users.id, input.targetUserId)).limit(1)
+      : await tx.select({ id: users.id, email: users.email, name: users.name }).from(users).where(eq(users.email, input.email!.trim())).limit(1);
     if (!target) throw new AccountAccessError();
+    const [schoolRow] = await tx.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, input.organizationId)).limit(1);
+    const [inviterRow] = await tx.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
     const targetUserId = target.id;
     const [existing] = await tx.select().from(memberships).where(and(eq(memberships.organizationId, input.organizationId), eq(memberships.userId, targetUserId))).limit(1).for("update");
     const issueToken = async (membershipId: number) => {
@@ -290,15 +300,37 @@ export async function inviteSchoolMemberForUser(userId: number, input: { organiz
         if (requester.role !== "owner" && ["owner", "admin"].includes(existing.role)) throw new AccountAccessError();
         await tx.update(memberships).set({ role: typedRole, status: "invited", leftAt: null }).where(eq(memberships.id, existing.id));
         const issued = await issueToken(existing.id);
-        return { id: existing.id, status: "invited" as const, ...issued };
+        return {
+          result: { id: existing.id, status: "invited" as const, ...issued },
+          emailContext: target.email ? { to: target.email, recipientName: target.name, schoolName: schoolRow?.name ?? "المدرسة", inviterName: inviterRow?.name ?? null } : null,
+        };
       }
       throw new AccountConflictError("هذا الحساب لديه عضوية أو دعوة مسجلة؛ استخدم إدارة العضوية");
     }
     const [inserted] = await tx.insert(memberships).values({ organizationId: input.organizationId, userId: targetUserId, role: typedRole, status: "invited", invitationAccepted: false });
     const membershipId = Number(inserted.insertId);
     const issued = await issueToken(membershipId);
-    return { id: membershipId, status: "invited" as const, ...issued };
+    return {
+      result: { id: membershipId, status: "invited" as const, ...issued },
+      emailContext: target.email ? { to: target.email, recipientName: target.name, schoolName: schoolRow?.name ?? "المدرسة", inviterName: inviterRow?.name ?? null } : null,
+    };
   });
+
+  if (outcome.emailContext?.to) {
+    const publicOrigin = (process.env.APP_PUBLIC_ORIGIN ?? "http://127.0.0.1:3000").replace(/\/+$/, "");
+    const inviteUrl = `${publicOrigin}/account?inviteToken=${encodeURIComponent(outcome.result.invitationToken)}`;
+    await sendSchoolInviteEmail({
+      to: outcome.emailContext.to,
+      recipientName: outcome.emailContext.recipientName,
+      schoolName: outcome.emailContext.schoolName,
+      inviterName: outcome.emailContext.inviterName,
+      roleLabelAr: SCHOOL_ROLE_LABELS_AR[typedRole],
+      inviteUrl,
+      expiresDays: 7,
+    }).catch(() => undefined);
+  }
+
+  return outcome.result;
 }
 
 export async function acceptSchoolInvitationForUser(userId: number, organizationId: number) {

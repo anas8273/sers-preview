@@ -43,7 +43,15 @@ export async function main() {
     'inspect-health': ['scripts/operations/inspect-health.mjs'],
   };
   if (!Object.hasOwn(commands, action)) throw new Error('Unknown operations action');
-  if (action === 'serve' && (!env.VITE_APP_ID || !env.OAUTH_SERVER_URL || !env.VITE_OAUTH_PORTAL_URL)) throw new Error('Staging OAuth configuration is required');
+  if (action === 'serve') {
+    const authMode = (env.AUTH_MODE || env.SERS_AUTH_MODE || '').trim().toLowerCase();
+    const hasAnyOAuth = Boolean((env.OAUTH_SERVER_URL || '').trim() || (env.OAUTH_PORTAL_URL || env.VITE_OAUTH_PORTAL_URL || '').trim());
+    const requiresOAuth = authMode === 'oauth' || authMode === 'hybrid' || (authMode === '' && hasAnyOAuth);
+    if (!env.VITE_APP_ID) throw new Error('Staging application ID (VITE_APP_ID) is required');
+    if (requiresOAuth && (!env.OAUTH_SERVER_URL || !(env.OAUTH_PORTAL_URL || env.VITE_OAUTH_PORTAL_URL))) {
+      throw new Error('Staging OAuth configuration is required');
+    }
+  }
   if (['serve', 'worker', 'demo', 'verify-output-runtime'].includes(action)) {
     const { releasePreflight } = await import('./release-preflight.mjs');
     try { await releasePreflight(env); }

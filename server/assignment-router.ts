@@ -243,7 +243,8 @@ export const assignmentRouter = router({
         .object({
           workVersionId: z.number().int().positive(),
           visibility: z.enum(["protected", "public"]),
-          passwordHash: z.string().trim().min(4).max(255).optional(),
+          password: z.string().trim().min(6).max(128).optional(),
+          passwordHash: z.string().trim().min(6).max(255).optional(),
           expiresAt: z.coerce.date().optional(),
         })
         .strict(),

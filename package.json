@@ -15,6 +15,9 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "check:standards-diff": "tsx scripts/check-standards-diff.ts",
+    "lint:arabic-ux": "node scripts/qa/check-arabic-ux-lint.mjs",
+    "lint:wiring": "node scripts/qa/check-live-wiring.mjs",
+    "qa:factory": "pnpm lint:arabic-ux && pnpm lint:wiring",
     "db:push": "drizzle-kit generate && drizzle-kit migrate",
     "postinstall": "node scripts/install-browser.mjs"
   },

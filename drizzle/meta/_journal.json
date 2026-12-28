@@ -232,6 +232,13 @@
       "when": 1798000002000,
       "tag": "0032_password_reset_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "5",
+      "when": 1798415109035,
+      "tag": "0033_composite_indexes",
+      "breakpoints": true
     }
   ]
 }

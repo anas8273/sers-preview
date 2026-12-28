@@ -133,14 +133,19 @@ export default function AdvancedTemplateBuilder({ templateId, onBack, templateNa
     setFuture(p => p.slice(1));
   }, [future, template]);
 
-  // DB save/load
-  const updateCanvasData = trpc.templates.updateCanvasData.useMutation();
-  const { data: canvasData } = trpc.templates.getCanvasData.useQuery(
-    { id: Number(templateId) }, { enabled: !!templateId && !isNaN(Number(templateId)) }
-  );
+  // DB metadata sync + local canvas persistence
+  const updateTemplateMutation = trpc.templates.update.useMutation();
+  const canvasStorageKey = templateId ? `sers_template_canvas_${templateId}` : null;
   useEffect(() => {
-    if (canvasData?.elements) dispatch({ type: "SET_TEMPLATE", payload: canvasData as any });
-  }, [canvasData]);
+    if (!canvasStorageKey) return;
+    try {
+      const saved = localStorage.getItem(canvasStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved) as TemplateSchema;
+        if (parsed?.elements) dispatch({ type: "SET_TEMPLATE", payload: parsed });
+      }
+    } catch { /* ignore corrupt canvas cache */ }
+  }, [canvasStorageKey]);
 
   useEffect(() => { if (templateName) dispatch({ type: "SET_NAME", name: templateName }); }, [templateName]);
 
@@ -191,15 +196,18 @@ export default function AdvancedTemplateBuilder({ templateId, onBack, templateNa
     }
     try {
       setSaving(true);
-      if (templateId && !isNaN(Number(templateId))) {
-        await updateCanvasData.mutateAsync({ id: Number(templateId), canvasData: template as any });
+      if (canvasStorageKey) {
+        try { localStorage.setItem(canvasStorageKey, JSON.stringify(template)); } catch {}
+      }
+      if (templateId && !isNaN(Number(templateId)) && template.name?.trim()) {
+        await updateTemplateMutation.mutateAsync({ id: Number(templateId), name: template.name.trim() });
       }
       markClean();
       try { localStorage.removeItem(AUTOSAVE_KEY); } catch {}
       toast.success("✨ تم حفظ القالب");
     } catch { toast.error("فشل الحفظ"); }
     finally { setSaving(false); }
-  }, [templateId, template, setSaving, markClean, updateCanvasData]);
+  }, [templateId, canvasStorageKey, template, setSaving, markClean, updateTemplateMutation]);
 
   // ─── Keyboard Shortcuts ───
   useEffect(() => {
@@ -486,8 +494,8 @@ export default function AdvancedTemplateBuilder({ templateId, onBack, templateNa
         <button onClick={() => setShowGrid(!showGrid)} className={`p-1.5 rounded-lg border ${showGrid ? 'bg-blue-50 border-blue-200 text-blue-600' : 'border-gray-200 text-gray-400'}`}><Grid3X3 className="w-3.5 h-3.5" /></button>
         <button onClick={() => setPropsOpen(!propsOpen)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500">{propsOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}</button>
 
-        <Button size="sm" className={`h-8 gap-1.5 text-sm shadow-sm ${isDirty ? 'bg-orange-500 hover:bg-orange-600 animate-pulse' : 'bg-teal-600 hover:bg-teal-700'} text-white`} onClick={handleSave} disabled={updateCanvasData.isPending}>
-          <Save className="w-3.5 h-3.5" />{updateCanvasData.isPending ? "جاري..." : isDirty ? "● حفظ" : "حفظ"}
+        <Button size="sm" className={`h-8 gap-1.5 text-sm shadow-sm ${isDirty ? 'bg-orange-500 hover:bg-orange-600 animate-pulse' : 'bg-teal-600 hover:bg-teal-700'} text-white`} onClick={handleSave} disabled={updateTemplateMutation.isPending}>
+          <Save className="w-3.5 h-3.5" />{updateTemplateMutation.isPending ? "جاري..." : isDirty ? "● حفظ" : "حفظ"}
         </Button>
       </div>
 

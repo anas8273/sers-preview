@@ -66,6 +66,8 @@ const previewInputSchema = z.object({
 export interface CreateUpgradeRouterOptions {
   /** Optional authorized Drive adapter factory (live CLI in authorized test-workspace or isolated test adapter). */
   driveAdapterFactory?: () => LiveGoogleDriveProvisioningAdapter | null;
+  /** Optional override for verifying that `sourceWorkIds` belong to the caller (defaults to DB ownership check when DB is active). */
+  verifySourceWorkOwnership?: (userId: number, sourceWorkIds: number[]) => Promise<void>;
 }
 
 function defaultDriveAdapterFactory(): LiveGoogleDriveProvisioningAdapter | null {
@@ -95,7 +97,10 @@ export function createUpgradeRouter(
       designs: [...UPGRADE_PERMITTED_DESIGNS],
       googleSitesHumanBoundaryNoticeAr: GOOGLE_SITES_HUMAN_BOUNDARY_NOTICE_AR,
       liveDriveAdapterConfigured: Boolean(resolveDriveAdapter()),
-      defaultTestRootFolderId: process.env.SERS_UPGRADE_DRIVE_TEST_ROOT_ID?.trim() || null,
+      defaultTestRootFolderId:
+        process.env.NODE_ENV === "production"
+          ? null
+          : process.env.SERS_UPGRADE_DRIVE_TEST_ROOT_ID?.trim() || null,
     })),
 
     previewDesign: protectedProcedure.input(previewInputSchema).mutation(({ input }) => {
@@ -141,6 +146,11 @@ export function createUpgradeRouter(
       )
       .mutation(async ({ ctx, input }) => {
         try {
+          if (options?.verifySourceWorkOwnership) {
+            await options.verifySourceWorkOwnership(ctx.user.id, input.sourceWorkIds);
+          } else {
+            await store.verifySourceWorksOwnedByUser(ctx.user.id, input.sourceWorkIds);
+          }
           const order = await store.createOrder({
             customerId: String(ctx.user.id),
             schoolContext: input.schoolContext,

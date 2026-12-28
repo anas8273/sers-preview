@@ -20,10 +20,11 @@ import { authLocalCredentials, authSessions } from "../drizzle/auth";
 import { passwordResetTokens, users } from "../drizzle/schema";
 import {
   ensureLocalCredentialsTable,
-  hashStandalonePassword,
+  hashStandalonePasswordAsync,
   normalizeAuthEmail,
 } from "./auth-standalone";
 import { getDb } from "./db";
+import { EmailPolicyError, EmailTransportError, sendPasswordResetEmail } from "./email-service";
 
 export const DEFAULT_PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 export const FORGOT_PASSWORD_GENERIC_MESSAGE_AR =
@@ -599,32 +600,28 @@ export async function requestPasswordReset(input: {
     now,
   });
 
-  const smtpConfig = resolveSmtpConfigFromEnv();
-  if (smtpConfig) {
-    const publicOrigin = resolveResetPublicOrigin(input.publicOrigin);
-    const resetUrl = `${publicOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
-    const minutes = Math.max(1, Math.round(ttlMs / 60_000));
-    const recipientName = user.name?.trim() || "مستخدم منصة سيرس";
-    const textBody = [
-      `مرحباً ${recipientName}،`,
-      ``,
-      `تلقينا طلباً لإعادة تعيين كلمة المرور لحسابك في نظام السجلات التعليمية الذكي (SERS).`,
-      `استخدم الرابط التالي خلال ${minutes} دقيقة (يُستخدم مرة واحدة فقط):`,
-      ``,
-      resetUrl,
-      ``,
-      `إذا لم تطلب إعادة تعيين كلمة المرور، يمكنك تجاهل هذه الرسالة ولن يتغير شيء في حسابك.`,
-    ].join("\r\n");
+  const publicOrigin = resolveResetPublicOrigin(input.publicOrigin);
+  const resetUrl = `${publicOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+  const minutes = Math.max(1, Math.round(ttlMs / 60_000));
+  const recipientName = user.name?.trim() || "مستخدم منصة سيرس";
 
-    await sendSmtpMail({
-      host: smtpConfig.host,
-      port: smtpConfig.port,
-      from: smtpConfig.from,
+  // Validate SMTP policy upfront if SMTP host/port are set, then dispatch via unified S-08 email service
+  resolveSmtpConfigFromEnv();
+  try {
+    await sendPasswordResetEmail({
       to: user.email,
-      subject: "إعادة تعيين كلمة المرور — منصة سيرس SERS",
-      textBody,
-      timeoutMs: smtpConfig.timeoutMs,
+      recipientName,
+      resetUrl,
+      expiresMinutes: minutes,
     });
+  } catch (err) {
+    if (err instanceof EmailPolicyError) {
+      throw new SmtpPolicyError(err.message);
+    }
+    if (err instanceof EmailTransportError) {
+      throw new SmtpTransportError(err.message);
+    }
+    throw err;
   }
 
   return { success: true, message: FORGOT_PASSWORD_GENERIC_MESSAGE_AR };
@@ -659,7 +656,7 @@ export async function consumePasswordReset(input: {
   const store = input.store ?? overrideStoreForTests ?? mysqlPasswordResetStore;
   const now = input.now ?? new Date();
   const tokenHash = hashPasswordResetToken(trimmedToken);
-  const newPasswordHash = hashStandalonePassword(input.newPassword);
+  const newPasswordHash = await hashStandalonePasswordAsync(input.newPassword);
 
   return store.consumeResetTokenAndSetPassword({
     tokenHash,

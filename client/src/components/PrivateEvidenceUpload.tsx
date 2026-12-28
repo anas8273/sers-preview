@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Download, FileCheck2, Info, Loader2, RefreshCw, UploadCloud, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, Download, FileCheck2, Info, Loader2, RefreshCw, Sparkles, UploadCloud, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { TRPCClientError } from "@trpc/client";
+import {
+  compressImageForUpload,
+  HEIC_GUIDANCE_AR,
+  HEIC_UNSUPPORTED_MESSAGE_AR,
+  isCompressibleImageFile,
+  isHeicFile,
+  sanitizeUploadFileName,
+} from "@/lib/client-image-compress";
 
 export type EvidenceUploadStatus = {
   id: string;
@@ -31,11 +39,30 @@ const OFFICE_EXTENSIONS = new Set(["doc", "docx", "ppt", "pptx", "xls", "xlsx", 
 
 export type FileCompatibilityResult =
   | { valid: true; mimeType: SupportedEvidenceMime; extension: string }
-  | { valid: false; code: "empty" | "oversized" | "unsupported_video" | "unsupported_office" | "unsupported_other"; messageAr: string; alternativeAr: string };
+  | {
+      valid: false;
+      code:
+        | "empty"
+        | "oversized"
+        | "unsupported_video"
+        | "unsupported_office"
+        | "unsupported_heic"
+        | "unsupported_other";
+      messageAr: string;
+      alternativeAr: string;
+    };
+
+function formatArabicFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 كيلوبايت";
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} ميجابايت`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} كيلوبايت`;
+}
 
 /**
  * A19: Pre-upload file compatibility validator.
- * Rejects unsupported formats (video, Word/PowerPoint/Excel, oversized, empty) immediately
+ * Rejects unsupported formats (video, Word/PowerPoint/Excel, HEIC, oversized, empty) immediately
  * with clear Arabic guidance and honest alternatives BEFORE attempting an upload.
  */
 export function validateEvidenceFileBeforeUpload(
@@ -54,6 +81,14 @@ export function validateEvidenceFileBeforeUpload(
   const mime = SUPPORTED_EVIDENCE_EXTENSIONS[ext];
 
   if (!mime) {
+    if (isHeicFile(file)) {
+      return {
+        valid: false,
+        code: "unsupported_heic",
+        messageAr: HEIC_UNSUPPORTED_MESSAGE_AR,
+        alternativeAr: HEIC_GUIDANCE_AR,
+      };
+    }
     if (VIDEO_EXTENSIONS.has(ext) || file.type?.startsWith("video/")) {
       return {
         valid: false,
@@ -66,14 +101,14 @@ export function validateEvidenceFileBeforeUpload(
       return {
         valid: false,
         code: "unsupported_office",
-        messageAr: "ملفات Office (Word وPowerPoint وExcel) غير مدعومة للرفع المباشر هنا.",
+        messageAr: "ملفات Office (Word و PowerPoint و Excel) غير مدعومة للرفع المباشر هنا.",
         alternativeAr: "البديل الموصى به: صدّر المستند بصيغة PDF أولًا ثم ارفعه كشاهد موثق ليظهر بدقة في المعاينة والطباعة.",
       };
     }
     return {
       valid: false,
       code: "unsupported_other",
-      messageAr: "صيغة الملف غير مدعومة. الصيغ المقبولة: PDF وPNG وJPEG وTXT فقط.",
+      messageAr: "صيغة الملف غير مدعومة. الصيغ المقبولة: PDF و PNG و JPEG و TXT فقط.",
       alternativeAr: "البديل الموصى به: حوّل الملف إلى PDF أو صورة PNG/JPEG، أو أضف رابطًا أو ملخصًا نصيًا موثقًا.",
     };
   }
@@ -145,6 +180,11 @@ export default function PrivateEvidenceUpload() {
 }
 
 function EvidenceUploadForUser({ userId }: { userId: number }) {
+  const fileInputId = useId();
+  const scopeSelectId = useId();
+  const compatibilityHintId = useId();
+  const errorMessageId = useId();
+
   const cacheKey = `sers-evidence-upload-v2:${userId}`;
   const utils = trpc.useUtils();
   const capabilities = trpc.evidenceUpload.capabilities.useQuery(undefined, { retry: false });
@@ -156,11 +196,14 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
   const [scope, setScope] = useState("personal");
   const [status, setStatus] = useState<EvidenceUploadStatus | null>(() => readPending(cacheKey));
   const [busy, setBusy] = useState(false);
+  const [preparingImage, setPreparingImage] = useState(false);
+  const [compressionNote, setCompressionNote] = useState("");
   const [error, setError] = useState("");
   const [alternativeHint, setAlternativeHint] = useState("");
   const key = useRef(crypto.randomUUID());
   const controller = useRef<AbortController | null>(null);
   const alive = useRef(true);
+  const selectionSeq = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const active = Boolean(status && !finalStates.has(status.state));
   const maxBytes = capabilities.data?.maxBytes ?? DEFAULT_MAX_EVIDENCE_UPLOAD_BYTES;
@@ -198,14 +241,68 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
     }
   }
 
-  function handleFileSelected(selected: File | null) {
+  async function handleFileSelected(selected: File | null) {
+    const seq = ++selectionSeq.current;
     setError("");
     setAlternativeHint("");
+    setCompressionNote("");
     if (!status) key.current = crypto.randomUUID();
     if (!selected) {
       setFile(null);
+      setPreparingImage(false);
       return;
     }
+
+    if (!Number.isFinite(selected.size) || selected.size <= 0) {
+      const emptyCheck = validateEvidenceFileBeforeUpload(selected, maxBytes);
+      setFile(null);
+      setPreparingImage(false);
+      if (!emptyCheck.valid) {
+        setError(emptyCheck.messageAr);
+        setAlternativeHint(emptyCheck.alternativeAr);
+      }
+      if (fileInput.current) fileInput.current.value = "";
+      return;
+    }
+
+    // P0-02: Auto-downscale high-MP smartphone photos (<= 6 MP / 2560px) and handle iPhone HEIC/HEIF
+    if (isHeicFile(selected) || isCompressibleImageFile(selected)) {
+      setFile(null);
+      setPreparingImage(true);
+      const prepared = await compressImageForUpload(selected, { maxBytes });
+      if (!alive.current || selectionSeq.current !== seq) return;
+      setPreparingImage(false);
+
+      if (!prepared.ok) {
+        setFile(null);
+        setError(prepared.messageAr);
+        setAlternativeHint(prepared.alternativeAr);
+        if (fileInput.current) fileInput.current.value = "";
+        return;
+      }
+
+      const postCheck = validateEvidenceFileBeforeUpload(prepared.file, maxBytes);
+      if (!postCheck.valid) {
+        setFile(null);
+        setError(postCheck.messageAr);
+        setAlternativeHint(postCheck.alternativeAr);
+        if (fileInput.current) fileInput.current.value = "";
+        return;
+      }
+
+      setFile(prepared.file);
+      if (prepared.convertedFromHeic) {
+        setCompressionNote(
+          `تم تحويل صورة آيفون (HEIC) وضبط دقتها تلقائيًا إلى JPEG (${prepared.finalWidth}×${prepared.finalHeight}، ${formatArabicFileSize(prepared.finalBytes)} بدلًا من ${formatArabicFileSize(prepared.originalBytes)}).`,
+        );
+      } else if (prepared.compressed) {
+        setCompressionNote(
+          `تم ضغط الصورة تلقائيًا لتوافق معايير الرفع (${prepared.originalWidth}×${prepared.originalHeight} ← ${prepared.finalWidth}×${prepared.finalHeight}، ${formatArabicFileSize(prepared.finalBytes)} بدلًا من ${formatArabicFileSize(prepared.originalBytes)}).`,
+        );
+      }
+      return;
+    }
+
     const check = validateEvidenceFileBeforeUpload(selected, maxBytes);
     if (!check.valid) {
       setFile(null);
@@ -235,7 +332,7 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
   }
 
   async function run(resume = false) {
-    if (busy) return;
+    if (busy || preparingImage) return;
     setBusy(true);
     setError("");
     setAlternativeHint("");
@@ -251,7 +348,7 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
         }
         current = await begin.mutateAsync({
           idempotencyKey: key.current,
-          fileName: file.name,
+          fileName: sanitizeUploadFileName(file.name),
           mimeType: check.mimeType,
           expectedBytes: file.size,
           ownerType: scope === "personal" ? "personal" : "organization",
@@ -269,15 +366,26 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
           body: file,
           signal: controller.current.signal,
         });
-        const body = await response.json();
-        if (!response.ok) {
+        const rawBody = await response.text();
+        let body: { error?: string } & Partial<EvidenceUploadStatus> | null = null;
+        try {
+          body = rawBody ? JSON.parse(rawBody) : null;
+        } catch {
+          body = null;
+        }
+        if (!response.ok || !body || typeof body.id !== "string") {
           if (response.status === 404) {
             remember(null);
             key.current = crypto.randomUUID();
           }
-          throw new Error(body.error || "تعذر استقبال الملف");
+          throw new Error(
+            body?.error ||
+              (response.status === 413
+                ? "تجاوز حجم الملف الحد المسموح به على الخادم."
+                : "تعذر استقبال الملف؛ تحقق من الاتصال وأعد المحاولة."),
+          );
         }
-        current = body;
+        current = body as EvidenceUploadStatus;
       }
       await settle(current);
     } catch (problem) {
@@ -301,18 +409,23 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
   }
 
   function reset() {
+    selectionSeq.current += 1;
     remember(null);
     setFile(null);
+    setPreparingImage(false);
+    setCompressionNote("");
     setError("");
     setAlternativeHint("");
     key.current = crypto.randomUUID();
     if (fileInput.current) fileInput.current.value = "";
   }
 
+  const fileDescribedBy = error ? `${compatibilityHintId} ${errorMessageId}` : compatibilityHintId;
+
   return (
     <section aria-label="رفع ملف شاهد" className="mt-6 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm">
       <div className="flex items-start gap-3">
-        <UploadCloud className="mt-1 h-6 w-6 text-teal-700" />
+        <UploadCloud aria-hidden="true" className="mt-1 h-6 w-6 text-teal-700" />
         <div>
           <h2 className="text-sm font-bold text-slate-950">رفع ملف شاهد</h2>
           <p className="mt-1 text-xs leading-6 text-slate-600">
@@ -321,14 +434,18 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
         </div>
       </div>
 
-      {/* A19: Pre-selection compatibility notice + honest alternatives */}
-      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-700">
+      {/* A19 & P0-02: Pre-selection compatibility notice + smartphone photo compression info */}
+      <div
+        id={compatibilityHintId}
+        className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-700"
+      >
         <div className="flex items-center gap-1.5 font-bold text-slate-900">
-          <Info className="h-4 w-4 text-teal-700" />
+          <Info aria-hidden="true" className="h-4 w-4 text-teal-700" />
           <span>الصيغ المقبولة قبل اختيار الملف</span>
         </div>
         <ul className="mt-1.5 list-disc space-y-0.5 pr-5">
           <li><strong>المدعوم مباشرًا:</strong> <span dir="ltr">PDF · PNG · JPEG · TXT</span> — بحد أقصى {maxMb} ميجابايت.</li>
+          <li><strong>صور الجوال عالية الدقة:</strong> تُضغط تلقائيًا داخل المتصفح (حتى 6 ميجابكسل / 2560px) قبل الرفع لقبول صور iPhone و Android دون فقدان الوضوح؛ ولمستخدمي آيفون (HEIC) يُفضّل اختيار «الأكثر توافقًا» في إعدادات الكاميرا.</li>
           <li><strong>ملفات Word / PowerPoint / Excel:</strong> صدّرها إلى PDF أولًا لرفعها بدقة.</li>
           <li><strong>الفيديو أو الملفات الأكبر من {maxMb} ميجابايت:</strong> أضفها كـ«رابط شاهد» معتمد أو أرفق لقطات PDF/PNG مع ملخص تنفيذي.</li>
         </ul>
@@ -346,27 +463,35 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
 
       {(capabilities.data?.enabled || active) && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-bold text-slate-700">
-            الملف
+          <div>
+            <label htmlFor={fileInputId} className="block text-xs font-bold text-slate-700">
+              الملف
+            </label>
             <input
+              id={fileInputId}
               ref={fileInput}
               type="file"
-              accept=".pdf,.png,.jpg,.jpeg,.txt"
-              disabled={busy || Boolean(status && status.state !== "issued")}
-              onChange={event => handleFileSelected(event.target.files?.[0] ?? null)}
-              className="mt-2 block w-full rounded-xl border border-slate-200 p-2 text-xs font-normal"
+              accept=".pdf,.png,.jpg,.jpeg,.txt,.heic,.heif,image/heic,image/heif"
+              aria-describedby={fileDescribedBy}
+              aria-invalid={error ? "true" : undefined}
+              disabled={busy || preparingImage || Boolean(status && status.state !== "issued")}
+              onChange={event => void handleFileSelected(event.target.files?.[0] ?? null)}
+              className="mt-2 block w-full rounded-xl border border-slate-200 p-2 text-xs font-normal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
             />
-          </label>
-          <label className="text-xs font-bold text-slate-700">
-            المكتبة
+          </div>
+          <div>
+            <label htmlFor={scopeSelectId} className="block text-xs font-bold text-slate-700">
+              المكتبة
+            </label>
             <select
+              id={scopeSelectId}
               value={scope}
               onChange={event => {
                 setScope(event.target.value);
                 key.current = crypto.randomUUID();
               }}
-              disabled={busy || Boolean(status)}
-              className="mt-2 block w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal"
+              disabled={busy || preparingImage || Boolean(status)}
+              className="mt-2 block w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-normal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
             >
               <option value="personal">مكتبتي الشخصية</option>
               {organizations.data
@@ -377,15 +502,37 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
                   </option>
                 ))}
             </select>
-          </label>
+          </div>
         </div>
       )}
 
-      {file && !error && !status && (
+      {preparingImage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-3 flex items-center gap-2 rounded-xl border border-teal-100 bg-teal-50/70 px-3 py-2 text-xs text-teal-900"
+        >
+          <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin text-teal-700" />
+          <span>جارٍ فحص وتهيئة الصورة وضبط دقتها تلقائيًا قبل الرفع...</span>
+        </div>
+      )}
+
+      {compressionNote && !error && !status && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs leading-5 text-emerald-900"
+        >
+          <Sparkles aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+          <span>{compressionNote}</span>
+        </div>
+      )}
+
+      {file && !error && !status && !preparingImage && (
         <div className="mt-3 flex items-center gap-2 rounded-xl border border-teal-100 bg-teal-50/70 px-3 py-2 text-xs text-teal-900">
-          <FileCheck2 className="h-4 w-4 shrink-0 text-teal-700" />
+          <FileCheck2 aria-hidden="true" className="h-4 w-4 shrink-0 text-teal-700" />
           <span>
-            الملف متوافق وجاهز للرفع: <strong dir="ltr">{file.name}</strong> ({Math.max(1, Math.round(file.size / 1024))} كيلوبايت)
+            الملف متوافق وجاهز للرفع: <strong dir="ltr">{sanitizeUploadFileName(file.name)}</strong> ({formatArabicFileSize(file.size)})
           </span>
         </div>
       )}
@@ -404,11 +551,11 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
         >
           <div className="flex items-center gap-2">
             {durableSuccess ? (
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 aria-hidden="true" className="h-4 w-4" />
             ) : status.state === "ready" ? (
-              <AlertCircle className="h-4 w-4" />
+              <AlertCircle aria-hidden="true" className="h-4 w-4" />
             ) : busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
             ) : null}
             <span>
               {durableSuccess
@@ -428,7 +575,7 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
               href={`/api/evidence/assets/${status.assetId}/download`}
               className="mt-2 inline-flex items-center gap-1 text-xs font-bold"
             >
-              <Download className="h-4 w-4" />
+              <Download aria-hidden="true" className="h-4 w-4" />
               تنزيل الشاهد (معرّف #{status.assetId})
             </a>
           )}
@@ -436,7 +583,11 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
       )}
 
       {error && (
-        <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs leading-6 text-red-800" role="alert">
+        <div
+          id={errorMessageId}
+          className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs leading-6 text-red-800"
+          role="alert"
+        >
           <p className="font-bold">{error}</p>
           {alternativeHint && <p className="mt-1 text-red-700">{alternativeHint}</p>}
         </div>
@@ -445,38 +596,42 @@ function EvidenceUploadForUser({ userId }: { userId: number }) {
       <div className="mt-4 flex flex-wrap gap-2">
         {!status && capabilities.data?.enabled && (
           <button
+            type="button"
             onClick={() => void run()}
-            disabled={!file || busy}
-            className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+            disabled={!file || busy || preparingImage}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
           >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
+            {busy ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <UploadCloud aria-hidden="true" className="h-4 w-4" />}
             رفع وفحص الملف
           </button>
         )}
         {active && (
           <>
             <button
+              type="button"
               onClick={() => void run(true)}
-              disabled={busy}
-              className="inline-flex items-center gap-2 rounded-xl border border-teal-200 px-3 py-2.5 text-xs font-bold text-teal-800 disabled:opacity-50"
+              disabled={busy || preparingImage}
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-200 px-3 py-2.5 text-xs font-bold text-teal-800 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
             >
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw aria-hidden="true" className="h-4 w-4" />
               تحقق من الحالة واستكمل
             </button>
             <button
+              type="button"
               onClick={() => void cancelCurrent()}
               disabled={cancel.isPending}
-              className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-3 py-2.5 text-xs font-bold text-red-700"
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-red-200 px-3 py-2.5 text-xs font-bold text-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
             >
-              <X className="h-4 w-4" />
+              <X aria-hidden="true" className="h-4 w-4" />
               إلغاء الرفع
             </button>
           </>
         )}
         {status && finalStates.has(status.state) && (
           <button
+            type="button"
             onClick={reset}
-            className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-bold text-slate-700"
+            className="min-h-11 rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-bold text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600"
           >
             رفع ملف آخر
           </button>

@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 // Editor moved to admin/templates — SectionsPanel is render-only
-import { trpc } from "@/lib/trpc";
+import { useLocalSectionConfigs } from "./useLocalSectionConfigs";
 import { sections } from "@/lib/data";
 import { STANDARDS as TEACHER_STANDARDS, getTotalItems, getTotalSubItems, type Standard } from "@/lib/standards-data";
 import { PRINCIPAL_STANDARDS, VICE_PRINCIPAL_STANDARDS, COUNSELOR_STANDARDS, HEALTH_COUNSELOR_STANDARDS, ACTIVITY_LEADER_STANDARDS, KINDERGARTEN_STANDARDS, SUPERVISOR_STANDARDS, SPECIAL_ED_STANDARDS } from "@/lib/all-jobs-standards";
@@ -175,11 +175,12 @@ export default function SectionsPanel() {
   const content = sel ? CONTENT[sel.id] : undefined;
   const dbKey = content?.dbKey || "";
 
-  // DB queries
-  const { data: dbConfigs, refetch } = trpc.sectionConfigs.list.useQuery({ sectionId: dbKey }, { enabled: !!dbKey });
-  const createMut = trpc.sectionConfigs.create.useMutation({ onSuccess: () => { refetch(); toast.success("تمت الإضافة ✨"); closeDialog(); } });
-  const updateMut = trpc.sectionConfigs.update.useMutation({ onSuccess: () => { refetch(); toast.success("تم التحديث ✅"); closeDialog(); } });
-  const deleteMut = trpc.sectionConfigs.delete.useMutation({ onSuccess: () => { refetch(); toast.success("تم الحذف 🗑️"); } });
+  // Local section configuration store
+  const { data: dbConfigs, createMut, updateMut, deleteMut } = useLocalSectionConfigs(dbKey, {
+    onCreate: () => { toast.success("تمت الإضافة ✨"); closeDialog(); },
+    onUpdate: () => { toast.success("تم التحديث ✅"); closeDialog(); },
+    onDelete: () => { toast.success("تم الحذف 🗑️"); },
+  });
 
   const openDialog = (mode: typeof dialogMode, name = "", desc = "", editId: number | null = null) => {
     setDialogMode(mode); setFormName(name); setFormDesc(desc); setDialogEditId(editId);

@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import type { User } from "../../drizzle/schema";
 import { registerOAuthRoutes } from "./oauth";
-import { ENV, getAuthConfig } from "./env";
+import { ENV, validateProductionBootAuthConfig } from "./env";
 import { appRouter } from "../root-router";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -20,6 +20,8 @@ import { seedOfficialStandardsPacks } from "../standards-db";
 import { registerRuntimeObservability } from "../runtime-observability";
 import { registerEvidenceHttpRoutes } from "../evidence-http-routes";
 import { registerPrivateOutputRoutes } from "../output-artifact-storage";
+import { startUploadQuarantineSweeper } from "../upload-reception-service";
+import { getConfiguredPrivateStorage } from "../upload-runtime";
 import { renderHtmlToPdf, warmPdfRenderer } from "../pdf-renderer";
 import { fetchRemoteImage, RemoteImageError } from "../safe-remote-image";
 import {
@@ -297,6 +299,9 @@ export function registerTrpcJsonBodyParsers(app: express.Express) {
   const exportPptxTrpcBodyParser = boundedJsonBodyParser(EXPORT_PPTX_TRPC_BODY_MAX_BYTES);
   const exportDocxTrpcBodyParser = boundedJsonBodyParser(DOCX_BODY_MAX_BYTES);
   const trpcBodyParser = boundedJsonBodyParser(GLOBAL_JSON_BODY_MAX_BYTES);
+  app.use("/api/trpc/ai.classifyEvidence", aiTrpcBodyParser);
+  app.use("/api/trpc/ai.classifyEvidenceContent", pdfImportTrpcBodyParser);
+  app.use("/api/trpc/ai.classifyEvidenceContentBatch", pdfImportTrpcBodyParser);
   app.use("/api/trpc/genAI.extractGradesFromImage", aiTrpcBodyParser);
   app.use("/api/trpc/studio.generateLessonPlan", aiTrpcBodyParser);
   app.use("/api/trpc/studio.generateWorksheet", aiTrpcBodyParser);
@@ -319,7 +324,7 @@ export function registerTrpcJsonBodyParsers(app: express.Express) {
 }
 
 export async function startServer() {
-  if (ENV.isProduction) getAuthConfig();
+  if (ENV.isProduction) validateProductionBootAuthConfig();
   const app = express();
   const server = createServer(app);
   registerHttpSecurity(app, { secure: ENV.isProduction, origin: ENV.appPublicOrigin });
@@ -361,6 +366,16 @@ export async function startServer() {
   const preferredPort = parseInt(process.env.PORT || "3000");
   const port = await findAvailablePort(preferredPort);
   if (port !== preferredPort) console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
+
+  // Start bounded unref()'d quarantine sweeper when private upload storage is configured (P0-01)
+  if (process.env.SERS_PRIVATE_STORAGE_DIR) {
+    const sweeper = startUploadQuarantineSweeper({
+      getStorage: () => getConfiguredPrivateStorage(),
+      intervalMs: 60_000,
+      onError: error => console.warn("[UploadSweeper] Quarantine sweep skipped:", error instanceof Error ? error.message : String(error)),
+    });
+    server.on("close", () => sweeper.stop());
+  }
 
   server.listen(port, async () => {
     console.log(`Server running on http://localhost:${port}/`);
