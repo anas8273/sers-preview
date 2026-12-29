@@ -351,6 +351,13 @@
       "when": 1798518642332,
       "tag": "0049_v8_s17_companion",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "5",
+      "when": 1798521660452,
+      "tag": "0050_v8_s18_national_scale",
+      "breakpoints": true
     }
   ]
 }

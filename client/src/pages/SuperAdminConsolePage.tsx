@@ -1,29 +1,57 @@
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import {
   Activity,
   Building2,
   CheckCircle2,
+  Database,
+  Download,
   FileText,
   Flag,
+  Gauge,
   Home,
   LayoutDashboard,
+  Loader2,
   Megaphone,
+  Play,
   RefreshCw,
+  Server,
   ShieldAlert,
   ShieldCheck,
   Ticket,
   Users,
 } from "lucide-react";
+import { formatNumeralString, type NumeralMode } from "@shared/arabic-plural";
+import {
+  COMPLIANCE_PILLARS,
+  COMPLIANCE_PILLAR_LABELS_AR,
+  COMPLIANCE_STATUSES,
+  COMPLIANCE_STATUS_LABELS_AR,
+  type CompliancePillar,
+  type ComplianceStatus,
+  type FarisWeekLoadReportDto,
+} from "@shared/v8-s18-national-scale-contracts";
+import { NumeralModeToggle } from "@/components/store/NumeralModeToggle";
+import { downloadOrShareExportBlob } from "@/lib/pdf-export";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 
-type AdminTab = "flags" | "announcements" | "tickets";
+type AdminTab = "flags" | "announcements" | "tickets" | "compliance";
+type CompliancePillarFilter = "all" | CompliancePillar;
 type AnnouncementSeverity = "info" | "warning" | "maintenance" | "release";
 type TicketStatus = "open" | "in_progress" | "waiting_user" | "resolved" | "closed";
 type TicketStatusFilter = TicketStatus | "all";
 type TicketPriorityFilter = "all" | "low" | "normal" | "high" | "urgent";
+
+function base64ToPdfBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
 
 const SEVERITY_LABELS: Record<AnnouncementSeverity, string> = {
   info: "معلومة",
@@ -96,6 +124,18 @@ export default function SuperAdminConsolePage() {
   const [ticketDraftStatus, setTicketDraftStatus] = useState<Record<number, TicketStatus>>({});
   const [ticketDraftResolution, setTicketDraftResolution] = useState<Record<number, string>>({});
 
+  // National Scale & SDAIA/NCA/SAIP Compliance state
+  const [numeralMode, setNumeralMode] = useState<NumeralMode>("arabic_indic");
+  const [compliancePillarFilter, setCompliancePillarFilter] =
+    useState<CompliancePillarFilter>("all");
+  const [farisLoadReport, setFarisLoadReport] = useState<FarisWeekLoadReportDto | null>(null);
+  const [draftControlStatus, setDraftControlStatus] = useState<
+    Record<string, ComplianceStatus>
+  >({});
+  const [draftControlEvidence, setDraftControlEvidence] = useState<Record<string, string>>({});
+  const [draftControlNotes, setDraftControlNotes] = useState<Record<string, string>>({});
+  const [savingControlId, setSavingControlId] = useState<string | null>(null);
+
   // Admin-only queries (strictly disabled when user is not admin so non-admins never trigger errors)
   const overviewQuery = trpc.superAdmin.overview.useQuery(undefined, {
     enabled: isAdmin,
@@ -116,6 +156,57 @@ export default function SuperAdminConsolePage() {
     { status: ticketStatusFilter, priority: ticketPriorityFilter, limit: 100 },
     { enabled: isAdmin, staleTime: 10_000 },
   );
+
+  const adapterStatusQuery = trpc.nationalScale.scale.getAdapterStatus.useQuery(undefined, {
+    enabled: isAdmin,
+    staleTime: 15_000,
+  });
+
+  const complianceSummaryQuery = trpc.nationalScale.compliance.getSummary.useQuery(undefined, {
+    enabled: isAdmin,
+    staleTime: 15_000,
+  });
+
+  const runFarisLoadMutation = trpc.nationalScale.scale.runFarisWeekSimulation.useMutation({
+    onSuccess: (report) => {
+      setFarisLoadReport(report);
+      if (report.passedAllGates) {
+        toast.success(
+          `اجتاز اختبار حمل أسبوع فارس (${report.teachersSimulated} معلم) بجميع بوابات التوسع`,
+        );
+      } else {
+        toast.warning("اكتمل اختبار حمل أسبوع فارس مع ملاحظات تستدعي المراجعة.");
+      }
+      void adapterStatusQuery.refetch();
+    },
+    onError: (err) => {
+      toast.error(err.message || "تعذّر تشغيل محاكاة حمل أسبوع فارس");
+    },
+  });
+
+  const updateAttestationMutation = trpc.nationalScale.compliance.updateAttestation.useMutation({
+    onSuccess: async (saved) => {
+      toast.success(`تم حفظ اعتماد الضابط ${saved.codeLabel} بنجاح`);
+      setSavingControlId(null);
+      await utils.nationalScale.compliance.getSummary.invalidate();
+    },
+    onError: (err) => {
+      setSavingControlId(null);
+      toast.error(err.message || "تعذّر حفظ اعتماد الضابط");
+    },
+  });
+
+  const exportCompliancePdfMutation =
+    trpc.nationalScale.compliance.exportCompliancePackPdf.useMutation({
+      onSuccess: async (res) => {
+        const blob = base64ToPdfBlob(res.base64, res.mimeType);
+        await downloadOrShareExportBlob(blob, res.fileName, { preferShare: false });
+        toast.success(`تم توليد وتنزيل حزمة الامتثال PDF (${res.fileName})`);
+      },
+      onError: (err) => {
+        toast.error(err.message || "تعذّر تصدير حزمة الامتثال PDF");
+      },
+    });
 
   const upsertFlagMutation = trpc.superAdmin.upsertFeatureFlag.useMutation({
     onSuccess: async (saved) => {
@@ -188,6 +279,13 @@ export default function SuperAdminConsolePage() {
       toast.error(err.message || "تعذّر تحديث التذكرة");
     },
   });
+
+  const complianceSummary = complianceSummaryQuery.data;
+  const filteredComplianceControls = useMemo(() => {
+    const list = complianceSummary?.controls ?? [];
+    if (compliancePillarFilter === "all") return list;
+    return list.filter((c) => c.pillar === compliancePillarFilter);
+  }, [complianceSummary?.controls, compliancePillarFilter]);
 
   if (authLoading) {
     return (
@@ -305,6 +403,8 @@ export default function SuperAdminConsolePage() {
     void flagsQuery.refetch();
     void announcementsQuery.refetch();
     void ticketsQuery.refetch();
+    void adapterStatusQuery.refetch();
+    void complianceSummaryQuery.refetch();
   };
 
   return (
@@ -421,6 +521,11 @@ export default function SuperAdminConsolePage() {
               { id: "flags", label: `أعلام الميزات (${flags.length})`, icon: Flag },
               { id: "announcements", label: `إعلانات المنصة (${announcements.length})`, icon: Megaphone },
               { id: "tickets", label: `فرز تذاكر الدعم (${tickets.length})`, icon: Ticket },
+              {
+                id: "compliance",
+                label: `التوسع الوطني والامتثال (SDAIA/NCA/SAIP)`,
+                icon: ShieldCheck,
+              },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -430,6 +535,7 @@ export default function SuperAdminConsolePage() {
                 key={tab.id}
                 type="button"
                 role="tab"
+                data-testid={`super-admin-tab-${tab.id}`}
                 aria-selected={selected}
                 onClick={() => setActiveTab(tab.id)}
                 className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] ${
@@ -984,6 +1090,630 @@ export default function SuperAdminConsolePage() {
                 </table>
               </div>
             )}
+          </section>
+        )}
+
+        {/* TAB 4: National Scale & SDAIA/NCA/SAIP Compliance Pack */}
+        {activeTab === "compliance" && (
+          <section
+            data-testid="super-admin-compliance-panel"
+            aria-label="التوسع الوطني والامتثال (SDAIA/NCA/SAIP)"
+            className="space-y-6"
+          >
+            {/* Top Toolbar: Numeral Toggle & PDF Export */}
+            <div className="flex flex-col gap-3 rounded-3xl border border-[#C8A24B]/45 bg-gradient-to-l from-[#063330] via-[#0A4A38] to-[#0D5C46] p-5 text-white shadow-sm sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F3DFA2]/40 bg-white/10 px-3 py-1 text-[11px] font-extrabold text-[#F3DFA2]">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>SDAIA PDPL · NCA ECC/CCC · SAIP / MoE · v8.3-S18</span>
+                </span>
+                <h2
+                  className="mt-2 text-lg font-black text-white dark:text-white sm:text-xl"
+                  style={{ fontFamily: "'Tajawal', sans-serif" }}
+                >
+                  التوسع الوطني والامتثال التنظيمي السعودي
+                </h2>
+                <p className="mt-1 text-xs leading-6 text-emerald-100/90 dark:text-emerald-100/90">
+                  مراقبة محوّلات التوسع السحابي، اختبار حمل ذروة أسبوع فارس لـ{" "}
+                  {formatNumeralString("500", numeralMode)} معلم متزامن، ومصفوفة{" "}
+                  {formatNumeralString("18", numeralMode)} ضابطاً تنظيمياً مع تصدير حزمة الامتثال
+                  بصيغة PDF تجارية مستقلة.
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+                <NumeralModeToggle value={numeralMode} onChange={setNumeralMode} tone="dark" />
+                <button
+                  type="button"
+                  data-testid="export-compliance-pack-pdf-btn"
+                  disabled={exportCompliancePdfMutation.isPending}
+                  onClick={() => exportCompliancePdfMutation.mutate({})}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#F3DFA2] px-4 py-2 text-xs font-black text-[#063330] shadow-xs transition hover:bg-[#f7e8b9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60"
+                >
+                  {exportCompliancePdfMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>تصدير حزمة الامتثال PDF</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Row 1: National Scale Adapters Status + 500-Teacher Faris-Week Load Simulation */}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {/* Adapters Card */}
+              <div
+                data-testid="national-scale-adapters-card"
+                className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-5"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-base font-black text-slate-950">
+                      <Server className="h-4 w-4 text-[#0D5C46]" aria-hidden="true" />
+                      <span>حالة محوّلات التوسع الوطني</span>
+                    </h3>
+                    {adapterStatusQuery.data && (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                          adapterStatusQuery.data.multiReplicaReady
+                            ? "bg-emerald-100 text-emerald-900"
+                            : "bg-amber-100 text-amber-900"
+                        }`}
+                      >
+                        {adapterStatusQuery.data.multiReplicaReady
+                          ? "جاهز للنسخ المتعددة"
+                          : "وضع البديل المحلي الآمن"}
+                      </span>
+                    )}
+                  </div>
+
+                  {adapterStatusQuery.isLoading ? (
+                    <div className="mt-4 flex items-center gap-2 text-xs text-slate-500">
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      جارٍ فحص حالة المحوّلات...
+                    </div>
+                  ) : adapterStatusQuery.data ? (
+                    <div className="mt-4 space-y-3">
+                      {/* VectorIndexAdapter */}
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                            <Database className="h-3.5 w-3.5 text-[#0D5C46]" aria-hidden="true" />
+                            VectorIndexAdapter
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <code
+                              dir="ltr"
+                              className="rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white"
+                            >
+                              {adapterStatusQuery.data.vectorBackend}
+                            </code>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                adapterStatusQuery.data.vectorHealthy
+                                  ? "bg-emerald-100 text-emerald-900"
+                                  : "bg-rose-100 text-rose-900"
+                              }`}
+                            >
+                              {adapterStatusQuery.data.vectorHealthy ? "سليم" : "متوقف"}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-slate-600">
+                          الوثائق المفهرسة حالياً:{" "}
+                          <strong className="tabular-nums text-slate-900">
+                            {formatNumeralString(
+                              String(adapterStatusQuery.data.indexedDocumentsCount),
+                              numeralMode,
+                            )}
+                          </strong>
+                        </p>
+                      </div>
+
+                      {/* CacheAdapter */}
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                            <Gauge className="h-3.5 w-3.5 text-[#0D5C46]" aria-hidden="true" />
+                            CacheAdapter
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <code
+                              dir="ltr"
+                              className="rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white"
+                            >
+                              {adapterStatusQuery.data.cacheBackend}
+                            </code>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                adapterStatusQuery.data.cacheHealthy
+                                  ? "bg-emerald-100 text-emerald-900"
+                                  : "bg-rose-100 text-rose-900"
+                              }`}
+                            >
+                              {adapterStatusQuery.data.cacheHealthy ? "سليم" : "متوقف"}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-slate-600">
+                          عناصر الذاكرة المؤقتة النشطة:{" "}
+                          <strong className="tabular-nums text-slate-900">
+                            {formatNumeralString(
+                              String(adapterStatusQuery.data.cacheEntriesCount),
+                              numeralMode,
+                            )}
+                          </strong>
+                        </p>
+                      </div>
+
+                      <p className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-3 text-xs leading-6 text-emerald-950">
+                        {adapterStatusQuery.data.notesAr}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              {/* 500-Teacher Faris-Week Load Simulation Card */}
+              <div
+                data-testid="faris-load-simulation-card"
+                className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-7"
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <h3 className="text-base font-black text-slate-950">
+                      محاكاة حمل ذروة أسبوع فارس ({formatNumeralString("500", numeralMode)} معلم
+                      متزامن)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      اختبار ضغط حي لعزل المدارس في البحث المتجه، حدود المعدل المحدودة (LRU)،
+                      وطابور PDF المحكوم دون أي تسرب عابر للمدارس أو انهيار للذاكرة (OOM).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="run-faris-load-btn"
+                    disabled={runFarisLoadMutation.isPending}
+                    onClick={() =>
+                      runFarisLoadMutation.mutate({ teacherCount: 500, schoolCount: 10 })
+                    }
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0D5C46] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#094735] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] disabled:opacity-60"
+                  >
+                    {runFarisLoadMutation.isPending ? (
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {runFarisLoadMutation.isPending
+                        ? "جارٍ تشغيل محاكاة 500 معلم..."
+                        : "تشغيل اختبار حمل أسبوع فارس (500 معلم)"}
+                    </span>
+                  </button>
+                </div>
+
+                {farisLoadReport ? (
+                  <div data-testid="faris-load-results" className="mt-4 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        data-testid="faris-load-passed-badge"
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-black ${
+                          farisLoadReport.passedAllGates
+                            ? "bg-emerald-100 text-emerald-900"
+                            : "bg-amber-100 text-amber-900"
+                        }`}
+                      >
+                        <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {farisLoadReport.passedAllGates
+                            ? "اجتاز جميع بوابات التوسع"
+                            : "يحتاج مراجعة بعض البوابات"}
+                        </span>
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        نُفّذ في: {formatDateShort(farisLoadReport.executedAtIso)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+                        <p className="text-[11px] font-bold text-slate-500">المعلمون المحاكون</p>
+                        <p
+                          data-testid="faris-metric-teachers"
+                          className="mt-1 text-lg font-black text-slate-950 tabular-nums"
+                        >
+                          {formatNumeralString(
+                            String(farisLoadReport.teachersSimulated),
+                            numeralMode,
+                          )}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+                        <p className="text-[11px] font-bold text-slate-500">الاستجابة P95</p>
+                        <p
+                          data-testid="faris-metric-p95"
+                          className="mt-1 text-lg font-black text-[#0D5C46] tabular-nums"
+                        >
+                          {formatNumeralString(`${farisLoadReport.p95Ms} ms`, numeralMode)}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+                        <p className="text-[11px] font-bold text-slate-500">ذروة الذاكرة</p>
+                        <p
+                          data-testid="faris-metric-heap"
+                          className="mt-1 text-lg font-black text-slate-950 tabular-nums"
+                        >
+                          {formatNumeralString(`${farisLoadReport.heapPeakMb} MB`, numeralMode)}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3">
+                        <p className="text-[11px] font-bold text-emerald-900">أحداث OOM</p>
+                        <p
+                          data-testid="faris-metric-oom"
+                          className="mt-1 text-lg font-black text-emerald-900 tabular-nums"
+                        >
+                          {formatNumeralString(String(farisLoadReport.oomEvents), numeralMode)}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3">
+                        <p className="text-[11px] font-bold text-emerald-900">تسرب عابر للمدارس</p>
+                        <p
+                          data-testid="faris-metric-leaks"
+                          className="mt-1 text-lg font-black text-emerald-900 tabular-nums"
+                        >
+                          {formatNumeralString(
+                            String(farisLoadReport.crossSchoolLeaks),
+                            numeralMode,
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 text-[11px] text-slate-600">
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-bold">
+                        العمليات الناجحة:{" "}
+                        {formatNumeralString(
+                          `${farisLoadReport.succeededOperations}/${farisLoadReport.totalOperations}`,
+                          numeralMode,
+                        )}
+                      </span>
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-bold">
+                        استعلامات البحث المتجه:{" "}
+                        {formatNumeralString(
+                          String(farisLoadReport.vectorQueriesCompleted),
+                          numeralMode,
+                        )}
+                      </span>
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-bold">
+                        مهام PDF مكتملة:{" "}
+                        {formatNumeralString(
+                          String(farisLoadReport.pdfQueueCompleted),
+                          numeralMode,
+                        )}
+                      </span>
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-bold">
+                        ضغط خلفي محكوم (Backpressure):{" "}
+                        {formatNumeralString(
+                          String(farisLoadReport.pdfQueueRejectedBackpressure),
+                          numeralMode,
+                        )}
+                      </span>
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-bold">
+                        P50 / P99:{" "}
+                        {formatNumeralString(
+                          `${farisLoadReport.p50Ms} / ${farisLoadReport.p99Ms} ms`,
+                          numeralMode,
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center text-xs text-slate-600">
+                    اضغط على «تشغيل اختبار حمل أسبوع فارس (500 معلم)» لقياس الأداء الحقيقي وزمن
+                    الاستجابة P95 وذروة الذاكرة والتحقق من صفر تسرب بين المدارس.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Row 2: 18-Control SDAIA PDPL / NCA ECC / SAIP Compliance Matrix */}
+            <div
+              data-testid="compliance-matrix-section"
+              className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs"
+            >
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-slate-950">
+                    مصفوفة الامتثال التنظيمي (
+                    {formatNumeralString(
+                      String(complianceSummary?.totalControls ?? 18),
+                      numeralMode,
+                    )}{" "}
+                    ضابطاً — SDAIA PDPL · NCA ECC · SAIP)
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    كل ضابط مربوط بمرجع الكود الفعلي ويمكن تحديث حالة الاعتماد والملاحظات التنظيمية
+                    مباشرة مع حفظها في قاعدة البيانات.
+                  </p>
+                </div>
+
+                {complianceSummary && (
+                  <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5">
+                    <div>
+                      <p className="text-[11px] font-bold text-emerald-900">الجاهزية الإجمالية</p>
+                      <p
+                        data-testid="compliance-overall-readiness"
+                        className="text-xl font-black text-[#0D5C46] tabular-nums"
+                      >
+                        {formatNumeralString(
+                          `${complianceSummary.readinessPercent}%`,
+                          numeralMode,
+                        )}
+                      </p>
+                    </div>
+                    <div className="border-r border-emerald-200 pr-3 text-[11px] text-emerald-950">
+                      <p>
+                        مُتحقق:{" "}
+                        <strong>
+                          {formatNumeralString(
+                            String(complianceSummary.verifiedCount),
+                            numeralMode,
+                          )}
+                        </strong>
+                      </p>
+                      <p>
+                        قيد المراجعة:{" "}
+                        <strong>
+                          {formatNumeralString(
+                            String(complianceSummary.inReviewCount),
+                            numeralMode,
+                          )}
+                        </strong>
+                      </p>
+                      <p>
+                        إجراء خارجي:{" "}
+                        <strong>
+                          {formatNumeralString(
+                            String(complianceSummary.pendingExternalCount),
+                            numeralMode,
+                          )}
+                        </strong>
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3 Pillar Readiness Cards */}
+              {complianceSummary && (
+                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {complianceSummary.pillars.map((pillar) => (
+                    <div
+                      key={pillar.pillar}
+                      className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-900">
+                          {pillar.labelAr}
+                        </span>
+                        <span className="rounded-full bg-[#0D5C46] px-2.5 py-0.5 text-[11px] font-black text-white tabular-nums">
+                          {formatNumeralString(`${pillar.readinessPercent}%`, numeralMode)}
+                        </span>
+                      </div>
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-[#0D5C46] transition-all"
+                          style={{ width: `${pillar.readinessPercent}%` }}
+                        />
+                      </div>
+                      <p className="mt-2 text-[11px] text-slate-600">
+                        مُتحقق{" "}
+                        {formatNumeralString(`${pillar.verified}/${pillar.total}`, numeralMode)} ·
+                        مراجعة {formatNumeralString(String(pillar.inReview), numeralMode)} · خارجي{" "}
+                        {formatNumeralString(String(pillar.pendingExternal), numeralMode)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Pillar Filter Pills */}
+              <div
+                role="group"
+                aria-label="تصفية ضوابط الامتثال حسب المحور"
+                className="mt-4 flex flex-wrap gap-2"
+              >
+                <button
+                  type="button"
+                  data-testid="compliance-filter-all"
+                  aria-pressed={compliancePillarFilter === "all"}
+                  onClick={() => setCompliancePillarFilter("all")}
+                  className={`min-h-10 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                    compliancePillarFilter === "all"
+                      ? "bg-[#0D5C46] text-white shadow-2xs"
+                      : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  جميع الضوابط (
+                  {formatNumeralString(
+                    String(complianceSummary?.totalControls ?? 18),
+                    numeralMode,
+                  )}
+                  )
+                </button>
+                {COMPLIANCE_PILLARS.map((pillar) => {
+                  const selected = compliancePillarFilter === pillar;
+                  return (
+                    <button
+                      key={pillar}
+                      type="button"
+                      data-testid={`compliance-filter-${pillar}`}
+                      aria-pressed={selected}
+                      onClick={() => setCompliancePillarFilter(pillar)}
+                      className={`min-h-10 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                        selected
+                          ? "bg-[#0D5C46] text-white shadow-2xs"
+                          : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {COMPLIANCE_PILLAR_LABELS_AR[pillar]}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 18-Control Table with Inline Attestation Save */}
+              {complianceSummaryQuery.isLoading ? (
+                <div className="mt-5 flex items-center justify-center gap-2 py-8 text-xs font-bold text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  جارٍ تحميل مصفوفة الامتثال التنظيمي...
+                </div>
+              ) : (
+                <div className="mt-5 space-y-3">
+                  {filteredComplianceControls.map((ctrl) => {
+                    const currentStatus = draftControlStatus[ctrl.controlId] ?? ctrl.status;
+                    const currentEvidence =
+                      draftControlEvidence[ctrl.controlId] ?? ctrl.evidenceRef;
+                    const currentNotes =
+                      draftControlNotes[ctrl.controlId] ?? ctrl.notesAr ?? "";
+                    const isSaving =
+                      updateAttestationMutation.isPending &&
+                      savingControlId === ctrl.controlId;
+
+                    return (
+                      <div
+                        key={ctrl.controlId}
+                        data-testid={`compliance-control-${ctrl.controlId}`}
+                        className="rounded-2xl border border-slate-200/90 bg-slate-50/50 p-4"
+                      >
+                        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <code
+                                dir="ltr"
+                                className="rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white"
+                              >
+                                {ctrl.codeLabel}
+                              </code>
+                              <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">
+                                {COMPLIANCE_PILLAR_LABELS_AR[ctrl.pillar]}
+                              </span>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                                  ctrl.status === "verified"
+                                    ? "bg-emerald-100 text-emerald-900"
+                                    : ctrl.status === "in_review"
+                                      ? "bg-sky-100 text-sky-900"
+                                      : "bg-amber-100 text-amber-900"
+                                }`}
+                              >
+                                {COMPLIANCE_STATUS_LABELS_AR[ctrl.status]}
+                              </span>
+                            </div>
+
+                            <h4 className="mt-2 text-sm font-black text-slate-950">
+                              {ctrl.titleAr}
+                            </h4>
+                            <p className="mt-1 text-xs leading-6 text-slate-700">
+                              {ctrl.descriptionAr}
+                            </p>
+                            {ctrl.ownerActionAr && (
+                              <p className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] font-bold text-amber-950">
+                                إجراء خارجي مطلوب من المالك: {ctrl.ownerActionAr}
+                              </p>
+                            )}
+                            <p className="mt-1.5 text-[11px] text-slate-500">
+                              الدليل البرمجي المرجعي:{" "}
+                              <code dir="ltr" className="font-mono font-bold text-slate-800">
+                                {ctrl.evidenceAnchor}
+                              </code>
+                              {ctrl.updatedAt ? ` · آخر تحديث: ${formatDateShort(ctrl.updatedAt)}` : ""}
+                            </p>
+                          </div>
+
+                          {/* Inline Attestation Controls */}
+                          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:w-[400px] lg:shrink-0">
+                            <select
+                              aria-label={`حالة الضابط ${ctrl.controlId}`}
+                              value={currentStatus}
+                              onChange={(e) =>
+                                setDraftControlStatus((prev) => ({
+                                  ...prev,
+                                  [ctrl.controlId]: e.target.value as ComplianceStatus,
+                                }))
+                              }
+                              className="min-h-10 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900"
+                            >
+                              {COMPLIANCE_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {COMPLIANCE_STATUS_LABELS_AR[st]}
+                                </option>
+                              ))}
+                            </select>
+
+                            <input
+                              type="text"
+                              dir="ltr"
+                              aria-label={`مرجع دليل الضابط ${ctrl.controlId}`}
+                              value={currentEvidence}
+                              onChange={(e) =>
+                                setDraftControlEvidence((prev) => ({
+                                  ...prev,
+                                  [ctrl.controlId]: e.target.value,
+                                }))
+                              }
+                              placeholder="مرجع الدليل (مثال: server/...)"
+                              className="min-h-10 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900"
+                            />
+
+                            <input
+                              type="text"
+                              aria-label={`ملاحظات اعتماد الضابط ${ctrl.controlId}`}
+                              value={currentNotes}
+                              onChange={(e) =>
+                                setDraftControlNotes((prev) => ({
+                                  ...prev,
+                                  [ctrl.controlId]: e.target.value,
+                                }))
+                              }
+                              placeholder="ملاحظة المراجع أو رقم الوثيقة..."
+                              className="min-h-10 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 sm:col-span-2"
+                            />
+
+                            <button
+                              type="button"
+                              data-testid={`save-attestation-btn-${ctrl.controlId}`}
+                              disabled={isSaving}
+                              onClick={() => {
+                                setSavingControlId(ctrl.controlId);
+                                const cleanEvidence = currentEvidence.trim();
+                                updateAttestationMutation.mutate({
+                                  controlId: ctrl.controlId,
+                                  status: currentStatus,
+                                  evidenceRef:
+                                    cleanEvidence.length >= 2
+                                      ? cleanEvidence
+                                      : ctrl.evidenceAnchor,
+                                  notesAr: currentNotes.trim() || null,
+                                });
+                              }}
+                              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-[#0D5C46] px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-[#094735] disabled:opacity-60 sm:col-span-2"
+                            >
+                              {isSaving ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                              <span>حفظ الاعتماد</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </section>
         )}
       </div>

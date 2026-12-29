@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Building2, CalendarDays, Download, Loader2, LogOut, Plus, Puzzle, ShieldCheck, UserRound } from "lucide-react";
+import { Building2, CalendarDays, Download, KeyRound, Loader2, LogOut, Plus, Puzzle, ShieldCheck, UserRound } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
 import SharedDeviceSessionBanner from "@/components/SharedDeviceSessionBanner";
@@ -39,7 +39,7 @@ import { ROLE_PACK_LIST, type AcceptedRolePackId } from "@shared/role-pack-regis
 type Role = "owner" | "admin" | "reviewer" | "member";
 const roleLabels: Record<Role, string> = { owner: "مالك", admin: "مدير", reviewer: "مراجع", member: "عضو" };
 const statusLabels = { active: "نشط", invited: "دعوة بانتظار القبول", suspended: "موقوف", left: "عضوية مسحوبة" };
-const field = "mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm";
+const field = "mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100";
 const button = "rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50";
 
 type LegacyImportStatus = "none" | "available" | "importing" | "imported" | "preserved" | "error";
@@ -672,14 +672,14 @@ export default function AccountHub() {
       setProfileSaveError("تعذّر حفظ التفضيلات في خزنة الجهاز الآن. أعد المحاولة.");
     }
   };
-  if (!user) return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24"><AppSidebar currentPath={location} /><main className="px-4 py-8 lg:mr-72"><h1 className="mr-12 text-3xl font-black text-slate-950 lg:mr-0">الحساب والمدرسة</h1>{authLoading ? <Loader2 aria-label="جارٍ التحميل" className="mt-6 animate-spin" /> : <a href={getLoginUrl()} className="mt-6 inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}</main></div>;
-  return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24 lg:pb-8">
+  if (!user) return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24 dark:bg-slate-950 dark:text-slate-100"><AppSidebar currentPath={location} /><main className="px-4 py-8 lg:mr-72"><h1 className="mr-12 text-3xl font-black text-slate-950 dark:text-slate-100 lg:mr-0">الحساب والمدرسة</h1>{authLoading ? <Loader2 aria-label="جارٍ التحميل" className="mt-6 animate-spin" /> : <a href={getLoginUrl()} className="mt-6 inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}</main></div>;
+  return <div dir="rtl" className="min-h-screen bg-slate-50 pb-24 dark:bg-slate-950 dark:text-slate-100 lg:pb-8">
     <AppSidebar currentPath={location} />
     <main className="lg:mr-72"><div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
-      <header className="mr-12 lg:mr-0"><p className="text-xs font-bold text-teal-700">الهوية والملكية</p><h1 className="mt-2 text-3xl font-black text-slate-950">الحساب والمدرسة</h1><p className="mt-3 text-sm leading-7 text-slate-500">عضويات واضحة وسنوات دراسية مستقلة تحفظ أعمال كل عام في سياقها.</p></header>
-      {user ? <div><button type="button" disabled={authLoading} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50" onClick={() => { setLogoutError(""); void logout().catch(() => setLogoutError("تعذر إنهاء الجلسة الآن. أعد المحاولة حتى يكتمل تسجيل الخروج.")); }}><LogOut className="h-4 w-4" />تسجيل الخروج</button>{logoutError && <p role="alert" className="mt-2 text-sm text-red-700">{logoutError}</p>}</div> : !authLoading && <a href={getLoginUrl()} className="inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}
+      <header className="mr-12 lg:mr-0"><p className="text-xs font-bold text-teal-700 dark:text-teal-400">الهوية والملكية</p><h1 className="mt-2 text-3xl font-black text-slate-950 dark:text-slate-100">الحساب والمدرسة</h1><p className="mt-3 text-sm leading-7 text-slate-500 dark:text-slate-400">عضويات واضحة وسنوات دراسية مستقلة تحفظ أعمال كل عام في سياقها.</p></header>
+      {user ? <div><button type="button" disabled={authLoading} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800" onClick={() => { setLogoutError(""); void logout().catch(() => setLogoutError("تعذر إنهاء الجلسة الآن. أعد المحاولة حتى يكتمل تسجيل الخروج.")); }}><LogOut className="h-4 w-4" />تسجيل الخروج</button>{logoutError && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-400">{logoutError}</p>}</div> : !authLoading && <a href={getLoginUrl()} className="inline-flex rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">تسجيل الدخول</a>}
       <SharedDeviceSessionBanner userId={user.id} onLogout={logout} />
-      {legacyImportStatus !== "none" && legacyImportStatus !== "imported" && <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5" aria-live="polite"><h2 className="font-bold text-amber-950">نسخة محلية قديمة متاحة</h2><p className="mt-2 text-sm leading-7 text-amber-900">لا ننسب هذه النسخة تلقائيًا لأي حساب ولا نعرض محتواها قبل موافقتك. إذا كانت تخص هذا الحساب، يمكنك نسخها إلى الخزنة المشفرة المرتبطة بجلسة الدخول. تبقى النسخة الأصلية حتى ينجح الحفظ.</p>{legacyImportStatus === "available" && <button type="button" className={`${button} mt-3 bg-amber-800`} onClick={() => setConfirmLegacyImportOpen(true)}>مراجعة واستيراد النسخة بموافقتي</button>}{legacyImportStatus === "importing" && <p role="status" className="mt-3 text-sm">جارٍ حفظ النسخة المشفرة بأمان...</p>}{legacyImportStatus === "preserved" && <p role="status" className="mt-3 text-sm">حُفظت النسخة المشفرة، وتعذر حذف الأصل؛ بقي الأصل دون حذف صامت.</p>}{legacyImportStatus === "error" && <p role="alert" className="mt-3 text-sm text-red-800">{legacyImportError || "تعذر الاستيراد؛ بقيت النسخة القديمة دون تغيير."}</p>}</section>}
+      {legacyImportStatus !== "none" && legacyImportStatus !== "imported" && <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-800/60 dark:bg-amber-950/40" aria-live="polite"><h2 className="font-bold text-amber-950 dark:text-amber-200">نسخة محلية قديمة متاحة</h2><p className="mt-2 text-sm leading-7 text-amber-900 dark:text-amber-100/90">لا ننسب هذه النسخة تلقائيًا لأي حساب ولا نعرض محتواها قبل موافقتك. إذا كانت تخص هذا الحساب، يمكنك نسخها إلى الخزنة المشفرة المرتبطة بجلسة الدخول. تبقى النسخة الأصلية حتى ينجح الحفظ.</p>{legacyImportStatus === "available" && <button type="button" className={`${button} mt-3 bg-amber-800`} onClick={() => setConfirmLegacyImportOpen(true)}>مراجعة واستيراد النسخة بموافقتي</button>}{legacyImportStatus === "importing" && <p role="status" className="mt-3 text-sm">جارٍ حفظ النسخة المشفرة بأمان...</p>}{legacyImportStatus === "preserved" && <p role="status" className="mt-3 text-sm">حُفظت النسخة المشفرة، وتعذر حذف الأصل؛ بقي الأصل دون حذف صامت.</p>}{legacyImportStatus === "error" && <p role="alert" className="mt-3 text-sm text-red-800 dark:text-red-400">{legacyImportError || "تعذر الاستيراد؛ بقيت النسخة القديمة دون تغيير."}</p>}</section>}
       <AlertDialog open={confirmLegacyImportOpen} onOpenChange={setConfirmLegacyImportOpen}>
         <AlertDialogContent dir="rtl">
           <AlertDialogHeader className="text-right sm:text-right">
@@ -697,16 +697,19 @@ export default function AccountHub() {
         </AlertDialogContent>
       </AlertDialog>
       {overview.isLoading && <Loader2 aria-label="جارٍ التحميل" className="animate-spin" />}
-      {overview.error && <p role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">تعذر تحميل الحساب. سجل الدخول ثم أعد المحاولة.</p>}
+      {overview.error && <p role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">تعذر تحميل الحساب. سجل الدخول ثم أعد المحاولة.</p>}
       {overview.data && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <section
+          data-testid="account-profile-card"
+          className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/90"
+        >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <UserRound className="h-7 w-7 text-teal-700" />
+              <UserRound className="h-7 w-7 text-teal-700 dark:text-teal-400" />
               <div>
-                <h2 className="font-bold">{overview.data.user.name || "حسابي"}</h2>
-                <p className="mt-1 text-sm text-slate-600">معرّف حسابك: <strong>{overview.data.user.id}</strong></p>
-                {overview.data.user.email && <p className="mt-1 text-xs text-slate-500" dir="ltr">{overview.data.user.email}</p>}
+                <h2 className="font-bold text-slate-950 dark:text-slate-100">{overview.data.user.name || "حسابي"}</h2>
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">معرّف حسابك: <strong className="text-slate-900 dark:text-slate-100">{overview.data.user.id}</strong></p>
+                {overview.data.user.email && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400" dir="ltr">{overview.data.user.email}</p>}
               </div>
             </div>
             <button
@@ -716,22 +719,22 @@ export default function AccountHub() {
                 setExportSavedNotice(false);
                 exportMyData.mutate();
               }}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 disabled:opacity-50 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-900/60"
             >
               {exportMyData.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               تصدير نسخة كاملة من بياناتي الشخصية (JSON)
             </button>
           </div>
           {exportSavedNotice && !exportMyData.error && (
-            <p role="status" className="mt-2 text-xs font-semibold text-teal-800">تم تجهيز وتنزيل حزمة بياناتك الشخصية (JSON) بنجاح.</p>
+            <p role="status" className="mt-2 text-xs font-semibold text-teal-800 dark:text-teal-300">تم تجهيز وتنزيل حزمة بياناتك الشخصية (JSON) بنجاح.</p>
           )}
-          {exportMyData.error && <p role="alert" className="mt-2 text-xs text-red-700">{exportMyData.error.message}</p>}
+          {exportMyData.error && <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-400">{exportMyData.error.message}</p>}
         </section>
       )}
       <section
         data-testid="account-privacy-center-card"
         aria-labelledby="account-privacy-center-heading"
-        className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5"
+        className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5 dark:border-emerald-800/60 dark:bg-emerald-950/40"
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -739,10 +742,10 @@ export default function AccountHub() {
               <ShieldCheck className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <h2 id="account-privacy-center-heading" className="font-bold text-slate-950">
+              <h2 id="account-privacy-center-heading" className="font-bold text-slate-950 dark:text-slate-100">
                 مركز الخصوصية وحقوق البيانات (PDPL)
               </h2>
-              <p className="mt-1 text-xs leading-6 text-slate-600">
+              <p className="mt-1 text-xs leading-6 text-slate-600 dark:text-slate-300">
                 تصدير بياناتك الشخصية بصيغة JSON أو ZIP، وإدارة طلب حذف الحساب بمهلة تراجع 30 يومًا، ومراجعة حقوقك النظامية.
               </p>
             </div>
@@ -762,15 +765,15 @@ export default function AccountHub() {
         aria-label="بوابة الفوترة وتأسيس المدرسة وحوكمة الذكاء الاصطناعي"
         className="grid gap-4 md:grid-cols-3"
       >
-        <article className="flex flex-col justify-between rounded-2xl border border-[#C8A24B]/50 bg-gradient-to-l from-[#FFFDF7] to-white p-5 shadow-xs">
+        <article className="flex flex-col justify-between rounded-2xl border border-[#C8A24B]/50 bg-gradient-to-l from-[#FFFDF7] to-white p-5 shadow-xs dark:border-amber-700/50 dark:from-slate-900 dark:to-slate-900/90">
           <div>
             <span className="inline-flex rounded-full bg-[#063330] px-2.5 py-0.5 text-[10px] font-extrabold text-[#F3DFA2]">
               الفوترة و ZATCA · أرشيف فارس
             </span>
-            <h2 className="mt-2 text-sm font-black text-[#063330]">
+            <h2 className="mt-2 text-sm font-black text-[#063330] dark:text-slate-100">
               الاشتراكات والفواتير الضريبية
             </h2>
-            <p className="mt-1 text-xs leading-6 text-slate-600">
+            <p className="mt-1 text-xs leading-6 text-slate-600 dark:text-slate-300">
               إدارة اشتراكك، مهلة السماح 21 يومًا، أرشيف شواهد فارس الدائم، الدفع عبر ميسّر وتمارا وأمر الشراء، وتنزيل فواتير ZATCA PDF.
             </p>
           </div>
@@ -783,43 +786,43 @@ export default function AccountHub() {
           </Link>
         </article>
 
-        <article className="flex flex-col justify-between rounded-2xl border border-[#B7CEB8]/80 bg-white p-5 shadow-xs">
+        <article className="flex flex-col justify-between rounded-2xl border border-[#B7CEB8]/80 bg-white p-5 shadow-xs dark:border-slate-700 dark:bg-slate-900/90">
           <div>
-            <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
+            <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
               6 خطوات · 30 دقيقة
             </span>
-            <h2 className="mt-2 text-sm font-black text-[#063330]">
+            <h2 className="mt-2 text-sm font-black text-[#063330] dark:text-slate-100">
               معالج تأسيس المدرسة في 30 دقيقة
             </h2>
-            <p className="mt-1 text-xs leading-6 text-slate-600">
+            <p className="mt-1 text-xs leading-6 text-slate-600 dark:text-slate-300">
               خطوات مرشدة لتفعيل ملف المدرسة، الأدوار الـ 18، التوقيت والأذان، حملة الصحة QR، سياسة PDPL، وخط الأساس ETEC.
             </p>
           </div>
           <Link
             href="/account/setup-wizard"
             data-testid="account-setup-wizard-card-link"
-            className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl border border-[#0D5C46] bg-[#F4FBF7] px-4 py-2 text-xs font-extrabold text-[#063330] transition hover:bg-emerald-50"
+            className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl border border-[#0D5C46] bg-[#F4FBF7] px-4 py-2 text-xs font-extrabold text-[#063330] transition hover:bg-emerald-50 dark:border-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-200 dark:hover:bg-emerald-900/60"
           >
             بدء معالج التأسيس
           </Link>
         </article>
 
-        <article className="flex flex-col justify-between rounded-2xl border border-[#B7CEB8]/80 bg-white p-5 shadow-xs">
+        <article className="flex flex-col justify-between rounded-2xl border border-[#B7CEB8]/80 bg-white p-5 shadow-xs dark:border-slate-700 dark:bg-slate-900/90">
           <div>
-            <span className="inline-flex rounded-full border border-[#C8A24B]/50 bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-extrabold text-[#3F2E05]">
+            <span className="inline-flex rounded-full border border-[#C8A24B]/50 bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-extrabold text-[#3F2E05] dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-200">
               Drive RAG · PDPL · S-03..S-06
             </span>
-            <h2 className="mt-2 text-sm font-black text-[#063330]">
+            <h2 className="mt-2 text-sm font-black text-[#063330] dark:text-slate-100">
               المعرفة الذكية وحوكمة البيانات
             </h2>
-            <p className="mt-1 text-xs leading-6 text-slate-600">
+            <p className="mt-1 text-xs leading-6 text-slate-600 dark:text-slate-300">
               مخازن المعرفة الأربعة، فحص التنقيح المحلي وطمس الوجوه، خيار AI Opt-Out ووضع الإجازة، والتصدير الكامل والإتلاف التشفيري.
             </p>
           </div>
           <Link
             href="/support/ai-knowledge"
             data-testid="account-ai-knowledge-card-link"
-            className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl border border-[#C8A24B] bg-[#FFFBEB] px-4 py-2 text-xs font-extrabold text-[#3F2E05] transition hover:bg-[#FEF3C7]"
+            className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl border border-[#C8A24B] bg-[#FFFBEB] px-4 py-2 text-xs font-extrabold text-[#3F2E05] transition hover:bg-[#FEF3C7] dark:border-amber-600/70 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-900/60"
           >
             فتح المعرفة والحوكمة
           </Link>
@@ -860,18 +863,54 @@ export default function AccountHub() {
           </Link>
         </div>
       </section>
-      <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-label="تفضيلات الصياغة والتعبئة الافتراضية">
+      <section
+        data-testid="account-card-security"
+        aria-labelledby="account-security-passkeys-heading"
+        className="rounded-2xl border border-[#C8A24B]/45 bg-white p-5 shadow-xs dark:border-slate-700 dark:bg-slate-900"
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#0D5C46]/25 bg-[#0D5C46] text-[#F3DFA2]">
+              <KeyRound className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <span className="inline-flex rounded-full border border-[#C8A24B]/50 bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-extrabold text-[#3F2E05] dark:border-amber-700/50 dark:bg-amber-950/50 dark:text-amber-200">
+                WebAuthn · FIDO2 · ES256 · بدون كلمات مرور
+              </span>
+              <h2
+                id="account-security-passkeys-heading"
+                className="mt-2 text-base font-black text-slate-950 dark:text-white"
+              >
+                أمان الحساب ومفاتيح المرور (Passkeys)
+              </h2>
+              <p className="mt-1 text-xs leading-6 text-slate-600 dark:text-slate-300">
+                سجّل الدخول ببصمة الوجه أو الإصبع أو مفتاح أمان مشفّر (P-256) مقاوم للتصيد الاحتيالي،
+                مع إدارة فورية للمفاتيح النشطة وإلغائها بضغطة واحدة وفق ضوابط NCA ECC.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/account/security"
+            data-testid="account-security-card-link"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0D5C46] px-4 py-2.5 text-xs font-black text-white transition hover:bg-[#094736] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D5C46]"
+          >
+            <KeyRound className="h-4 w-4" aria-hidden="true" />
+            إدارة مفاتيح المرور والأمان
+          </Link>
+        </div>
+      </section>
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/90" aria-label="تفضيلات الصياغة والتعبئة الافتراضية">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-bold text-slate-950">الصياغة العربية والتعبئة الافتراضية للتقارير</h2>
-            <p className="mt-1 text-xs leading-6 text-slate-500">تُحفظ هذه التفضيلات في خزنة جهازك الخاصة وتُستخدم فقط عند الضغط على زر التعبئة الاختياري داخل المحرر.</p>
+            <h2 className="font-bold text-slate-950 dark:text-slate-100">الصياغة العربية والتعبئة الافتراضية للتقارير</h2>
+            <p className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">تُحفظ هذه التفضيلات في خزنة جهازك الخاصة وتُستخدم فقط عند الضغط على زر التعبئة الاختياري داخل المحرر.</p>
           </div>
-          <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
+          <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800 dark:bg-teal-950/60 dark:text-teal-200">
             {formatEducatorRoleLabel(activeRoleKey, activeGender)} · {formatBeneficiaryPlural(activeGender)}
           </span>
         </div>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label className="text-xs font-bold text-slate-700">
+          <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
             الصيغة اللغوية
             <select
               aria-label="الصيغة اللغوية العربية"
@@ -886,7 +925,7 @@ export default function AccountHub() {
               <option value="female">مؤنث (معلمة / الطالبات)</option>
             </select>
           </label>
-          <label className="text-xs font-bold text-slate-700">
+          <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
             الدور التربوي الافتراضي
             <select
               aria-label="الدور التربوي الافتراضي"
@@ -902,7 +941,7 @@ export default function AccountHub() {
               ))}
             </select>
           </label>
-          <label className="text-xs font-bold text-slate-700">
+          <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
             اسم مُعدّ التقرير الافتراضي
             <input
               aria-label="اسم معد التقرير الافتراضي"
@@ -916,7 +955,7 @@ export default function AccountHub() {
               className={field}
             />
           </label>
-          <label className="text-xs font-bold text-slate-700">
+          <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
             اسم {formatEducatorRoleLabel("principal", activeGender)} (اختياري)
             <input
               aria-label="اسم مدير أو مديرة المدرسة الافتراضي"
@@ -930,7 +969,7 @@ export default function AccountHub() {
             />
           </label>
         </div>
-        <label className="mt-4 block text-xs font-bold text-slate-700">
+        <label className="mt-4 block text-xs font-bold text-slate-700 dark:text-slate-300">
           ترويسة الجهة / المدرسة الافتراضية
           <textarea
             aria-label="ترويسة المدرسة الافتراضية"
@@ -944,36 +983,36 @@ export default function AccountHub() {
           />
         </label>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-slate-500">المسمى المعتمد للتعبئة: <strong>{formatEducatorRoleLabel(activeRoleKey, activeGender)}</strong> · الفئة المستفيدة: <strong>{formatBeneficiaryPlural(activeGender)}</strong></p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">المسمى المعتمد للتعبئة: <strong className="text-slate-800 dark:text-slate-200">{formatEducatorRoleLabel(activeRoleKey, activeGender)}</strong> · الفئة المستفيدة: <strong className="text-slate-800 dark:text-slate-200">{formatBeneficiaryPlural(activeGender)}</strong></p>
           <button
             type="button"
             onClick={() => void handleConfirmSaveLocalPreferences()}
-            className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100"
+            className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-900/60"
           >
             تأكيد حفظ التفضيلات محليًا
           </button>
         </div>
-        {profileSavedNotice && <p role="status" className="mt-2 text-xs font-semibold text-teal-800">تم حفظ تفضيلات الصياغة والتعبئة في خزنة جهازك.</p>}
-        {profileSaveError && <p role="alert" className="mt-2 text-xs font-semibold text-red-700">{profileSaveError}</p>}
+        {profileSavedNotice && <p role="status" className="mt-2 text-xs font-semibold text-teal-800 dark:text-teal-300">تم حفظ تفضيلات الصياغة والتعبئة في خزنة جهازك.</p>}
+        {profileSaveError && <p role="alert" className="mt-2 text-xs font-semibold text-red-700 dark:text-red-400">{profileSaveError}</p>}
       </section>
-      {overview.data?.schools.filter(s => s.status === "invited").map(school => <section key={school.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-5"><div><h2 className="font-bold">دعوة إلى {school.name}</h2><p className="mt-2 text-sm">الدور المقترح: {roleLabels[school.role]}</p></div><button className={button} disabled={accept.isPending} onClick={() => accept.mutate({ organizationId: school.id })}>قبول الدعوة</button></section>)}
-      {accept.error && <p role="alert" className="text-sm text-red-700">{accept.error.message}</p>}
-      {overview.data?.schools.filter(s => s.status === "active").map(school => <section key={school.id} className="rounded-2xl border border-slate-200 bg-white p-5"><div className="flex items-center gap-3"><Building2 className="h-7 w-7 text-teal-700" /><div><h2 className="font-bold">{school.name}</h2><p className="mt-1 text-xs text-slate-500">دورك: {roleLabels[school.role]}</p></div></div>{["owner", "admin"].includes(school.role) && <><SchoolReportIdentityForm school={school} /><SchoolMembers organizationId={school.id} owner={school.role === "owner"} /><SchoolAssignments organizationId={school.id} /></>}</section>)}
+      {overview.data?.schools.filter(s => s.status === "invited").map(school => <section key={school.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-5 dark:border-teal-800 dark:bg-teal-950/50"><div><h2 className="font-bold text-slate-950 dark:text-slate-100">دعوة إلى {school.name}</h2><p className="mt-2 text-sm text-slate-700 dark:text-slate-300">الدور المقترح: {roleLabels[school.role]}</p></div><button className={button} disabled={accept.isPending} onClick={() => accept.mutate({ organizationId: school.id })}>قبول الدعوة</button></section>)}
+      {accept.error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{accept.error.message}</p>}
+      {overview.data?.schools.filter(s => s.status === "active").map(school => <section key={school.id} className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/90"><div className="flex items-center gap-3"><Building2 className="h-7 w-7 text-teal-700 dark:text-teal-400" /><div><h2 className="font-bold text-slate-950 dark:text-slate-100">{school.name}</h2><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">دورك: {roleLabels[school.role]}</p></div></div>{["owner", "admin"].includes(school.role) && <><SchoolReportIdentityForm school={school} /><SchoolMembers organizationId={school.id} owner={school.role === "owner"} /><SchoolAssignments organizationId={school.id} /></>}</section>)}
       {overview.data && (myAssignments.data?.length ?? 0) > 0 && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5">
-          <h2 className="font-bold text-slate-900">تكليفاتي المدرسية</h2>
-          <p className="mt-1 text-xs text-slate-500">الأدوار والتكليفات المؤقتة المسندة لحسابك في المدارس النشطة.</p>
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/90">
+          <h2 className="font-bold text-slate-900 dark:text-slate-100">تكليفاتي المدرسية</h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">الأدوار والتكليفات المؤقتة المسندة لحسابك في المدارس النشطة.</p>
           <div className="mt-3 space-y-2">
             {myAssignments.data?.map(item => (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs">
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/80">
                 <div>
-                  <p className="font-bold text-slate-900">{item.rolePackTitleAr} {item.organizationName ? `· ${item.organizationName}` : ""}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-500">
+                  <p className="font-bold text-slate-900 dark:text-slate-100">{item.rolePackTitleAr} {item.organizationName ? `· ${item.organizationName}` : ""}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                     {item.decisionNumber ? `قرار ${item.decisionNumber} · ` : ""}
                     {String(item.startsAt).slice(0, 10)} ← {String(item.endsAt).slice(0, 10)}
                   </p>
                 </div>
-                <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold text-teal-800 border border-teal-200">
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold text-teal-800 border border-teal-200 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200">
                   {ASSIGNMENT_STATUS_LABELS[item.effectiveStatus ?? item.status] ?? item.status}
                 </span>
               </div>
@@ -981,15 +1020,15 @@ export default function AccountHub() {
           </div>
         </section>
       )}
-      {overview.data && <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="font-bold">إنشاء مساحة مدرسة</h2><p className="mt-2 text-xs leading-6 text-slate-500">ستصبح مالك المساحة، ويمكنك دعوة الحسابات وتوزيع الأدوار بعد إنشائها.</p><form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); createSchool.mutate({ name: schoolName }); }}><label className="flex-1 text-xs font-bold">اسم المدرسة<input aria-label="اسم المدرسة الجديدة" className={field} required minLength={2} maxLength={255} value={schoolName} onChange={e => setSchoolName(e.target.value)} /></label><button className={button} disabled={createSchool.isPending}>إنشاء المدرسة</button></form>{createSchool.error && <p role="alert" className="mt-3 text-sm text-red-700">{createSchool.error.message}</p>}</section>}
-      {overview.data && <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="flex items-center gap-2 font-bold"><CalendarDays className="h-5 w-5 text-teal-700" /> السنوات والفصول الدراسية</h2><p className="mt-2 text-xs leading-6 text-slate-500">أدخل تواريخ الميلادي وفق تقويمك الدراسي. تحفظ تسمية السنة والفصل مع العمل والنسخة التاريخية.</p>
-        <div className="mt-4 space-y-2">{years.data?.map(year => <div className="rounded-xl bg-slate-50 p-3" key={year.id}><p className="text-sm font-bold">{year.label} <span className="font-normal text-slate-500">· {year.ownerUserId ? "شخصي" : overview.data?.schools.find(s => s.id === year.organizationId)?.name}</span></p><p className="mt-1 text-xs text-slate-500">{year.terms.map(term => term.label).join(" · ")}</p></div>)}</div>
-        <form className="mt-5 space-y-4 border-t border-slate-100 pt-5" onSubmit={e => { e.preventDefault(); createYear.mutate({ ownerType: scope === "personal" ? "personal" : "organization", organizationId: scope === "personal" ? undefined : Number(scope), label: yearLabel, startsOn, endsOn, terms }); }}>
-          <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">المساحة<select aria-label="مساحة السنة الدراسية" value={scope} onChange={e => setScope(e.target.value)} className={field}><option value="personal">مساحتي الشخصية</option>{manageable.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label className="text-xs font-bold">اسم السنة<input aria-label="اسم السنة الدراسية" required minLength={2} maxLength={100} value={yearLabel} onChange={e => setYearLabel(e.target.value)} placeholder="مثال: 1448–1449هـ" className={field} /></label></div>
-          <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">بداية السنة<input aria-label="بداية السنة الدراسية" required type="date" value={startsOn} onChange={e => setStartsOn(e.target.value)} className={field} /></label><label className="text-xs font-bold">نهاية السنة<input aria-label="نهاية السنة الدراسية" required type="date" min={startsOn} value={endsOn} onChange={e => setEndsOn(e.target.value)} className={field} /></label></div>
-          {terms.map((term, index) => <fieldset key={index} className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-3"><legend className="text-xs font-bold">الفصل {index + 1}</legend>{(["label", "startsOn", "endsOn"] as const).map(key => <label key={key} className="text-xs">{key === "label" ? "اسم الفصل" : key === "startsOn" ? "البداية" : "النهاية"}<input aria-label={`الفصل ${index + 1} ${key}`} required type={key === "label" ? "text" : "date"} value={term[key]} onChange={e => setTerms(values => values.map((value, i) => i === index ? { ...value, [key]: e.target.value } : value))} className={field} /></label>)}</fieldset>)}
-          <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex gap-3">{terms.length < 3 && <button type="button" className="inline-flex items-center gap-1 text-xs font-bold text-teal-700" onClick={() => setTerms(values => [...values, { label: `الفصل ${values.length + 1}`, startsOn: "", endsOn: "" }])}><Plus className="h-4 w-4" />إضافة فصل</button>}{terms.length > 1 && <button type="button" className="text-xs text-red-700" onClick={() => setTerms(values => values.slice(0, -1))}>إزالة آخر فصل</button>}</div><button className={button} disabled={createYear.isPending}>حفظ السنة والفصول</button></div>
-          {(createYear.error || years.error) && <p role="alert" className="text-sm text-red-700">{createYear.error?.message || years.error?.message}</p>}
+      {overview.data && <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/90"><h2 className="font-bold text-slate-950 dark:text-slate-100">إنشاء مساحة مدرسة</h2><p className="mt-2 text-xs leading-6 text-slate-500 dark:text-slate-400">ستصبح مالك المساحة، ويمكنك دعوة الحسابات وتوزيع الأدوار بعد إنشائها.</p><form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); createSchool.mutate({ name: schoolName }); }}><label className="flex-1 text-xs font-bold text-slate-700 dark:text-slate-300">اسم المدرسة<input aria-label="اسم المدرسة الجديدة" className={field} required minLength={2} maxLength={255} value={schoolName} onChange={e => setSchoolName(e.target.value)} /></label><button className={button} disabled={createSchool.isPending}>إنشاء المدرسة</button></form>{createSchool.error && <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">{createSchool.error.message}</p>}</section>}
+      {overview.data && <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900/90"><h2 className="flex items-center gap-2 font-bold text-slate-950 dark:text-slate-100"><CalendarDays className="h-5 w-5 text-teal-700 dark:text-teal-400" /> السنوات والفصول الدراسية</h2><p className="mt-2 text-xs leading-6 text-slate-500 dark:text-slate-400">أدخل تواريخ الميلادي وفق تقويمك الدراسي. تحفظ تسمية السنة والفصل مع العمل والنسخة التاريخية.</p>
+        <div className="mt-4 space-y-2">{years.data?.map(year => <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/80" key={year.id}><p className="text-sm font-bold text-slate-900 dark:text-slate-100">{year.label} <span className="font-normal text-slate-500 dark:text-slate-400">· {year.ownerUserId ? "شخصي" : overview.data?.schools.find(s => s.id === year.organizationId)?.name}</span></p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{year.terms.map(term => term.label).join(" · ")}</p></div>)}</div>
+        <form className="mt-5 space-y-4 border-t border-slate-100 pt-5 dark:border-slate-800" onSubmit={e => { e.preventDefault(); createYear.mutate({ ownerType: scope === "personal" ? "personal" : "organization", organizationId: scope === "personal" ? undefined : Number(scope), label: yearLabel, startsOn, endsOn, terms }); }}>
+          <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold text-slate-700 dark:text-slate-300">المساحة<select aria-label="مساحة السنة الدراسية" value={scope} onChange={e => setScope(e.target.value)} className={field}><option value="personal">مساحتي الشخصية</option>{manageable.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label className="text-xs font-bold text-slate-700 dark:text-slate-300">اسم السنة<input aria-label="اسم السنة الدراسية" required minLength={2} maxLength={100} value={yearLabel} onChange={e => setYearLabel(e.target.value)} placeholder="مثال: 1448–1449هـ" className={field} /></label></div>
+          <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold text-slate-700 dark:text-slate-300">بداية السنة<input aria-label="بداية السنة الدراسية" required type="date" value={startsOn} onChange={e => setStartsOn(e.target.value)} className={field} /></label><label className="text-xs font-bold text-slate-700 dark:text-slate-300">نهاية السنة<input aria-label="نهاية السنة الدراسية" required type="date" min={startsOn} value={endsOn} onChange={e => setEndsOn(e.target.value)} className={field} /></label></div>
+          {terms.map((term, index) => <fieldset key={index} className="grid gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/80 sm:grid-cols-3"><legend className="text-xs font-bold text-slate-700 dark:text-slate-300">الفصل {index + 1}</legend>{(["label", "startsOn", "endsOn"] as const).map(key => <label key={key} className="text-xs text-slate-700 dark:text-slate-300">{key === "label" ? "اسم الفصل" : key === "startsOn" ? "البداية" : "النهاية"}<input aria-label={`الفصل ${index + 1} ${key}`} required type={key === "label" ? "text" : "date"} value={term[key]} onChange={e => setTerms(values => values.map((value, i) => i === index ? { ...value, [key]: e.target.value } : value))} className={field} /></label>)}</fieldset>)}
+          <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex gap-3">{terms.length < 3 && <button type="button" className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 dark:text-teal-400" onClick={() => setTerms(values => [...values, { label: `الفصل ${values.length + 1}`, startsOn: "", endsOn: "" }])}><Plus className="h-4 w-4" />إضافة فصل</button>}{terms.length > 1 && <button type="button" className="text-xs text-red-700 dark:text-red-400" onClick={() => setTerms(values => values.slice(0, -1))}>إزالة آخر فصل</button>}</div><button className={button} disabled={createYear.isPending}>حفظ السنة والفصول</button></div>
+          {(createYear.error || years.error) && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{createYear.error?.message || years.error?.message}</p>}
         </form>
       </section>}
     </div></main>

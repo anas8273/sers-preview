@@ -121,6 +121,10 @@
       "title": "جسر سيرس المرافق للأنظمة التعليمية (Companion Bridge)"
     },
     {
+      "path": "/account/security",
+      "title": "أمان الحساب ومفاتيح المرور (WebAuthn Passkeys)"
+    },
+    {
       "path": "/account",
       "title": "الحساب والمدرسة"
     },

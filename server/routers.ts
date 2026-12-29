@@ -158,6 +158,7 @@ import { platformInfraRouter } from "./v8-platform-infra-router";
 import { lab3dRouter } from "./v8-s15-3d-lab-router";
 import { mediaStudioRouter } from "./v8-s16-media-studio-router";
 import { companionRouter } from "./v8-s17-companion-router";
+import { nationalScaleRouter } from "./v8-s18-national-scale-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2122,6 +2123,9 @@ export const appRouter = router({
 
   // ─── v8.3-S17: Browser Companion Bridge (Scoped 90d Bearer Tokens, Signed Selector Pack, PDPL Firewall, Evidence Capture & Assisted Pre-Fill Audit) ───
   companion: companionRouter,
+
+  // ─── v8.3-S18: National Scale (Qdrant/Redis Hybrid Adapters, 500-Teacher Faris-Week Load), Cryptographic WebAuthn Passkeys (KS-15) & SDAIA/NCA/SAIP Compliance Pack ───
+  nationalScale: nationalScaleRouter,
 });
 
 export type AppRouter = typeof appRouter;
