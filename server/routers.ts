@@ -156,6 +156,7 @@ import { activityCultureRouter } from "./v8-activity-culture-router";
 import { sersPlayRouter } from "./v8-sers-play-router";
 import { platformInfraRouter } from "./v8-platform-infra-router";
 import { lab3dRouter } from "./v8-s15-3d-lab-router";
+import { mediaStudioRouter } from "./v8-s16-media-studio-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2114,6 +2115,9 @@ export const appRouter = router({
 
   // ─── v8.3-S15: 3D Interactive Classroom Lab (8 Saudi K-12 Models, 4-Tier Adaptive Quality, GLB <=4MB Budget Gate, D007 Classroom Proof & Commercial PDF Guide) ───
   lab3d: lab3dRouter,
+
+  // ─── v8.3-S16: Gemini Media Studio (Weighted Atomic Credit Ledger, 100% Auto-Refund, 4 Gemini Media Tools & Zero-Credit PDPL Shared Library) ───
+  mediaStudio: mediaStudioRouter,
 });
 
 export type AppRouter = typeof appRouter;

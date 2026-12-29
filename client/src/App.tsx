@@ -116,6 +116,8 @@ const PublicWhiteboardPage = lazy(() => import("./pages/PublicWhiteboardPage"));
 const PublicFamilyStudentPortalPage = lazy(() => import("./pages/PublicFamilyStudentPortalPage"));
 // v8.3-S15 — 3D Interactive Classroom Lab (`/teaching/3d-lab`, lazy `vendor-three` isolated)
 const Sers3dLabPage = lazy(() => import("./pages/Sers3dLabPage"));
+// v8.3-S16 — Gemini Media Studio (`/teaching/media-studio`)
+const GeminiMediaStudioPage = lazy(() => import("./pages/GeminiMediaStudioPage"));
 
 function LoadingFallback() {
   return (
@@ -206,6 +208,7 @@ function Router() {
         <Route path={"/support/activity-culture"} component={ActivityCulturePage} />
         <Route path={"/teaching/play"} component={SersPlayStudioPage} />
         <Route path={"/teaching/3d-lab"} component={Sers3dLabPage} />
+        <Route path={"/teaching/media-studio"} component={GeminiMediaStudioPage} />
         <Route path={"/p/board/:token"} component={PublicWhiteboardPage} />
         <Route path={"/p/family/:token"} component={PublicFamilyStudentPortalPage} />
         <Route path={"/p/student/:token"} component={PublicFamilyStudentPortalPage} />
