@@ -20,6 +20,7 @@ import { seedOfficialStandardsPacks } from "../standards-db";
 import { registerRuntimeObservability } from "../runtime-observability";
 import { registerEvidenceHttpRoutes } from "../evidence-http-routes";
 import { registerPrivateOutputRoutes } from "../output-artifact-storage";
+import { createCompanionHttpRouter } from "../v8-s17-companion-http";
 import { startUploadQuarantineSweeper } from "../upload-reception-service";
 import { getConfiguredPrivateStorage } from "../upload-runtime";
 import { renderHtmlToPdf, warmPdfRenderer } from "../pdf-renderer";
@@ -327,6 +328,11 @@ export async function startServer() {
   if (ENV.isProduction) validateProductionBootAuthConfig();
   const app = express();
   const server = createServer(app);
+  app.disable("x-powered-by");
+  // Mount Companion Bridge BEFORE cookie-origin security & global 256KB body parser:
+  // /api/companion/* uses Bearer-only auth (zero cookies), strict MV3 extension CORS,
+  // its own security headers, 6MB JSON body limit on /evidence-capture, and 256KB elsewhere.
+  app.use("/api/companion", createCompanionHttpRouter());
   registerHttpSecurity(app, { secure: ENV.isProduction, origin: ENV.appPublicOrigin });
   registerRuntimeObservability(app);
   registerEvidenceHttpRoutes(app, { authenticate: req => sdk.authenticateRequest(req) });

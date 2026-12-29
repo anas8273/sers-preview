@@ -118,6 +118,8 @@ const PublicFamilyStudentPortalPage = lazy(() => import("./pages/PublicFamilyStu
 const Sers3dLabPage = lazy(() => import("./pages/Sers3dLabPage"));
 // v8.3-S16 — Gemini Media Studio (`/teaching/media-studio`)
 const GeminiMediaStudioPage = lazy(() => import("./pages/GeminiMediaStudioPage"));
+// v8.3-S17 — Browser Companion Bridge (`/account/companion`)
+const CompanionBridgePage = lazy(() => import("./pages/CompanionBridgePage"));
 
 function LoadingFallback() {
   return (
@@ -163,6 +165,7 @@ function Router() {
         <Route path={"/notifications"} component={NotificationsHub} />
         <Route path={"/account/privacy"} component={PrivacyCenterPage} />
         <Route path={"/account/setup-wizard"} component={SchoolSetupWizardPage} />
+        <Route path={"/account/companion"} component={CompanionBridgePage} />
         <Route path={"/account"} component={AccountHub} />
         <Route path={"/status"} component={StatusSupportPage} />
         <Route path={"/catalog"} component={CatalogPage} />

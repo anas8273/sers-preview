@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>جسر سيرس المرافق — SERS Companion</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="diriyah-hero" aria-label="رأس جسر سيرس المرافق">
+        <div class="hero-brand">
+          <img
+            src="../icons/icon-48.png"
+            alt="شعار جسر سيرس المرافق"
+            width="36"
+            height="36"
+            class="brand-icon"
+          />
+          <div class="brand-copy">
+            <h1 class="brand-title">جسر سيرس المرافق</h1>
+            <p class="brand-subtitle">ربط آمن للبوابات الوزارية — بلا كلمات مرور</p>
+          </div>
+          <span class="version-pill">v1.5.0</span>
+        </div>
+
+        <div class="portal-status-row">
+          <span id="active-portal-badge" class="portal-badge portal-badge--idle" role="status" aria-live="polite">
+            جاري فحص التبويب النشط...
+          </span>
+          <button
+            type="button"
+            id="btn-refresh-portal"
+            class="btn btn-ghost btn-xs"
+            aria-label="تحديث حالة البوابة النشطة"
+          >
+            تحديث
+          </button>
+        </div>
+      </header>
+
+      <section
+        id="alert-banner"
+        class="alert-banner"
+        role="alert"
+        hidden
+      ></section>
+
+      <section class="pairing-card" aria-labelledby="pairing-heading">
+        <div class="pairing-header">
+          <h2 id="pairing-heading" class="section-heading">الربط الآمن برمز مؤقت</h2>
+          <span id="pairing-status-pill" class="status-pill status-pill--disconnected">
+            غير مرتبط
+          </span>
+        </div>
+
+        <form id="pairing-form" class="pairing-form" novalidate>
+          <div class="field-group">
+            <label for="input-api-base" class="field-label">نطاق منصة سيرس</label>
+            <input
+              id="input-api-base"
+              name="apiBaseUrl"
+              type="url"
+              class="text-input"
+              value="https://app.sers.sa"
+              placeholder="https://app.sers.sa"
+              autocomplete="off"
+              spellcheck="false"
+              dir="ltr"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="input-pairing-token" class="field-label">
+              رمز الربط المؤقت (من /account/companion — بلا كلمات مرور للوزارات)
+            </label>
+            <input
+              id="input-pairing-token"
+              name="pairingToken"
+              type="text"
+              class="text-input"
+              placeholder="sers_cmp_..."
+              autocomplete="off"
+              spellcheck="false"
+              dir="ltr"
+            />
+          </div>
+
+          <div class="button-row">
+            <button type="submit" id="btn-connect" class="btn btn-primary">
+              ربط الجهاز
+            </button>
+            <button type="button" id="btn-disconnect" class="btn btn-danger-outline" hidden>
+              فصل الربط
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <nav class="tabs-shell" aria-label="وظائف جسر سيرس المرافق">
+        <div class="tablist" role="tablist" aria-label="أقسام جسر سيرس">
+          <button
+            type="button"
+            id="tab-evidence"
+            class="tab-btn"
+            role="tab"
+            aria-selected="true"
+            tabindex="0"
+            data-panel="panel-evidence"
+          >
+            الشواهد
+          </button>
+          <button
+            type="button"
+            id="tab-kpi"
+            class="tab-btn"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+            data-panel="panel-kpi"
+          >
+            المؤشرات
+          </button>
+          <button
+            type="button"
+            id="tab-hadori"
+            class="tab-btn"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+            data-panel="panel-hadori"
+          >
+            حضوري وفارس
+          </button>
+          <button
+            type="button"
+            id="tab-prefill"
+            class="tab-btn"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+            data-panel="panel-prefill"
+          >
+            التعبئة المساعدة
+          </button>
+        </div>
+      </nav>
+
+      <main class="panels-container">
+        <!-- Tab 1: Evidence Capture with Auto + Manual Blur Boxes -->
+        <section
+          id="panel-evidence"
+          role="tabpanel"
+          aria-labelledby="tab-evidence"
+          class="tabpanel"
+        >
+          <div class="panel-inner">
+            <div class="panel-header-row">
+              <h2 class="panel-title">التقاط الشواهد مع طمس الهويات محلياً</h2>
+              <span class="badge-emerald">طمس محلي غير قابل للاسترجاع</span>
+            </div>
+
+            <p class="helper-text">
+              التقط الشاشة من البوابة المفتوحة، ثم أضف مربعات طمس يدوية بالسحب فوق أي اسم أو هوية قبل الرفع إلى مكتبة الشواهد.
+            </p>
+
+            <div class="button-row">
+              <button type="button" id="btn-capture-screen" class="btn btn-primary">
+                التقاط التبويب النشط
+              </button>
+              <button type="button" id="btn-clear-boxes" class="btn btn-outline">
+                مسح المربعات اليدوية
+              </button>
+            </div>
+
+            <div class="canvas-stage" aria-label="معاينة اللقطة وإضافة مربعات الطمس اليدوي">
+              <canvas id="evidence-canvas" width="320" height="190"></canvas>
+              <p id="canvas-hint" class="canvas-hint">
+                انقر «التقاط التبويب النشط» ثم اسحب على الصورة لإضافة مربع طمس إضافي.
+              </p>
+            </div>
+
+            <div class="controls-grid">
+              <div class="field-group">
+                <label for="select-redaction-mode" class="field-label">نمط الطمس</label>
+                <select id="select-redaction-mode" class="select-input">
+                  <option value="solid">طمس مصمت غير قابل للعكس</option>
+                  <option value="pixelate">تعتيم نقطي (Pixelate)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="input-evidence-title" class="field-label">عنوان الشاهد</label>
+                <input
+                  id="input-evidence-title"
+                  type="text"
+                  class="text-input"
+                  value="تقرير إنجاز من البوابة الرسمية"
+                />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="input-standard-key" class="field-label">رمز المعيار المرتبط (اختياري)</label>
+              <input
+                id="input-standard-key"
+                type="text"
+                class="text-input"
+                placeholder="مثال: SCH-LEAD-01"
+                dir="ltr"
+              />
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="chk-pii-confirmed" />
+              <span>أؤكد أن جميع أسماء الطلاب وأرقام الهوية مطموسة محلياً بالكامل قبل الرفع.</span>
+            </label>
+
+            <div class="button-row">
+              <button type="button" id="btn-apply-redaction" class="btn btn-gold">
+                تطبيق الطمس المحلي
+              </button>
+              <button type="button" id="btn-upload-evidence" class="btn btn-primary" disabled>
+                رفع الشاهد المطموس لسيرس
+              </button>
+            </div>
+
+            <output id="evidence-output" class="status-output" aria-live="polite"></output>
+          </div>
+        </section>
+
+        <!-- Tab 2: KPI Sync (AGGREGATES_ONLY) -->
+        <section
+          id="panel-kpi"
+          role="tabpanel"
+          aria-labelledby="tab-kpi"
+          class="tabpanel"
+          hidden="until-found"
+        >
+          <div class="panel-inner">
+            <div class="panel-header-row">
+              <h2 class="panel-title">مزامنة المؤشرات الإجمالية فقط</h2>
+              <span class="badge-emerald">AGGREGATES_ONLY</span>
+            </div>
+
+            <p class="helper-text">
+              يفحص الجسر تخطيط الصفحة أولاً (قاطع الدائرة)، ويستخرج الأرقام التجميعية فقط دون أي أسماء أو أرقام هوية.
+            </p>
+
+            <div class="button-row">
+              <button type="button" id="btn-probe-kpi" class="btn btn-outline">
+                فحص الصفحة واستخراج المؤشرات
+              </button>
+              <button type="button" id="btn-sync-kpi" class="btn btn-primary" disabled>
+                مزامنة إلى سيرس
+              </button>
+            </div>
+
+            <div id="kpi-preview" class="metric-grid" aria-live="polite">
+              <div class="metric-tile">
+                <span class="metric-label">الصفوف المرصودة</span>
+                <strong id="kpi-rows-val" class="metric-value">—</strong>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">عناصر PII محجوبة محلياً</span>
+                <strong id="kpi-pii-val" class="metric-value">—</strong>
+              </div>
+            </div>
+
+            <output id="kpi-output" class="status-output" aria-live="polite"></output>
+          </div>
+        </section>
+
+        <!-- Tab 3: Hadori + Faris Waiting Bridge -->
+        <section
+          id="panel-hadori"
+          role="tabpanel"
+          aria-labelledby="tab-hadori"
+          class="tabpanel"
+          hidden="until-found"
+        >
+          <div class="panel-inner">
+            <div class="panel-header-row">
+              <h2 class="panel-title">جسر حضوري وفارس والانتظار</h2>
+              <span class="badge-emerald">٠ هوية خام تغادر الجهاز</span>
+            </div>
+
+            <p class="helper-text">
+              يقارن الجسر سجلات حضوري مع استئذانات فارس المعتمدة محلياً برقم الهوية، ثم يحوّلها إلى رموز مقنّعة (STF-001) لتغذية جدول الانتظار.
+            </p>
+
+            <div class="permission-box">
+              <span id="downloads-perm-label" class="permission-text">
+                إذن التنزيلات الاختياري: غير مفعّل
+              </span>
+              <button type="button" id="btn-request-downloads" class="btn btn-outline btn-xs">
+                تفعيل إذن التنزيلات
+              </button>
+            </div>
+
+            <div class="field-group">
+              <label for="textarea-hadori-json" class="field-label">
+                بيانات حضوري المحلية (JSON)
+              </label>
+              <textarea
+                id="textarea-hadori-json"
+                class="textarea-input"
+                rows="3"
+                dir="ltr"
+                placeholder='[{"nationalId":"1023456789","status":"late","lateMinutes":35,"periodCount":2}]'
+              ></textarea>
+            </div>
+
+            <div class="field-group">
+              <label for="textarea-faris-json" class="field-label">
+                استئذانات فارس المعتمدة المحلية (JSON)
+              </label>
+              <textarea
+                id="textarea-faris-json"
+                class="textarea-input"
+                rows="3"
+                dir="ltr"
+                placeholder='[{"nationalId":"1023456789","approved":true,"permissionMinutes":20,"permissionType":"partial"}]'
+              ></textarea>
+            </div>
+
+            <div class="button-row">
+              <button type="button" id="btn-join-hadori" class="btn btn-gold">
+                دمج محلي وتقنيع الهويات
+              </button>
+              <button type="button" id="btn-sync-hadori" class="btn btn-primary" disabled>
+                إرسال الملخص المرمّز لسيرس
+              </button>
+            </div>
+
+            <div id="hadori-summary-box" class="summary-card" hidden></div>
+            <output id="hadori-output" class="status-output" aria-live="polite"></output>
+          </div>
+        </section>
+
+        <!-- Tab 4: Human-Confirmed Safe Assisted Pre-Fill -->
+        <section
+          id="panel-prefill"
+          role="tabpanel"
+          aria-labelledby="tab-prefill"
+          class="tabpanel"
+          hidden="until-found"
+        >
+          <div class="panel-inner">
+            <div class="safety-banner" role="note">
+              <strong class="safety-banner-title">حماية إلزامية مفعّلة</strong>
+              <p class="safety-banner-text">
+                لن يتم النقر على زر حفظ تلقائياً أبداً — تتم المطابقة برقم الهوية فقط، وتُحفظ الخلايا الفارغة دون كتابة صفر، وتبقى المراجعة والاعتماد البشري بيدك بالكامل.
+              </p>
+            </div>
+
+            <div class="controls-grid">
+              <div class="field-group">
+                <label for="input-expected-max" class="field-label">الدرجة العظمى للعمود</label>
+                <input
+                  id="input-expected-max"
+                  type="number"
+                  min="1"
+                  max="100"
+                  value="20"
+                  class="text-input"
+                  dir="ltr"
+                />
+              </div>
+              <div class="field-group">
+                <label for="input-prefill-portal" class="field-label">البوابة المستهدفة</label>
+                <input
+                  id="input-prefill-portal"
+                  type="text"
+                  class="text-input"
+                  value="noor"
+                  readonly
+                  dir="ltr"
+                />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="textarea-prefill-json" class="field-label">
+                كشف الدرجات المعدّ من سيرس (مطابقة صارمة برقم الهوية)
+              </label>
+              <textarea
+                id="textarea-prefill-json"
+                class="textarea-input"
+                rows="4"
+                dir="ltr"
+                placeholder='[{"nationalId":"1023456789","score":18},{"nationalId":"1098765432","score":""}]'
+              ></textarea>
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="chk-human-confirm" />
+              <span>أقرّ بمراجعة النتائج وأفهم أن الجسر سيظلّل الحقول فقط ولن ينقر على زر حفظ أو اعتماد إطلاقاً.</span>
+            </label>
+
+            <div class="button-row">
+              <button type="button" id="btn-prefill-dryrun" class="btn btn-outline">
+                معاينة المطابقة
+              </button>
+              <button type="button" id="btn-prefill-apply" class="btn btn-primary" disabled>
+                تعبئة الحقول (بدون حفظ)
+              </button>
+            </div>
+
+            <div id="prefill-summary-box" class="summary-card" hidden></div>
+            <output id="prefill-output" class="status-output" aria-live="polite"></output>
+          </div>
+        </section>
+      </main>
+
+      <footer class="panel-footer">
+        <span>متوافق مع سياسة خصوصية البيانات الشخصية (PDPL)</span>
+        <span id="selector-pack-version" dir="ltr">Pack v2026.12.1</span>
+      </footer>
+    </div>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>

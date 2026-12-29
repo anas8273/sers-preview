@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Building2, CalendarDays, Download, Loader2, LogOut, Plus, ShieldCheck, UserRound } from "lucide-react";
+import { Building2, CalendarDays, Download, Loader2, LogOut, Plus, Puzzle, ShieldCheck, UserRound } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import AppSidebar from "@/components/AppSidebar";
 import SharedDeviceSessionBanner from "@/components/SharedDeviceSessionBanner";
@@ -824,6 +824,41 @@ export default function AccountHub() {
             فتح المعرفة والحوكمة
           </Link>
         </article>
+      </section>
+      <section
+        data-testid="account-card-companion"
+        aria-labelledby="account-companion-bridge-heading"
+        className="rounded-2xl border border-[#C8A24B]/50 bg-gradient-to-l from-[#063330] via-[#0A4A38] to-[#0D5C46] p-5 text-white shadow-sm"
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#F3DFA2]/40 bg-white/10 text-[#F3DFA2]">
+              <Puzzle className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <span className="inline-flex rounded-full border border-[#F3DFA2]/40 bg-[#F3DFA2]/15 px-2.5 py-0.5 text-[10px] font-extrabold text-[#F3DFA2]">
+                إضافة المتصفح MV3 · نور ومدرستي وحضوري وفارس · بدون كلمات مرور
+              </span>
+              <h2
+                id="account-companion-bridge-heading"
+                className="mt-2 text-base font-black text-white dark:text-white"
+              >
+                جسر سيرس المرافق (SERS Companion Bridge)
+              </h2>
+              <p className="mt-1 text-xs leading-6 text-emerald-100/90 dark:text-emerald-100/90">
+                أصدر رموز ربط آمنة قابلة للإلغاء الفوري (90 يومًا)، راقب سجل التقاط الشواهد والمزامنة، واطّلع على حزمة المحددات الموقّعة ودليل التثبيت لمتصفحات Chrome و Edge و Orion iOS.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/account/companion"
+            data-testid="account-companion-card-link"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#F3DFA2] px-4 py-2.5 text-xs font-black text-[#063330] transition hover:bg-[#f7e8b9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F3DFA2]"
+          >
+            <Puzzle className="h-4 w-4" aria-hidden="true" />
+            فتح جسر سيرس المرافق
+          </Link>
+        </div>
       </section>
       <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-label="تفضيلات الصياغة والتعبئة الافتراضية">
         <div className="flex flex-wrap items-center justify-between gap-2">

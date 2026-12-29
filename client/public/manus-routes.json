@@ -117,6 +117,10 @@
       "title": "معالج تأسيس المدرسة في 30 دقيقة"
     },
     {
+      "path": "/account/companion",
+      "title": "جسر سيرس المرافق للأنظمة التعليمية (Companion Bridge)"
+    },
+    {
       "path": "/account",
       "title": "الحساب والمدرسة"
     },
