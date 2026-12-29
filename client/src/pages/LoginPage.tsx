@@ -13,12 +13,36 @@ import { getLoginUrl } from '@/const';
 import { safeAuthReturnPath } from '@shared/auth-return-path';
 import {
   GraduationCap, Mail, Lock, Eye, EyeOff, Loader2, LogIn,
-  ArrowRight, Sparkles, ShieldCheck, KeyRound,
+  ArrowRight, Sparkles, ShieldCheck, KeyRound, Fingerprint,
   CheckCircle2, LayoutDashboard, Home, UserCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 type AuthView = 'login' | 'forgot' | 'reset-sent' | 'admin-choice';
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(base64Url: string): Uint8Array<ArrayBuffer> {
+  const padded = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+  const padLength = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLength));
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function isValidBase64Url(value: string): boolean {
+  return value.length > 0 && value.length % 4 !== 1 && /^[A-Za-z0-9_-]+$/.test(value);
+}
 
 export function readSafeReturnToFromSearch(search: string): string {
   try {
@@ -37,6 +61,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [passkeyLoading, setPasskeyLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [adminUserName, setAdminUserName] = useState('');
 
@@ -52,6 +77,8 @@ export default function LoginPage() {
   const providersQuery = trpc.auth.providers.useQuery(undefined, { retry: false, staleTime: 5 * 60_000 });
   const oauthAvailable = providersQuery.data?.oauth === true;
   const forgotMutation = trpc.auth.forgotPassword.useMutation();
+  const beginPasskeyAuth = trpc.nationalScale.passkeys.beginAuthentication.useMutation();
+  const finishPasskeyAuth = trpc.nationalScale.passkeys.finishAuthentication.useMutation();
 
   // Redirect if already authenticated (preserving validated returnTo — A36)
   useEffect(() => {
@@ -107,14 +134,107 @@ export default function LoginPage() {
         await refresh();
         navigate(returnTo);
       }
-    } catch (err: any) {
-      const msg = err?.message || '';
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '';
       if (msg.includes('Failed query') || msg.includes('ECONNREFUSED')) {
         toast.error('خطأ في قاعدة البيانات', { description: 'تأكد من تشغيل قاعدة البيانات وإعادة تشغيل الخادم' });
       } else {
         toast.error('فشل تسجيل الدخول', { description: msg || 'حاول مرة أخرى' });
       }
       setLoading(false);
+    }
+  };
+
+  // ─── Passkey (WebAuthn) Sign-In Handler ───────────────
+  const handlePasskeyLogin = async () => {
+    if (passkeyLoading || loading) return;
+    if (typeof window === 'undefined') {
+      toast.error('المتصفح الحالي لا يدعم الدخول بمفاتيح المرور (WebAuthn).');
+      return;
+    }
+    if (!window.isSecureContext) {
+      toast.error('يتطلب الدخول بمفتاح المرور اتصالاً آمناً (HTTPS أو localhost).');
+      return;
+    }
+    if (typeof window.PublicKeyCredential === 'undefined' || !navigator.credentials?.get) {
+      toast.error('المتصفح الحالي لا يدعم الدخول بمفاتيح المرور (WebAuthn).');
+      return;
+    }
+
+    setPasskeyLoading(true);
+    try {
+      const trimmedEmail = email.trim();
+      const challengeDto = await beginPasskeyAuth.mutateAsync(
+        trimmedEmail ? { email: trimmedEmail } : undefined,
+      );
+
+      const publicKeyOptions: PublicKeyCredentialRequestOptions = {
+        challenge: base64UrlToBytes(challengeDto.challenge),
+        rpId: challengeDto.rpId,
+        timeout: challengeDto.timeoutMs,
+        userVerification: 'preferred',
+        allowCredentials: challengeDto.allowCredentialIds
+          .filter(isValidBase64Url)
+          .map((id) => ({
+            type: 'public-key',
+            id: base64UrlToBytes(id),
+          })),
+      };
+
+      let credential: Credential | null = null;
+      try {
+        credential = await navigator.credentials.get({ publicKey: publicKeyOptions });
+      } catch (webauthnErr: unknown) {
+        if (webauthnErr instanceof DOMException) {
+          if (webauthnErr.name === 'NotAllowedError') {
+            toast.error('تم إلغاء التحقق أو لا يوجد مفتاح مرور مسجّل على هذا الجهاز لهذا الحساب.');
+            return;
+          }
+          if (webauthnErr.name === 'AbortError') {
+            toast.error('تم إيقاف عملية تسجيل الدخول بمفتاح المرور.');
+            return;
+          }
+          if (webauthnErr.name === 'SecurityError') {
+            toast.error('يتطلب الدخول بمفتاح المرور اتصالاً آمناً (HTTPS أو localhost).');
+            return;
+          }
+        }
+        toast.error('تعذّر التحقق من مفتاح المرور عبر الجهاز.');
+        return;
+      }
+
+      if (
+        !(credential instanceof PublicKeyCredential) ||
+        !(credential.response instanceof AuthenticatorAssertionResponse)
+      ) {
+        toast.error('لم يُرجع المتصفح توقيع مفتاح مرور صالحاً.');
+        return;
+      }
+
+      const assertion = credential.response;
+      const result = await finishPasskeyAuth.mutateAsync({
+        challenge: challengeDto.challenge,
+        credentialId: bytesToBase64Url(new Uint8Array(credential.rawId)),
+        clientDataJsonBase64Url: bytesToBase64Url(new Uint8Array(assertion.clientDataJSON)),
+        authenticatorDataBase64Url: bytesToBase64Url(new Uint8Array(assertion.authenticatorData)),
+        signatureBase64Url: bytesToBase64Url(new Uint8Array(assertion.signature)),
+      });
+
+      toast.success('تم تسجيل الدخول بمفتاح المرور بنجاح');
+      if (result.user.role === 'admin' && returnTo === '/') {
+        setAdminUserName(result.user.name || 'المدير');
+        setView('admin-choice');
+      } else {
+        await refresh();
+        navigate(returnTo);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '';
+      toast.error('تعذّر تسجيل الدخول بمفتاح المرور', {
+        description: msg || 'تأكد من تسجيل مفتاح مرور في صفحة أمان الحساب أولاً.',
+      });
+    } finally {
+      setPasskeyLoading(false);
     }
   };
 
@@ -207,7 +327,7 @@ export default function LoginPage() {
                   <label htmlFor="login-email" className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5" style={{ fontFamily: "'Tajawal', sans-serif" }}>البريد الإلكتروني</label>
                   <div className="relative">
                     <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-teal-500 transition-colors" />
-                    <input id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="example@email.com" className="min-h-11 w-full pr-10 pl-4 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="email" />
+                    <input id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="example@email.com" className="min-h-11 w-full pr-10 pl-4 py-3 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 rounded-xl text-sm text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all" dir="ltr" autoComplete="email webauthn" />
                   </div>
                 </div>
 
@@ -235,11 +355,29 @@ export default function LoginPage() {
                   <label htmlFor="remember" className="text-xs text-gray-600 dark:text-gray-400 cursor-pointer">تذكرني لمدة 30 يوم</label>
                 </div>
 
-                <Button type="submit" disabled={loading} className="min-h-11 w-full py-3 bg-gradient-to-l from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-teal-600/25 transition-all active:scale-[0.98]">
+                <Button type="submit" disabled={loading || passkeyLoading} className="min-h-11 w-full py-3 bg-gradient-to-l from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white rounded-xl gap-2 text-sm font-bold shadow-lg shadow-teal-600/25 transition-all active:scale-[0.98]">
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
                   تسجيل الدخول
                 </Button>
               </form>
+
+              {/* Passkey (WebAuthn FIDO2) Secondary Diriyah Button */}
+              <div className="mb-4">
+                <button
+                  type="button"
+                  data-testid="login-passkey-btn"
+                  disabled={loading || passkeyLoading}
+                  onClick={() => void handlePasskeyLogin()}
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#C8A24B]/70 bg-gradient-to-l from-[#FFFDF7] to-[#F4FBF7] px-4 py-2.5 text-xs font-extrabold text-[#063330] shadow-2xs transition hover:border-[#0D5C46] hover:bg-emerald-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D5C46] disabled:opacity-60 dark:border-amber-600/50 dark:from-slate-800 dark:to-emerald-950/50 dark:text-[#F3DFA2] dark:hover:bg-emerald-950/80"
+                >
+                  {passkeyLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Fingerprint className="h-4 w-4 shrink-0 text-[#0D5C46] dark:text-[#F3DFA2]" aria-hidden="true" />
+                  )}
+                  <span>تسجيل الدخول بمفتاح المرور (Passkey)</span>
+                </button>
+              </div>
 
               {oauthAvailable ? (<>
               {/* Divider */}

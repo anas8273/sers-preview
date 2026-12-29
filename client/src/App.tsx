@@ -120,6 +120,8 @@ const Sers3dLabPage = lazy(() => import("./pages/Sers3dLabPage"));
 const GeminiMediaStudioPage = lazy(() => import("./pages/GeminiMediaStudioPage"));
 // v8.3-S17 — Browser Companion Bridge (`/account/companion`)
 const CompanionBridgePage = lazy(() => import("./pages/CompanionBridgePage"));
+// v8.3-S18 — WebAuthn Passkeys & Account Security (`/account/security`)
+const AccountSecurityPage = lazy(() => import("./pages/AccountSecurityPage"));
 
 function LoadingFallback() {
   return (
@@ -166,6 +168,7 @@ function Router() {
         <Route path={"/account/privacy"} component={PrivacyCenterPage} />
         <Route path={"/account/setup-wizard"} component={SchoolSetupWizardPage} />
         <Route path={"/account/companion"} component={CompanionBridgePage} />
+        <Route path={"/account/security"} component={AccountSecurityPage} />
         <Route path={"/account"} component={AccountHub} />
         <Route path={"/status"} component={StatusSupportPage} />
         <Route path={"/catalog"} component={CatalogPage} />
