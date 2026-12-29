@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "جسر سيرس المرافق — SERS Companion",
+  "short_name": "SERS Companion",
+  "version": "1.5.0",
+  "description": "التقاط الشواهد مع طمس الهويات محلياً، مزامنة المؤشرات وجسر حضوري وفارس، والتعبئة المساعدة الآمنة لمنصة سيرس.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "افتح جسر سيرس المرافق",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel/index.html"
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "sidePanel",
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms"
+  ],
+  "optional_permissions": [
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://schools.madrasati.sa/*",
+    "https://noor.moe.gov.sa/*",
+    "https://hather-ui.moe.gov.sa/*",
+    "https://sshr.moe.gov.sa/*",
+    "https://*.sers.sa/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://schools.madrasati.sa/*",
+        "https://noor.moe.gov.sa/*",
+        "https://hather-ui.moe.gov.sa/*",
+        "https://sshr.moe.gov.sa/*"
+      ],
+      "js": [
+        "content/portal-bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none';"
+  },
+  "minimum_chrome_version": "116"
+}

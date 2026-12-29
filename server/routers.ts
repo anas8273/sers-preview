@@ -157,6 +157,7 @@ import { sersPlayRouter } from "./v8-sers-play-router";
 import { platformInfraRouter } from "./v8-platform-infra-router";
 import { lab3dRouter } from "./v8-s15-3d-lab-router";
 import { mediaStudioRouter } from "./v8-s16-media-studio-router";
+import { companionRouter } from "./v8-s17-companion-router";
 
 const legacyShareViewLimiter = createPublicOutputRateLimiter();
 const templateShareLimiter = createPublicOutputRateLimiter();
@@ -2118,6 +2119,9 @@ export const appRouter = router({
 
   // ─── v8.3-S16: Gemini Media Studio (Weighted Atomic Credit Ledger, 100% Auto-Refund, 4 Gemini Media Tools & Zero-Credit PDPL Shared Library) ───
   mediaStudio: mediaStudioRouter,
+
+  // ─── v8.3-S17: Browser Companion Bridge (Scoped 90d Bearer Tokens, Signed Selector Pack, PDPL Firewall, Evidence Capture & Assisted Pre-Fill Audit) ───
+  companion: companionRouter,
 });
 
 export type AppRouter = typeof appRouter;

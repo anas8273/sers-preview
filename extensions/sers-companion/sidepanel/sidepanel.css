@@ -1,0 +1,557 @@
+/* SERS Companion Side Panel — Luxury Arabic RTL Diriyah Palette */
+
+:root {
+  --diriyah-emerald: #0f5132;
+  --diriyah-emerald-deep: #093621;
+  --diriyah-emerald-soft: #ecfdf5;
+  --diriyah-gold: #d4af37;
+  --diriyah-gold-soft: #fef9e7;
+  --surface-page: #faf8f4;
+  --surface-card: #ffffff;
+  --surface-subtle: #f3f0e8;
+  --ink-primary: #11241b;
+  --ink-secondary: #475b51;
+  --border-subtle: #ddd6c7;
+  --danger-bg: #fef2f2;
+  --danger-border: #dc2626;
+  --danger-ink: #991b1b;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-pill: 999px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-page: #0c1712;
+    --surface-card: #12231b;
+    --surface-subtle: #192f25;
+    --ink-primary: #f3f7f4;
+    --ink-secondary: #b5c7be;
+    --border-subtle: #264234;
+    --diriyah-emerald-soft: #123828;
+    --diriyah-gold-soft: #2e2612;
+    --danger-bg: #361316;
+    --danger-ink: #fecaca;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background-color: var(--surface-page);
+  color: var(--ink-primary);
+  font-family: "IBM Plex Sans Arabic", "Tajawal", "Segoe UI", Tahoma, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+/* Diriyah Emerald Hero */
+.diriyah-hero {
+  background: linear-gradient(135deg, var(--diriyah-emerald-deep) 0%, var(--diriyah-emerald) 100%);
+  color: #ffffff;
+  padding: 14px 14px 12px;
+  border-block-end: 2px solid var(--diriyah-gold);
+}
+
+.hero-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-icon {
+  border-radius: 10px;
+  flex: none;
+}
+
+.brand-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.brand-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.brand-subtitle {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: #d1fae5;
+}
+
+.version-pill {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(212, 175, 55, 0.22);
+  color: #fef3c7;
+  border: 1px solid rgba(212, 175, 55, 0.55);
+}
+
+.portal-status-row {
+  margin-block-start: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.portal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.portal-badge--active {
+  background: rgba(236, 253, 245, 0.18);
+  color: #ecfdf5;
+  border: 1px solid rgba(167, 243, 208, 0.5);
+}
+
+.portal-badge--idle {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f3f4f6;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+.portal-badge--paused {
+  background: #7f1d1d;
+  color: #fef2f2;
+  border: 1px solid #f87171;
+}
+
+/* Alert Banner */
+.alert-banner {
+  margin: 10px 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+  border: 1px solid var(--danger-border);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* Pairing Card */
+.pairing-card {
+  margin: 10px 12px;
+  padding: 12px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.pairing-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block-end: 8px;
+}
+
+.section-heading {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.status-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+}
+
+.status-pill--connected {
+  background: var(--diriyah-emerald-soft);
+  color: var(--diriyah-emerald);
+  border: 1px solid var(--diriyah-emerald);
+}
+
+.status-pill--disconnected {
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.pairing-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Single-Row Accessible RTL Tabs (Modern Web Guidance) */
+.tabs-shell {
+  padding-inline: 12px;
+  border-block-end: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.tablist {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scroll-snap-type: inline proximity;
+  gap: 4px;
+  scrollbar-width: none;
+}
+
+.tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-btn {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 10px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab-btn:focus-visible {
+  outline: 2px solid var(--diriyah-gold);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+/* Border-based shape indicator on pseudo-element (WCAG 1.4.1 / Forced Colors safe) */
+.tab-btn[aria-selected="true"] {
+  color: var(--diriyah-emerald);
+}
+
+@media (prefers-color-scheme: dark) {
+  .tab-btn[aria-selected="true"] {
+    color: var(--diriyah-gold);
+  }
+}
+
+.tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 4px;
+  inset-block-end: 0;
+  border-block-end: 3px solid var(--diriyah-gold);
+}
+
+/* Panels (zero padding/border on hidden=until-found element itself) */
+.panels-container {
+  flex: 1;
+}
+
+.tabpanel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.panel-inner {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.panel-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.badge-emerald {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--diriyah-emerald-soft);
+  color: var(--diriyah-emerald);
+  border: 1px solid rgba(15, 81, 50, 0.25);
+}
+
+@media (prefers-color-scheme: dark) {
+  .badge-emerald {
+    color: #a7f3d0;
+    border-color: rgba(167, 243, 208, 0.35);
+  }
+}
+
+.helper-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+/* Form Controls */
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.text-input,
+.select-input,
+.textarea-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.textarea-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  resize: vertical;
+}
+
+.controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  margin-block-start: 3px;
+  accent-color: var(--diriyah-emerald);
+}
+
+/* Buttons */
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn {
+  appearance: none;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-xs {
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+.btn-primary {
+  background: var(--diriyah-emerald);
+  color: #ffffff;
+}
+
+.btn-gold {
+  background: var(--diriyah-gold);
+  color: #11241b;
+}
+
+.btn-outline {
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  border-color: var(--border-subtle);
+}
+
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.btn-danger-outline {
+  background: transparent;
+  color: var(--danger-ink);
+  border-color: var(--danger-border);
+}
+
+/* Evidence Canvas */
+.canvas-stage {
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+#evidence-canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #0f172a;
+  cursor: crosshair;
+  display: block;
+}
+
+.canvas-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  text-align: center;
+}
+
+/* KPI & Summary Cards */
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.metric-tile {
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.metric-label {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.metric-value {
+  font-size: 18px;
+  color: var(--diriyah-emerald);
+}
+
+@media (prefers-color-scheme: dark) {
+  .metric-value {
+    color: var(--diriyah-gold);
+  }
+}
+
+.permission-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.permission-text {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Assisted Pre-Fill Permanent Safety Banner */
+.safety-banner {
+  background: var(--diriyah-gold-soft);
+  border: 1.5px solid var(--diriyah-gold);
+  border-inline-start-width: 5px;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.safety-banner-title {
+  display: block;
+  font-size: 12.5px;
+  margin-block-end: 2px;
+  color: var(--ink-primary);
+}
+
+.safety-banner-text {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-primary);
+}
+
+.summary-card {
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  font-size: 12px;
+}
+
+.status-output {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  min-height: 18px;
+}
+
+.panel-footer {
+  margin-block-start: auto;
+  padding: 10px 12px;
+  border-block-start: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}

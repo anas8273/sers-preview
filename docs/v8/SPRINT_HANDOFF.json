@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-29T04:06:00Z",
+  "updatedAt": "2026-12-29T04:58:00Z",
   "canonicalRepo": "anas8273/sers-preview",
   "repoId": 1182003064,
   "repoStrategy": "option-a-keep-canonical-repo-and-9-repo-bound-files",
@@ -8,10 +8,10 @@
   "mysqlContainerName": "sers-qa-mysql",
   "lastMergedTag": "v8.2.0",
   "milestoneTag": "v8.2.0",
-  "lastMergedPr": 72,
-  "lastMergedCommit": "4915ad5",
-  "activeSprint": "v8.3-S16",
-  "activeBranch": "feat/v8.3-s16",
+  "lastMergedPr": 73,
+  "lastMergedCommit": "87507e4",
+  "activeSprint": "v8.3-S17",
+  "activeBranch": "feat/v8.3-s17",
   "activeSprintStatus": "completed",
   "smartDocsMilestone": {
     "batch1Live": 136,
@@ -22,52 +22,53 @@
   },
   "commercialLaunchReadiness": {
     "milestoneTag": "v8.2.0",
-    "label": "Market Dominance 2.0 + v8.3-S15 SERS-3D + v8.3-S16 Gemini Media Studio",
-    "betaTarget": "5-Track HS Solver, EXAM-PROCTOR 23 PDFs, 136/136 Smart Docs 100%, Specialist Deepening, SERS-PLAY, Family/Student Portals, Sovereign S3/BYOG/PDF Queue, Diriyah Night Dark Mode, Capacitor C-10, SERS-3D Lab (/teaching/3d-lab) & Gemini Media Studio (/teaching/media-studio)"
+    "label": "Market Dominance 2.0 + v8.3-S15 SERS-3D + v8.3-S16 Gemini Media Studio + v8.3-S17 SERS Companion",
+    "betaTarget": "5-Track HS Solver, EXAM-PROCTOR 23 PDFs, 136/136 Smart Docs 100%, Specialist Deepening, SERS-PLAY, Family/Student Portals, Sovereign S3/BYOG/PDF Queue, Diriyah Night Dark Mode, Capacitor C-10, SERS-3D Lab (/teaching/3d-lab), Gemini Media Studio (/teaching/media-studio) & SERS Companion MV3 Extension + /api/companion/* + /account/companion"
   },
   "verificationCheckpoint": {
-    "round": 1,
-    "verifierAgent": "s16-verifier",
+    "round": 2,
+    "verifierAgent": "s17-verifier",
     "verdict": "PASS (0 blockers, 0 failed tests)",
-    "staticAndStandardsGates": "PASS (pnpm check 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 145/148 live-wired / orphaned=0)",
-    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB, GeminiMediaStudioPage lazy chunk 105.90 kB / 25.63 kB gzip, 0 vendor-three preload; targeted live MySQL 8.4 + media adapters + manifest + shell suites 32/32 PASS: 7 v8-s16-media-studio + 15 v8-s16-media-adapters + 2 route-manifest + 8 v8-s4-shell)",
-    "mediaStudioGates": "PASS (4 multimodal Saudi K-12 tools: svg_infographic 3 credits gemini-nano-banana-3 with bounded <tspan>/<clipPath> wrapping, video_clip_10s 25 credits gemini-omni-1.2-flash zero-baked-text + WebVTT, arabic_tts 2 credits gemini-3.8-flash-tts playable RIFF/WAVE PCM, lesson_transcribe 5 credits gemini-transcribe-1 60s parent card + 5 exit-ticket MCQs + 24h raw audio purge; atomic credit reservation via InnoDB .for('update') + 100% auto-refund + immutable ledger; 0-credit Shared Community Library with 6 Saudi K-12 seeds, teacher approval gate & PDPL PII scrub; local PDPL PII scrubber + strict SVG XSS sanitizer + calibrated Pedagogical/Safety Gate)",
-    "databaseSchemaMigration": "PASS (migration 0048_v8_s16_gemini_media_studio added 4 tables: media_credit_accounts, media_credit_ledger, media_generation_jobs, shared_media_library -> 160 Drizzle schema tables / 161 total MySQL tables incl. __drizzle_migrations, 0 Drizzle drift, clean 0000..0048 fresh MySQL 8.4 apply)",
-    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% on /teaching/media-studio across 1440/768/390: 0 console errors, 0 unload warnings, 0 horizontal overflow, verified credit lifecycle 100 -> 97 -> 95 -> 95 (+25 refund) -> 95 (0-credit reuse), plus final visual polish for SVG <tspan>/<clipPath> wrapping and Shared Library counter spacing)",
+    "staticAndStandardsGates": "PASS (pnpm check 0 errors; pnpm check:standards-diff PASS: historicalCyclePreserved=true, passed=true, errors=[]; pnpm qa:factory PASS: lint:arabic-ux newErrors=0 / baselineDebt=44, lint:wiring 148/151 live-wired / orphaned=0; node scripts/package-companion-ext.mjs --verify-only PASS: v1.5.0 | icons(16=16x16, 48=48x48, 128=128x128) | files=10)",
+    "buildAndTestGates": "PASS (pnpm build dist/public/index.html = 3,082 bytes < 4 KB, CompanionBridgePage lazy chunk 66.91 kB / 15.10 kB gzip, 0 vendor-three preload; targeted live MySQL 8.4 + MV3 compliance + manifest + shell suites 37/37 PASS: 9 v8-s17-companion + 18 v8-s17-companion-mv3 + 2 route-manifest + 8 v8-s4-shell)",
+    "companionBridgeGates": "PASS (extensions/sers-companion MV3 Side Panel v1.5.0 with real 16/48/128 Diriyah PNG icons, exact 5 host_permissions zero <all_urls>, zero activeTab/default_popup/chrome.storage.sync/remote code, local OffscreenCanvas HiDPI PII blur with viewport/preview-to-bitmap coordinate scaling, local Hadori+Faris National-ID joiner filtering present staff & emitting masked STF-### refs, Pre-Flight DOM Canary Circuit Breaker with Track-1 Excel fallback, assertNeverClickSubmitButton hard safety invariant & SKIP_EMPTY blank-cell preservation; /api/companion/* 7 Bearer HTTP endpoints with SHA-256+timingSafeEqual, 400 credential firewall, depth-1 hardened Saudi PII 422 wall, extension CORS allowing X-Sers-Companion-Version, idempotent evidence-capture -> assets + asset_standard_links, HMAC-SHA256 signed selector pack with auto-resign on secret rotation; /account/companion 4-tab Luxury Diriyah RTL hub)",
+    "databaseSchemaMigration": "PASS (migration 0049_v8_s17_companion added 3 tables: companion_device_tokens, companion_sync_logs, companion_selector_packs -> 163 Drizzle schema tables / 164 total MySQL tables incl. __drizzle_migrations, 0 Drizzle drift, clean 0000..0049 fresh MySQL 8.4 apply)",
+    "liveBrowserAndUxAudit": "PASS (live /browser QA 100% on /account/companion across 1440/768/390: 0 console errors, 0 unload warnings, 0px horizontal overflow, plus tightened 4 single-row RTL tab labels fitting cleanly on desktop 1440x900)",
     "remediationInProgress": []
   },
   "latestMigration": {
-    "idx": 48,
-    "tag": "0048_v8_s16_gemini_media_studio",
-    "sqlFile": "drizzle/0048_v8_s16_gemini_media_studio.sql",
-    "snapshotFile": "drizzle/meta/0048_snapshot.json",
-    "tablesCount": 160,
-    "mysqlTablesInclMigrations": 161,
-    "tablesAdded": 4,
+    "idx": 49,
+    "tag": "0049_v8_s17_companion",
+    "sqlFile": "drizzle/0049_v8_s17_companion.sql",
+    "snapshotFile": "drizzle/meta/0049_snapshot.json",
+    "tablesCount": 163,
+    "mysqlTablesInclMigrations": 164,
+    "tablesAdded": 3,
     "columnsAdded": 0
   },
   "tracks": {
     "trackA": {
-      "agent": "s16-media-schema-credits",
+      "agent": "s17-companion-api",
       "scope": [
-        "shared/v8-s16-media-studio-contracts.ts: 4-tool weighted credit spec (3/25/2/5), provider model mappings, discriminated output payloads, pure-TS RIFF/WAVE builder, shared bounded Arabic SVG line wrapper (wrapArabicSvgLines), and 6 zero-credit Saudi K-12 shared community library seeds",
-        "drizzle/v8-s16-media-studio.ts + drizzle/0048_v8_s16_gemini_media_studio.sql + drizzle/meta/{0048_snapshot,_journal}.json + drizzle/schema.ts: +4 MySQL 8.4 tables (media_credit_accounts, media_credit_ledger, media_generation_jobs, shared_media_library -> 160 Drizzle schema / 161 MySQL tables, 0 drift)",
-        "server/v8-s16-media-studio-db.ts + server/v8-s16-media-studio-router.ts + server/routers.ts (mediaStudio) + server/v8-s16-media-studio.test.ts: atomic credit wallet with InnoDB .for('update') reserve -> execute -> commit | 100% auto-refund, idempotent credit ledger, 24h raw audio retention, teacher approval gate (412) + duplicate publish guard (409), 0-credit community library clone/upvote, and IDOR isolation (7/7 live MySQL 8.4 tests PASS)"
+        "shared/v8-s17-companion-contracts.ts: 4 portals, 4 scopes, 4 browsers, 2 privacy modes, 90-day TTL, exact 5 allowed host_permissions, DEFAULT_SIGNED_SELECTOR_PACK (v2026.12.1 declarative JSON-only), FORBIDDEN_CREDENTIAL_KEYS, and hardened Saudi PII scanner (top-level depth===1 skip-key guard + spaced/dashed/Arabic-Indic ID & mobile regexes)",
+        "drizzle/v8-s17-companion.ts + drizzle/0049_v8_s17_companion.sql + drizzle/meta/{0049_snapshot,_journal}.json + drizzle/schema.ts: +3 MySQL 8.4 tables (companion_device_tokens, companion_sync_logs, companion_selector_packs -> 163 Drizzle schema / 164 MySQL tables, 0 drift)",
+        "server/v8-s17-companion-db.ts + server/v8-s17-companion-http.ts + server/v8-s17-companion-router.ts + server/_core/index.ts + server/routers.ts + server/v8-s17-companion.test.ts: CSPRNG sers_cmp_ SHA-256 tokens with timingSafeEqual, 7 /api/companion/* Bearer HTTP endpoints, extension CORS allowing X-Sers-Companion-Version (zero Access-Control-Allow-Credentials), 400 credential block, 422 PII firewall + rejected_pii log, idempotent evidence-capture -> assets + asset_standard_links, neverAutoClickSave + humanConfirmed guard, HMAC-SHA256 selector pack with auto-resign on secret rotation, and strict user/org IDOR isolation (9/9 live MySQL 8.4 tests PASS)"
       ],
       "status": "completed"
     },
     "trackB": {
-      "agent": "s16-media-adapters",
+      "agent": "s17-chrome-mv3-ext",
       "scope": [
-        "server/v8-s16-gemini-media-adapter.ts + server/v8-s16-media-adapters.test.ts: 4 Gemini media adapters (svg_infographic with bounded <tspan>/<clipPath> wrapping, video_clip_10s zero-baked-text + WebVTT, arabic_tts playable RIFF/WAVE PCM, lesson_transcribe Saudi K-12 vocab + 60s parent card + 5 MCQs + 24h purge), local Saudi PDPL PII scrubber (IBAN/email/mobile/National+Iqama ID/student/guardian/school), strict SVG XSS sanitizer (preserving <tspan x y dx dy> & <clipPath>), calibrated Pedagogical/Safety Gate, and PDPL Paid-Tier store:false guard (15/15 adapter tests PASS)"
+        "extensions/sers-companion/{manifest.json,icons/icon-{16,48,128}.png,background/service-worker.js,lib/pii-redactor.js,content/portal-bridge.js,sidepanel/{index.html,sidepanel.css,sidepanel.js},CHROMEWEBSTORE.md,PRIVACY_POLICY.md}: standalone CWS MV3 Side Panel v1.5.0 with real 16/48/128 PNG icons, exact 5 host_permissions, openPanelOnActionClick, chrome.alarms, synchronous downloads permission request, OffscreenCanvas HiDPI PII blur with viewport/preview-to-bitmap coordinate scaling, local Hadori+Faris National-ID joiner filtering present staff, Pre-Flight DOM Canary Circuit Breaker, assertNeverClickSubmitButton hard safety invariant & SKIP_EMPTY blank-cell preservation",
+        "scripts/package-companion-ext.mjs + server/v8-s17-companion-mv3.test.ts: MV3 manifest/icon verifier & clean ZIP packager (VERIFY OK v1.5.0 | files=10) + 18/18 automated CWS compliance, HiDPI redaction, Hadori join & prefill safety tests PASS"
       ],
       "status": "completed"
     },
     "trackC": {
-      "agent": "s16-media-ui",
+      "agent": "s17-companion-ui",
       "scope": [
-        "client/src/pages/GeminiMediaStudioPage.tsx: /teaching/media-studio Luxury Diriyah Emerald/Gold RTL studio with 4 tabs (4-tool generator + live inline SVG layer editor with wrapped <tspan> updates, 0-credit Shared Community Library with spaced reuse/upvote counters, My Generated Jobs, immutable Credit & Atomic Refund Ledger), 100% auto-refund failure simulator in non-prod, and client-side DOMParser SVG allowlist sanitizer",
-        "client/src/App.tsx + client/public/manus-routes.json + client/src/pages/EduToolsHubPage.tsx: lazy route registration, manifest alignment (2/2 route-manifest & 8/8 v8-s4-shell PASS), and discovery card in EduToolsHubPage"
+        "client/src/pages/CompanionBridgePage.tsx: /account/companion Luxury Diriyah Emerald/Gold RTL control hub with 4 security guarantee pills, 4 tightened single-row accessible RTL tabs fitting cleanly on desktop 1440x900, one-time pairing token reveal + instant single/all device revocation, /api/companion/* sync & evidence audit log linking to /evidence, signed selector pack + 5 host_permissions + Track-1 fallback, and Chrome/Edge/Orion iOS install guide",
+        "client/src/App.tsx + client/public/manus-routes.json + client/src/pages/AccountHub.tsx: lazy route registration, manifest alignment (2/2 route-manifest & 8/8 v8-s4-shell PASS), and account-card-companion discovery card"
       ],
       "status": "completed"
     }
@@ -89,13 +90,14 @@
     "v8.2-S13 merged via PR #70 at c318d3f: 136/136 Smart Docs 100% LIVE [batch1Live: 136, batch2V81: 0, batch3V82: 0, totalTarget: 136], BEH-CASE 100+100 + KS-13 Early Warning & PDPL Phenomena Map, SPED-IEP 36-goal SMART bank & active-teacher handover, OBS-CHILD 7 SELS + optimistic revision 409, GIFT-NOM withdrawn_no_show + 409 winner guard, ACT-CLUB 10% ceiling + 40h volunteering 6h/8h/overlap 409 with InnoDB .for('update') locks, School Radio act_radio_episodes PDF (59,923 B), Cultural Ambassador «حيّاك/نهتم بك» & 13 Partnership Forms KS-12 PDFs (PRT-01 51,448 B) — migration 0045_v8_s13_specialist_deepening (+8 tables -> 149 Drizzle / 150 MySQL tables, 0 drift), 2,275 Vitest passed / 0 failed, 47/47 live MySQL 8.4 S13 + grammar-verify tests, live /browser QA PASS across 1440/768/390, 6/6 CI GREEN",
     "v8.2-S14 (v8.2.0 milestone) merged via PR #71 at cd8243b (local tag v8.2.0): SERS-PLAY 6 interactive games + SERS-Cards + Dual PPTX (101,675 B) + transactional D007 evidence link + Flipbook & Nafis KS-15 + QR Whiteboard C-04 /p/board/:token + 14 PhET sims + zero-login /p/family/:token & /p/student/:token PDPL zero-diagnosis portals, BYOG AES-256-GCM HKDF vault, Sovereign S3 O006 (me-central2 pure Node SigV4 + local fallback fail-closed in prod), Bounded Anti-OOM PDF Queue, Diriyah Night Dark Mode + ligature-safe kinetic Arabic words/lines reveal, Capacitor C-10 — migration 0046_v8_s14_play_portals_infra (+4 tables -> 153 Drizzle / 154 MySQL tables, 0 drift), 2,307 Vitest passed / 0 failed, 47/47 live MySQL 8.4 S14 tests, live /browser QA PASS across all 4 areas & 1440/768/390, 6/6 CI GREEN",
     "v8.3-S15 (SERS-3D) merged via PR #72 at 4915ad5: Interactive 3D Educational Lab (/teaching/3d-lab), 8 Saudi K-12 procedural Three.js models across 6 subjects, 4-tier adaptive degradation, <300ms WebGL context-loss recovery verified live at 1ms, GLB <= 4 MB / <= 50k triangles / <= 1024px budget gate + scripts/optimize-3d-glb.mjs, Cache API offline pack, Projector 28px+ mode, commercial A4 RTL Lesson Guide PDF, honest D007 classroom evidence link — migration 0047_v8_s15_3d_lab (+3 tables -> 156 Drizzle / 157 MySQL tables, 0 drift), vendor-three isolated behind lazy Sers3dViewport (dist/public/index.html = 3,082 B, 0 preload), 54/54 targeted live MySQL/3D/regression tests + m9-contracts secret scan PASS, live /browser QA PASS across 1440/768/390, 6/6 CI GREEN",
-    "v8.3-S16 (Gemini Media Studio) completed on feat/v8.3-s16 (PR #73): /teaching/media-studio with 4 multimodal Saudi K-12 tools (svg_infographic 3cr, video_clip_10s 25cr zero-baked-text + WebVTT, arabic_tts 2cr RIFF/WAVE PCM, lesson_transcribe 5cr 60s parent card + 5 MCQs + 24h raw audio purge), atomic InnoDB .for('update') credit reservation + 100% auto-refund + immutable ledger, 0-credit Shared Community Library (6 Saudi K-12 seeds + teacher approval gate + PDPL PII scrub), local PDPL PII scrubber + strict SVG XSS sanitizer with bounded <tspan>/<clipPath> wrapping — migration 0048_v8_s16_gemini_media_studio (+4 tables -> 160 Drizzle / 161 MySQL tables, 0 drift), 32/32 targeted live MySQL/adapter/manifest/shell tests PASS, live /browser QA verified 100 -> 97 -> 95 -> 95 (+25 refund) -> 95 (0-credit reuse)"
+    "v8.3-S16 (Gemini Media Studio) merged via PR #73 at 87507e4: /teaching/media-studio with 4 multimodal Saudi K-12 tools (svg_infographic 3cr, video_clip_10s 25cr zero-baked-text + WebVTT, arabic_tts 2cr RIFF/WAVE PCM, lesson_transcribe 5cr 60s parent card + 5 MCQs + 24h raw audio purge), atomic InnoDB .for('update') credit reservation + 100% auto-refund + immutable ledger, 0-credit Shared Community Library (6 Saudi K-12 seeds + teacher approval gate + PDPL PII scrub), local PDPL PII scrubber + strict SVG XSS sanitizer with bounded <tspan>/<clipPath> wrapping — migration 0048_v8_s16_gemini_media_studio (+4 tables -> 160 Drizzle / 161 MySQL tables, 0 drift), 32/32 targeted live MySQL/adapter/manifest/shell tests + m9-contracts 30/30 PASS, live /browser QA verified 100 -> 97 -> 95 -> 95 (+25 refund) -> 95 (0-credit reuse), 6/6 CI GREEN",
+    "v8.3-S17 (SERS Companion) completed on feat/v8.3-s17 (PR #74): extensions/sers-companion MV3 Side Panel v1.5.0 with real 16/48/128 PNG icons, exact 5 host_permissions (zero <all_urls>), local OffscreenCanvas HiDPI PII blur + Hadori+Faris joiner (present staff filtered) + assertNeverClickSubmitButton + Pre-Flight DOM Canary Circuit Breaker, /api/companion/* 7 Bearer HTTP endpoints + /account/companion hub — migration 0049_v8_s17_companion (+3 tables -> 163 Drizzle / 164 MySQL tables, 0 drift), s17-verifier Round 2 PASS, 37/37 targeted live MySQL/MV3/manifest/shell tests PASS, live /browser QA PASS 0 errors / 0px overflow"
   ],
   "openDeferredMinors": [
     "v8.3+ (hygiene): drizzle/tokens-channels.ts:99-102 MySQL nullable organizationId unique-index semantics for system-default WhatsApp templates when WhatsApp dispatch service ships"
   ],
   "nextStep0Contracts": [
-    "v8.3-S17: Begin next v8.3 sprint off main on branch feat/v8.3-s17 (160 Drizzle tables / 161 MySQL tables at migration 0048; 136/136 Smart Docs 100% LIVE; local milestone tag v8.2.0)",
+    "v8.3-S18: Begin final v8.3 sprint off main on branch feat/v8.3-s18 (163 Drizzle tables / 164 MySQL tables at migration 0049; 136/136 Smart Docs 100% LIVE; local milestone tag v8.2.0)",
     "v8.3+: Enforce nullable organizationId uniqueness semantics in service code when whatsapp_dispatch_templates dispatch services are implemented",
     "v8.3+: Keep check:standards-diff (1447 v1 immutable), qa:factory (baselineDebt <= 44, orphaned=0), dist/public/index.html < 4 KB (0 vendor-three preload), and drizzle-kit 0 drift green across all PRs"
   ]
