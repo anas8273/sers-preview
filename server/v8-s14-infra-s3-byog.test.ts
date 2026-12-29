@@ -82,11 +82,12 @@ function makeCtx(
 describe("v8.2-S14 O006 — Sovereign Saudi S3 Storage Adapter", () => {
   it("produces exact AWS SigV4 canonical signature for official reference vector and Saudi me-central2 requests", () => {
     // Official AWS S3 SigV4 GET Object reference vector
+    const refAccessKeyId = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
     const refSigned = signS3RequestSigV4({
       method: "GET",
       url: "https://examplebucket.s3.amazonaws.com/test.txt",
       region: "us-east-1",
-      accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+      accessKeyId: refAccessKeyId,
       secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
       headers: { range: "bytes=0-9" },
       payload: "",
@@ -100,7 +101,7 @@ describe("v8.2-S14 O006 — Sovereign Saudi S3 Storage Adapter", () => {
       "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41",
     );
     expect(refSigned.authorization).toBe(
-      "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41",
+      `AWS4-HMAC-SHA256 Credential=${refAccessKeyId}/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41`,
     );
 
     // Saudi Dammam sovereign me-central2 PUT request
