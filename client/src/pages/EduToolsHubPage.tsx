@@ -12,6 +12,7 @@ import {
   Landmark,
   QrCode,
   Sparkles,
+  Wand2,
   Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -355,6 +356,42 @@ export default function EduToolsHubPage() {
               >
                 <Box className="h-4 w-4 text-[#F3DFA2]" aria-hidden="true" />
                 فتح المعمل ثلاثي الأبعاد
+              </button>
+            </div>
+          </section>
+
+          {/* Gemini Media Studio Hub Card (v8.3-S16) */}
+          <section className="rounded-3xl border border-[#C8A24B]/45 bg-gradient-to-l from-[#0D5C46]/10 via-white to-amber-50/60 p-4 shadow-sm sm:p-5 dark:border-[#C8A24B]/40 dark:from-[#0D5C46]/30 dark:via-slate-900 dark:to-slate-900">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#0D5C46] text-[#F3DFA2] shadow-xs">
+                  <Wand2 className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center rounded-full bg-[#0D5C46]/15 px-2.5 py-0.5 text-[11px] font-black text-[#0D5C46] dark:bg-[#0D5C46]/40 dark:text-[#F3DFA2]">
+                      جديد — استوديو الوسائط الذكية
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      إنفوجرافيك SVG · فيديو ١٠ ثوانٍ · شرح صوتي · تفريغ الحصة · مكتبة مجانية ٠ نقاط
+                    </span>
+                  </div>
+                  <h2 className="mt-1 text-base font-black text-slate-900 dark:text-white">
+                    استوديو الوسائط التعليمية الذكي (Gemini Media Studio)
+                  </h2>
+                  <p className="mt-0.5 text-xs leading-6 text-slate-600 dark:text-slate-300">
+                    أنتج إنفوجرافيك طبقي قابل للتحرير ومقاطع شرح كرتونية وشروحًا صوتية عربية وتفريغًا للحصص مع حماية خصوصية PDPL واسترداد ذري فوري للنقاط ومكتبة مجانية مشتركة بـ ٠ نقاط.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate("/teaching/media-studio")}
+                data-testid="hub-card-media-studio"
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0D5C46] px-4 py-2.5 text-xs font-black text-white shadow-xs transition hover:bg-[#0A4A38] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8A24B]"
+              >
+                <Wand2 className="h-4 w-4 text-[#F3DFA2]" aria-hidden="true" />
+                فتح استوديو الوسائط الذكية
               </button>
             </div>
           </section>
